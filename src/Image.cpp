@@ -1,41 +1,49 @@
 #include "Image.h"
 
-Image::Image(int width, int height, int channels) {
+#include <stdexcept>
+#include <opencv2/opencv.hpp>
 
-    data = (unsigned char *)malloc(width * height * channels * sizeof(unsigned char));
-    this->width = width;
-    this->height = height;
-}
+Image::Image(int width, int height, int channels)
+    : data(static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(channels), 0), width(width),
+      height(height) {}
 
-Image::Image(const char *filename) {
+Image::Image(const std::string &filename) {
+    cv::Mat img = cv::imread(filename, cv::IMREAD_COLOR);
+    if (img.empty()) {
+        throw std::runtime_error("Failed to load image: " + filename);
+    }
 
-    cv::Mat img = cv::imread(filename);
 #if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
     cv::cvtColor(img, img, CV_BGR2RGB);
 #else
     cv::cvtColor(img, img, cv::COLOR_BGR2RGB);
 #endif
-    data = (unsigned char *)malloc(img.cols * img.rows * img.channels() * sizeof(unsigned char));
-    this->width = img.cols;
-    this->height = img.rows;
+    if (!img.isContinuous()) {
+        img = img.clone();
+    }
 
-    for (int pixel = 0; pixel < this->width * this->height * 3; pixel++)
-        data[pixel] = img.ptr<unsigned char>()[pixel];
-}
-
-Image::~Image() {
-
-    delete[] data;
+    width = img.cols;
+    height = img.rows;
+    const size_t byteCount = img.total() * img.elemSize();
+    data.assign(img.data, img.data + byteCount);
 }
 
 void Image::computeBoundingBoxFromOpenGLImage() {
+    if (width <= 0 || height <= 0 || data.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 3) {
+        return;
+    }
 
-    int pixel;
+    auto isRedPixel = [this](int x, int y) {
+        const int row = height - 1 - y;
+        const size_t base = (static_cast<size_t>(row) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 3;
+        return static_cast<int>(data[base + 0]) == 255 && static_cast<int>(data[base + 1]) == 0 &&
+               static_cast<int>(data[base + 2]) == 0;
+    };
+
     bool doBreak = false;
     for (int y = 0; !doBreak && y < height; y++) {
         for (int x = 0; x < width; x++) {
-            pixel = (height - y) * width + (x);
-            if ((int)data[pixel * 3 + 0] == 255 && (int)data[pixel * 3 + 1] == 0 && (int)data[pixel * 3 + 2] == 0) {
+            if (isRedPixel(x, y)) {
                 ymin = y;
                 doBreak = true;
                 break;
@@ -46,8 +54,7 @@ void Image::computeBoundingBoxFromOpenGLImage() {
     doBreak = false;
     for (int y = height - 1; !doBreak && y > 0; y--) {
         for (int x = 0; x < width; x++) {
-            pixel = (height - y) * width + (x);
-            if ((int)data[pixel * 3 + 0] == 255 && (int)data[pixel * 3 + 1] == 0 && (int)data[pixel * 3 + 2] == 0) {
+            if (isRedPixel(x, y)) {
                 ymax = y;
                 doBreak = true;
                 break;
@@ -58,8 +65,7 @@ void Image::computeBoundingBoxFromOpenGLImage() {
     doBreak = false;
     for (int x = 0; !doBreak && x < width; x++) {
         for (int y = 0; y < height; y++) {
-            pixel = (height - y) * width + (x);
-            if ((int)data[pixel * 3 + 0] == 255 && (int)data[pixel * 3 + 1] == 0 && (int)data[pixel * 3 + 2] == 0) {
+            if (isRedPixel(x, y)) {
                 xmin = x;
                 doBreak = true;
                 break;
@@ -70,8 +76,7 @@ void Image::computeBoundingBoxFromOpenGLImage() {
     doBreak = false;
     for (int x = width - 1; !doBreak && x > 0; x--) {
         for (int y = 0; y < height; y++) {
-            pixel = (height - y) * width + (x);
-            if ((int)data[pixel * 3 + 0] == 255 && (int)data[pixel * 3 + 1] == 0 && (int)data[pixel * 3 + 2] == 0) {
+            if (isRedPixel(x, y)) {
                 xmax = x;
                 doBreak = true;
                 break;

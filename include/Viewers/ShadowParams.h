@@ -1,18 +1,20 @@
 #ifndef SHADOWPARAMS_H
 #define SHADOWPARAMS_H
 
+#include <array>
 #include <GL/glew.h>
 #include "glm/glm.hpp"
 
-typedef struct ShadowParams {
+struct ShadowParams {
+    static constexpr int kMaxLightSamples = 1024;
+    static constexpr int kQuadTreeCorners = 4;
+
     glm::mat4 lightMVP{1.0f};
     glm::mat4 lightMV{1.0f};
     glm::mat4 lightP{1.0f};
-    glm::mat4 lightMVPs[1024];
-    glm::mat4 quadTreeLightMVPs[4];
-    glm::vec4 lightTrans[1024];
-    int localQuadTreeHash[4] = {};
-    float accFactor[1024] = {}; // adaptiveSampling
+    std::array<glm::mat4, kMaxLightSamples> lightMVPs;
+    std::array<int, kQuadTreeCorners> localQuadTreeHash = {};
+    std::array<float, kMaxLightSamples> accFactor = {}; // adaptiveSampling
 
     int shadowMapWidth = 0;
     int shadowMapHeight = 0;
@@ -92,6 +94,6 @@ typedef struct ShadowParams {
     GLuint normalMap = 0;
     GLuint colorMap = 0;
     GLuint visibilityMap = 0;
-} ShadowParams;
+};
 
 #endif

@@ -43,8 +43,9 @@ DAMAGE.
 */
 
 #include <cuda_runtime.h>
-#include <math.h>
-#include <string.h>
+#include <array>
+#include <cmath>
+#include <cstring>
 
 #include "EDT/pba2D.h"
 
@@ -56,48 +57,44 @@ DAMAGE.
 #define BLOCK_ROWS 8
 
 /****** Global Variables *******/
-short2 **pbaTextures; // Two textures used to compute 2D Voronoi Diagram
-short2 *pbaTransposed;
+std::array<short2 *, 2> pbaTextures = {{nullptr, nullptr}}; // Two textures used to compute 2D Voronoi Diagram
+short2 *pbaTransposed = nullptr;
 
-int pbaMemSize;        // Size (in bytes) of a padded texture
+int pbaMemSize = 0;    // Size (in bytes) of a padded texture
 int pbaOrigWidth = 0;  // Original unpadded texture width
 int pbaOrigHeight = 0; // Original unpadded texture height
-int pbaTexWidth;       // Padded texture width (multiple of BLOCKSIZE)
-int pbaTexHeight;      // Padded texture height (multiple of BLOCKSIZE)
+int pbaTexWidth = 0;   // Padded texture width (multiple of BLOCKSIZE)
+int pbaTexHeight = 0;  // Padded texture height (multiple of BLOCKSIZE)
 
 cudaTextureObject_t pbaTexObj0 = 0;
 cudaTextureObject_t pbaTexObj1 = 0;
 cudaTextureObject_t pbaTexObjTransposed = 0;
 cudaTextureObject_t pbaTexImage = 0;
 cudaTextureObject_t pbaTexGlobalPosition = 0;
-cudaArray *arrayDevice[2];
-static float *GPUNormalizedEDTImage = NULL;
+std::array<cudaArray *, 2> arrayDevice = {{nullptr, nullptr}};
+static float *GPUNormalizedEDTImage = nullptr;
 
 static cudaTextureObject_t createLinearTextureObject(short2 *devPtr, size_t sizeInBytes) {
-    cudaResourceDesc resDesc;
-    memset(&resDesc, 0, sizeof(resDesc));
+    cudaResourceDesc resDesc = {};
     resDesc.resType = cudaResourceTypeLinear;
     resDesc.res.linear.devPtr = devPtr;
     resDesc.res.linear.desc = cudaCreateChannelDesc<short2>();
     resDesc.res.linear.sizeInBytes = sizeInBytes;
 
-    cudaTextureDesc texDesc;
-    memset(&texDesc, 0, sizeof(texDesc));
+    cudaTextureDesc texDesc = {};
     texDesc.readMode = cudaReadModeElementType;
 
     cudaTextureObject_t texObj = 0;
-    cudaCreateTextureObject(&texObj, &resDesc, &texDesc, NULL);
+    cudaCreateTextureObject(&texObj, &resDesc, &texDesc, nullptr);
     return texObj;
 }
 
 static cudaTextureObject_t createArrayTextureObject(cudaArray_t array) {
-    cudaResourceDesc resDesc;
-    memset(&resDesc, 0, sizeof(resDesc));
+    cudaResourceDesc resDesc = {};
     resDesc.resType = cudaResourceTypeArray;
     resDesc.res.array.array = array;
 
-    cudaTextureDesc texDesc;
-    memset(&texDesc, 0, sizeof(texDesc));
+    cudaTextureDesc texDesc = {};
     texDesc.addressMode[0] = cudaAddressModeClamp;
     texDesc.addressMode[1] = cudaAddressModeClamp;
     texDesc.filterMode = cudaFilterModePoint;
@@ -105,7 +102,7 @@ static cudaTextureObject_t createArrayTextureObject(cudaArray_t array) {
     texDesc.normalizedCoords = 0;
 
     cudaTextureObject_t texObj = 0;
-    cudaCreateTextureObject(&texObj, &resDesc, &texDesc, NULL);
+    cudaCreateTextureObject(&texObj, &resDesc, &texDesc, nullptr);
     return texObj;
 }
 
@@ -123,15 +120,14 @@ void pba2DInitialization(int textureWidth, int textureHeight) {
     pbaOrigHeight = textureHeight;
     pbaTexWidth = ((textureWidth + BLOCKSIZE - 1) / BLOCKSIZE) * BLOCKSIZE;
     pbaTexHeight = ((textureHeight + BLOCKSIZE - 1) / BLOCKSIZE) * BLOCKSIZE;
-    pbaMemSize = pbaTexWidth * pbaTexHeight * sizeof(short2);
-
-    pbaTextures = (short2 **)malloc(2 * sizeof(short2 *));
+    pbaMemSize = pbaTexWidth * pbaTexHeight * static_cast<int>(sizeof(short2));
 
     // Allocate 2 textures
-    cudaMalloc((void **)&pbaTextures[0], pbaMemSize);
-    cudaMalloc((void **)&pbaTextures[1], pbaMemSize);
-    cudaMalloc((void **)&pbaTransposed, pbaMemSize);
-    cudaMalloc((void **)&GPUNormalizedEDTImage, pbaOrigWidth * pbaOrigHeight * 4 * sizeof(float));
+    cudaMalloc(reinterpret_cast<void **>(&pbaTextures[0]), pbaMemSize);
+    cudaMalloc(reinterpret_cast<void **>(&pbaTextures[1]), pbaMemSize);
+    cudaMalloc(reinterpret_cast<void **>(&pbaTransposed), pbaMemSize);
+    cudaMalloc(reinterpret_cast<void **>(&GPUNormalizedEDTImage),
+               static_cast<size_t>(pbaOrigWidth) * static_cast<size_t>(pbaOrigHeight) * 4 * sizeof(float));
 
     pbaTexObj0 = createLinearTextureObject(pbaTextures[0], pbaMemSize);
     pbaTexObj1 = createLinearTextureObject(pbaTextures[1], pbaMemSize);
@@ -158,10 +154,11 @@ void pba2DDeinitialization() {
     }
     cudaFree(pbaTextures[0]);
     cudaFree(pbaTextures[1]);
+    pbaTextures.fill(nullptr);
     cudaFree(pbaTransposed);
+    pbaTransposed = nullptr;
     cudaFree(GPUNormalizedEDTImage);
-    GPUNormalizedEDTImage = NULL;
-    free(pbaTextures);
+    GPUNormalizedEDTImage = nullptr;
 }
 
 // Copy input to GPU
@@ -251,7 +248,7 @@ void pba2DCompute(int floodBand, int maurerBand, int colorBand) {
 }
 
 void pba2DSoftShadowEDT(float shadowIntensity) {
-    int totalPixels = pbaOrigWidth * pbaOrigHeight;
+    const int totalPixels = pbaOrigWidth * pbaOrigHeight;
     pba2DSoftShadowEDTKernel<<<(totalPixels + 511) / 512, 512>>>(pbaTextures[1], GPUNormalizedEDTImage, pbaOrigWidth,
                                                                  pbaOrigHeight, pbaTexWidth, shadowIntensity,
                                                                  pbaTexImage, pbaTexGlobalPosition);
@@ -271,7 +268,7 @@ void pba2DVoronoiDiagram(int floodBand, int maurerBand, int colorBand) {
 // Compute 2D Voronoi diagram and EDT for soft shadow mapping
 void pba2DSoftShadowVoronoiDiagram(int floodBand, int maurerBand, int colorBand, float shadowIntensity) {
     // Initialize sites
-    pba2DInitializeSoftShadowInput(0.0);
+    pba2DInitializeSoftShadowInput(0.0f);
 
     // Compute umbra EDT
     pba2DCompute(floodBand, maurerBand, colorBand);
@@ -303,7 +300,7 @@ void pbaCudaUnbindTexture(cudaGraphicsResource_t *resource) {
 }
 
 void pbaNormalizeEDT(float *normalizedEDTImage, float penumbraSize, float shadowIntensity) {
-    int totalPixels = pbaOrigWidth * pbaOrigHeight;
+    const int totalPixels = pbaOrigWidth * pbaOrigHeight;
     pbaNormalizeHardShadowEDT<<<(totalPixels + 511) / 512, 512>>>(pbaTextures[1], normalizedEDTImage, penumbraSize,
                                                                   pbaOrigWidth, pbaOrigHeight, pbaTexWidth,
                                                                   shadowIntensity, pbaTexImage, pbaTexGlobalPosition);

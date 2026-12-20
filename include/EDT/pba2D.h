@@ -45,8 +45,8 @@ DAMAGE.
 #ifndef __CUDA_H__
 #define __CUDA_H__
 
-#include <stdio.h>
-#include <stdlib.h>
+#include <cstdio>
+#include <cstdlib>
 #include <cuda_runtime.h>
 // Initialize CUDA and allocate memory
 // textureSize is 2^k with k >= 6

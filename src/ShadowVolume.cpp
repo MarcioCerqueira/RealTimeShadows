@@ -1,204 +1,145 @@
 #include "ShadowVolume.h"
 
-ShadowVolume::ShadowVolume(int infinity) {
+namespace {
 
-    this->infinity = infinity;
-}
+void writeQuadIndices(std::vector<int> &indices, int triangle, bool frontFacing) {
+    const size_t base = static_cast<size_t>(triangle) * 18;
+    const int vBase = triangle * 6;
 
-ShadowVolume::~ShadowVolume() {
+    if (frontFacing) {
+        indices[base + 0] = vBase + 1;
+        indices[base + 1] = vBase + 0;
+        indices[base + 2] = vBase + 3;
+        indices[base + 3] = vBase + 1;
+        indices[base + 4] = vBase + 3;
+        indices[base + 5] = vBase + 4;
 
-    delete quads;
-}
+        indices[base + 6] = vBase + 2;
+        indices[base + 7] = vBase + 1;
+        indices[base + 8] = vBase + 4;
+        indices[base + 9] = vBase + 2;
+        indices[base + 10] = vBase + 4;
+        indices[base + 11] = vBase + 5;
 
-void ShadowVolume::build(Mesh *scene, glm::vec3 lightPosition) {
+        indices[base + 12] = vBase + 0;
+        indices[base + 13] = vBase + 2;
+        indices[base + 14] = vBase + 5;
+        indices[base + 15] = vBase + 0;
+        indices[base + 16] = vBase + 5;
+        indices[base + 17] = vBase + 3;
+    } else {
+        indices[base + 0] = vBase + 4;
+        indices[base + 1] = vBase + 3;
+        indices[base + 2] = vBase + 0;
+        indices[base + 3] = vBase + 4;
+        indices[base + 4] = vBase + 0;
+        indices[base + 5] = vBase + 1;
 
-    // number of points = 16 (quad coordinates)
-    quads = new Mesh(scene->getNumberOfTriangles() * 6, scene->getNumberOfTriangles() * 6);
-    int v0, v1, v2;
+        indices[base + 6] = vBase + 5;
+        indices[base + 7] = vBase + 4;
+        indices[base + 8] = vBase + 1;
+        indices[base + 9] = vBase + 5;
+        indices[base + 10] = vBase + 1;
+        indices[base + 11] = vBase + 2;
 
-    for (int triangle = 0; triangle < scene->getNumberOfTriangles(); triangle++) {
-
-        v0 = scene->getIndices()[triangle * 3 + 0];
-        v1 = scene->getIndices()[triangle * 3 + 1];
-        v2 = scene->getIndices()[triangle * 3 + 2];
-
-        // define default color for every vertex
-        for (int vertex = 0; vertex < 6; vertex++) {
-            quads->getColors()[triangle * 6 * 3 + vertex * 3 + 0] = 1.0;
-            quads->getColors()[triangle * 6 * 3 + vertex * 3 + 1] = 0.0;
-            quads->getColors()[triangle * 6 * 3 + vertex * 3 + 2] = 0.0;
-        }
-
-        // define edges
-        for (int axis = 0; axis < 3; axis++) {
-            quads->getPointCloud()[triangle * 6 * 3 + 0 * 3 + axis] = scene->getPointCloud()[v0 * 3 + axis];
-            quads->getPointCloud()[triangle * 6 * 3 + 1 * 3 + axis] = scene->getPointCloud()[v1 * 3 + axis];
-            quads->getPointCloud()[triangle * 6 * 3 + 2 * 3 + axis] = scene->getPointCloud()[v2 * 3 + axis];
-            quads->getPointCloud()[triangle * 6 * 3 + 3 * 3 + axis] =
-                (scene->getPointCloud()[v0 * 3 + axis] - lightPosition[axis]) * infinity;
-            quads->getPointCloud()[triangle * 6 * 3 + 4 * 3 + axis] =
-                (scene->getPointCloud()[v1 * 3 + axis] - lightPosition[axis]) * infinity;
-            quads->getPointCloud()[triangle * 6 * 3 + 5 * 3 + axis] =
-                (scene->getPointCloud()[v2 * 3 + axis] - lightPosition[axis]) * infinity;
-        }
-
-        // normal per point
-        for (int axis = 0; axis < 3; axis++) {
-            quads->getNormalVector()[triangle * 6 * 3 + 0 * 3 + axis] =
-                quads->getPointCloud()[triangle * 6 * 3 + 0 * 3 + axis];
-            quads->getNormalVector()[triangle * 6 * 3 + 1 * 3 + axis] =
-                quads->getPointCloud()[triangle * 6 * 3 + 1 * 3 + axis];
-            quads->getNormalVector()[triangle * 6 * 3 + 2 * 3 + axis] =
-                quads->getPointCloud()[triangle * 6 * 3 + 2 * 3 + axis];
-            quads->getNormalVector()[triangle * 6 * 3 + 3 * 3 + axis] =
-                quads->getPointCloud()[triangle * 6 * 3 + 3 * 3 + axis];
-            quads->getNormalVector()[triangle * 6 * 3 + 4 * 3 + axis] =
-                quads->getPointCloud()[triangle * 6 * 3 + 4 * 3 + axis];
-            quads->getNormalVector()[triangle * 6 * 3 + 5 * 3 + axis] =
-                quads->getPointCloud()[triangle * 6 * 3 + 5 * 3 + axis];
-        }
-
-        /// check order
-        glm::vec3 nx0(scene->getNormalVector()[v0 * 3 + 0], scene->getNormalVector()[v0 * 3 + 1],
-                      scene->getNormalVector()[v0 * 3 + 2]);
-        glm::vec3 nx1(scene->getNormalVector()[v1 * 3 + 0], scene->getNormalVector()[v1 * 3 + 1],
-                      scene->getNormalVector()[v1 * 3 + 2]);
-        glm::vec3 nx2(scene->getNormalVector()[v2 * 3 + 0], scene->getNormalVector()[v2 * 3 + 1],
-                      scene->getNormalVector()[v2 * 3 + 2]);
-        glm::vec3 n(nx0[0] + nx1[0] + nx2[0], nx0[1] + nx1[1] + nx2[1], nx0[2] + nx1[2] + nx2[2]);
-        n /= 3;
-
-        if (glm::dot(n, lightPosition) >= 0) {
-
-            // build quad as two triangles
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 0] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 1] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 2] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 0] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 1] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 2] = triangle * 6 + 4;
-
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 0] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 1] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 2] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 0] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 1] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 2] = triangle * 6 + 5;
-
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 0] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 1] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 2] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 0] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 1] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 2] = triangle * 6 + 3;
-
-        } else {
-
-            // build quad as two triangles
-
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 0] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 1] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 2] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 0] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 1] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 2] = triangle * 6 + 1;
-
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 0] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 1] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 2] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 0] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 1] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 2] = triangle * 6 + 2;
-
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 0] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 1] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 2] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 0] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 1] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 2] = triangle * 6 + 0;
-        }
+        indices[base + 12] = vBase + 3;
+        indices[base + 13] = vBase + 5;
+        indices[base + 14] = vBase + 2;
+        indices[base + 15] = vBase + 3;
+        indices[base + 16] = vBase + 2;
+        indices[base + 17] = vBase + 0;
     }
 }
 
-void ShadowVolume::update(Mesh *scene, glm::vec3 lightPosition) {
+} // namespace
 
-    int v0, v1, v2;
+ShadowVolume::ShadowVolume(int infinity) : infinity(infinity) {}
 
-    for (int triangle = 0; triangle < scene->getNumberOfTriangles(); triangle++) {
+void ShadowVolume::build(const Mesh &scene, const glm::vec3 &lightPosition) {
+    const int numTriangles = scene.getNumberOfTriangles();
+    quads = Mesh(numTriangles * 6, numTriangles * 6);
 
-        v0 = scene->getIndices()[triangle * 3 + 0];
-        v1 = scene->getIndices()[triangle * 3 + 1];
-        v2 = scene->getIndices()[triangle * 3 + 2];
+    const auto &scenePoints = scene.getPointCloud();
+    const auto &sceneNormals = scene.getNormalVector();
+    const auto &sceneIndices = scene.getIndices();
+
+    auto &quadPoints = quads.getPointCloud();
+    auto &quadNormals = quads.getNormalVector();
+    auto &quadColors = quads.getColors();
+    auto &quadIndices = quads.getIndices();
+
+    const float inf = static_cast<float>(infinity);
+
+    for (int triangle = 0; triangle < numTriangles; triangle++) {
+        const size_t triBase = static_cast<size_t>(triangle) * 3;
+        const size_t v0 = static_cast<size_t>(sceneIndices[triBase + 0]);
+        const size_t v1 = static_cast<size_t>(sceneIndices[triBase + 1]);
+        const size_t v2 = static_cast<size_t>(sceneIndices[triBase + 2]);
+        const size_t quadBase = static_cast<size_t>(triangle) * 18;
+
+        // define default color for every vertex
+        for (size_t vertex = 0; vertex < 6; vertex++) {
+            quadColors[quadBase + vertex * 3 + 0] = 1.0f;
+            quadColors[quadBase + vertex * 3 + 1] = 0.0f;
+            quadColors[quadBase + vertex * 3 + 2] = 0.0f;
+        }
 
         // define edges
-        for (int axis = 0; axis < 3; axis++) {
-
-            quads->getPointCloud()[triangle * 6 * 3 + 3 * 3 + axis] =
-                (scene->getPointCloud()[v0 * 3 + axis] - lightPosition[axis]) * infinity;
-            quads->getPointCloud()[triangle * 6 * 3 + 4 * 3 + axis] =
-                (scene->getPointCloud()[v1 * 3 + axis] - lightPosition[axis]) * infinity;
-            quads->getPointCloud()[triangle * 6 * 3 + 5 * 3 + axis] =
-                (scene->getPointCloud()[v2 * 3 + axis] - lightPosition[axis]) * infinity;
+        for (size_t axis = 0; axis < 3; axis++) {
+            quadPoints[quadBase + 0 * 3 + axis] = scenePoints[v0 * 3 + axis];
+            quadPoints[quadBase + 1 * 3 + axis] = scenePoints[v1 * 3 + axis];
+            quadPoints[quadBase + 2 * 3 + axis] = scenePoints[v2 * 3 + axis];
+            quadPoints[quadBase + 3 * 3 + axis] = (scenePoints[v0 * 3 + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 4 * 3 + axis] = (scenePoints[v1 * 3 + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 5 * 3 + axis] = (scenePoints[v2 * 3 + axis] - lightPosition[axis]) * inf;
         }
 
-        /// check order
-        glm::vec3 nx0(scene->getNormalVector()[v0 * 3 + 0], scene->getNormalVector()[v0 * 3 + 1],
-                      scene->getNormalVector()[v0 * 3 + 2]);
-        glm::vec3 nx1(scene->getNormalVector()[v1 * 3 + 0], scene->getNormalVector()[v1 * 3 + 1],
-                      scene->getNormalVector()[v1 * 3 + 2]);
-        glm::vec3 nx2(scene->getNormalVector()[v2 * 3 + 0], scene->getNormalVector()[v2 * 3 + 1],
-                      scene->getNormalVector()[v2 * 3 + 2]);
-        glm::vec3 n(nx0[0] + nx1[0] + nx2[0], nx0[1] + nx1[1] + nx2[1], nx0[2] + nx1[2] + nx2[2]);
-        n /= 3;
-
-        if (glm::dot(n, lightPosition) >= 0) {
-
-            // build quad as two triangles
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 0] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 1] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 2] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 0] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 1] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 2] = triangle * 6 + 4;
-
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 0] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 1] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 2] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 0] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 1] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 2] = triangle * 6 + 5;
-
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 0] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 1] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 2] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 0] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 1] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 2] = triangle * 6 + 3;
-
-        } else {
-
-            // build quad as two triangles
-
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 0] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 1] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 0 * 3 + 2] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 0] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 1] = triangle * 6 + 0;
-            quads->getIndices()[triangle * 6 * 3 + 1 * 3 + 2] = triangle * 6 + 1;
-
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 0] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 1] = triangle * 6 + 4;
-            quads->getIndices()[triangle * 6 * 3 + 2 * 3 + 2] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 0] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 1] = triangle * 6 + 1;
-            quads->getIndices()[triangle * 6 * 3 + 3 * 3 + 2] = triangle * 6 + 2;
-
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 0] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 1] = triangle * 6 + 5;
-            quads->getIndices()[triangle * 6 * 3 + 4 * 3 + 2] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 0] = triangle * 6 + 3;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 1] = triangle * 6 + 2;
-            quads->getIndices()[triangle * 6 * 3 + 5 * 3 + 2] = triangle * 6 + 0;
+        // normal per point
+        for (size_t vertex = 0; vertex < 6; vertex++) {
+            for (size_t axis = 0; axis < 3; axis++) {
+                quadNormals[quadBase + vertex * 3 + axis] = quadPoints[quadBase + vertex * 3 + axis];
+            }
         }
+
+        const glm::vec3 nx0(sceneNormals[v0 * 3 + 0], sceneNormals[v0 * 3 + 1], sceneNormals[v0 * 3 + 2]);
+        const glm::vec3 nx1(sceneNormals[v1 * 3 + 0], sceneNormals[v1 * 3 + 1], sceneNormals[v1 * 3 + 2]);
+        const glm::vec3 nx2(sceneNormals[v2 * 3 + 0], sceneNormals[v2 * 3 + 1], sceneNormals[v2 * 3 + 2]);
+        const glm::vec3 n = (nx0 + nx1 + nx2) / 3.0f;
+
+        writeQuadIndices(quadIndices, triangle, glm::dot(n, lightPosition) >= 0.0f);
+    }
+}
+
+void ShadowVolume::update(const Mesh &scene, const glm::vec3 &lightPosition) {
+    const int numTriangles = scene.getNumberOfTriangles();
+    const auto &scenePoints = scene.getPointCloud();
+    const auto &sceneNormals = scene.getNormalVector();
+    const auto &sceneIndices = scene.getIndices();
+
+    auto &quadPoints = quads.getPointCloud();
+    auto &quadIndices = quads.getIndices();
+
+    const float inf = static_cast<float>(infinity);
+
+    for (int triangle = 0; triangle < numTriangles; triangle++) {
+        const size_t triBase = static_cast<size_t>(triangle) * 3;
+        const size_t v0 = static_cast<size_t>(sceneIndices[triBase + 0]);
+        const size_t v1 = static_cast<size_t>(sceneIndices[triBase + 1]);
+        const size_t v2 = static_cast<size_t>(sceneIndices[triBase + 2]);
+        const size_t quadBase = static_cast<size_t>(triangle) * 18;
+
+        // define edges
+        for (size_t axis = 0; axis < 3; axis++) {
+            quadPoints[quadBase + 3 * 3 + axis] = (scenePoints[v0 * 3 + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 4 * 3 + axis] = (scenePoints[v1 * 3 + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 5 * 3 + axis] = (scenePoints[v2 * 3 + axis] - lightPosition[axis]) * inf;
+        }
+
+        const glm::vec3 nx0(sceneNormals[v0 * 3 + 0], sceneNormals[v0 * 3 + 1], sceneNormals[v0 * 3 + 2]);
+        const glm::vec3 nx1(sceneNormals[v1 * 3 + 0], sceneNormals[v1 * 3 + 1], sceneNormals[v1 * 3 + 2]);
+        const glm::vec3 nx2(sceneNormals[v2 * 3 + 0], sceneNormals[v2 * 3 + 1], sceneNormals[v2 * 3 + 2]);
+        const glm::vec3 n = (nx0 + nx1 + nx2) / 3.0f;
+
+        writeQuadIndices(quadIndices, triangle, glm::dot(n, lightPosition) >= 0.0f);
     }
 }

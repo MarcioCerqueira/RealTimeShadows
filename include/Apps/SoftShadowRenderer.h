@@ -1,7 +1,9 @@
 #ifndef SOFT_SHADOW_RENDERER_H
 #define SOFT_SHADOW_RENDERER_H
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <GL/glew.h>
 #include "Apps/AppContext.h"
 #include "Scene/LightSource/LightSource.h"
@@ -57,11 +59,11 @@ class SoftShadowRenderer {
     void displaySceneFromLightPOV(AppContext &ctx);
     void displaySceneFromCameraPOV(AppContext &ctx, GLuint shader);
     void displaySceneFromGBuffer(AppContext &ctx, GLuint shader);
-    void computeChildIndices(int level, int nodeIndex, int *childIndex) const;
-    bool evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLightSource *quadTree, int nodeIndex);
-    void evaluateAreaLightSource(AppContext &ctx, QuadTreeLightSource *quadTree, int nodeIndex);
-    void renderSubAreaLightSource(AppContext &ctx, QuadTreeLightSource *quadTree, int nodeIndex);
-    void renderAreaLightSource(AppContext &ctx, QuadTreeLightSource *quadTree, int nodeIndex);
+    std::array<int, 4> computeChildIndices(int level, int nodeIndex) const;
+    bool evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
+    void evaluateAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
+    void renderSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
+    void renderAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
     void renderHSM(AppContext &ctx);
     void renderMonteCarlo(AppContext &ctx);
     void renderAdaptiveLightSourceSampling(AppContext &ctx);
@@ -72,23 +74,23 @@ class SoftShadowRenderer {
     int shadowMapWidth = 512 * 2;
     int shadowMapHeight = 512 * 2;
 
-    LightSource *lightSource = nullptr;
-    UniformSampledLightSource *uniformSampledLightSource = nullptr;
-    QuadTreeLightSource *quadTreeLightSource = nullptr;
-    Filter *bilateralFilter = nullptr;
+    std::unique_ptr<LightSource> lightSource;
+    std::unique_ptr<UniformSampledLightSource> uniformSampledLightSource;
+    std::unique_ptr<QuadTreeLightSource> quadTreeLightSource;
+    std::unique_ptr<Filter> bilateralFilter;
 
-    GLuint textureArray[3] = {};
-    GLuint textures[30] = {};
-    GLuint frameBuffer[20] = {};
-    GLuint queryObject[1] = {};
+    std::array<GLuint, 2> textureArray = {};
+    std::array<GLuint, 30> textures = {};
+    std::array<GLuint, 20> frameBuffer = {};
+    GLuint queryObject = 0;
 
     glm::mat4 lightMVP{1.0f};
 
     bool depthShadowMapArrayAllocated = false;
     bool discontinuityMapArrayAllocated = false;
 
-    bool quadTreeShadowMapIndices[17][17] = {};
-    int quadTreeHash[17][17] = {};
+    std::array<std::array<bool, 17>, 17> quadTreeShadowMapIndices = {};
+    std::array<std::array<int, 17>, 17> quadTreeHash = {};
     bool adaptiveSamplingFinalRendering = false;
     bool firstFrame = true;
     bool temporalCoherency = false;
@@ -124,7 +126,7 @@ class SoftShadowRenderer {
     bool initialized = false;
 
 #ifdef RTS_HAS_CUDA
-    cudaGraphicsResource_t cudaResources[2] = {};
+    std::array<cudaGraphicsResource_t, 2> cudaResources = {};
     bool cudaInitialized = false;
 #endif
 };

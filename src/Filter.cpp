@@ -1,59 +1,54 @@
 #include "Filter.h"
 
-Filter::Filter() {
-
-    order = 0;
-    kernel = 0;
-    sigmaSpace = 0;
-    sigmaColor = 0;
-    iterations = 0;
-}
-
-Filter::~Filter() {
-
-    delete[] kernel;
-}
+#include <cmath>
+#include <vector>
 
 void Filter::buildGaussianKernel(int order) {
-
-    if (kernel != 0)
-        delete[] kernel;
-
-    this->order = order;
-    kernel = new float[order];
-    int *gaussianWeights = new int[order];
-    float norm = powf(2, order - 1);
-    int coef;
-
-    // first, we compute the gaussian kernel weights based on the Pascal's triangle
-    for (int j = 0; j <= order - 1; j++) {
-
-        if (j == 0)
-            coef = 1;
-        else
-            coef = coef * (order - 1 - j + 1) / j;
-
-        gaussianWeights[j] = coef;
+    if (order <= 0) {
+        this->order = 0;
+        kernel.clear();
+        return;
     }
 
-    // next, we normalize then based on the kernel size
-    for (int k = 0; k < order; k++)
-        kernel[k] = gaussianWeights[k] / norm;
+    this->order = order;
+    kernel.resize(static_cast<size_t>(order));
+    std::vector<int> gaussianWeights(static_cast<size_t>(order));
+    const float norm = std::pow(2.0f, static_cast<float>(order - 1));
+    int coef = 1;
 
-    delete[] gaussianWeights;
+    // first, we compute the gaussian kernel weights based on the Pascal's triangle
+    for (int j = 0; j < order; j++) {
+        if (j == 0) {
+            coef = 1;
+        } else {
+            coef = coef * (order - 1 - j + 1) / j;
+        }
+        gaussianWeights[static_cast<size_t>(j)] = coef;
+    }
+
+    // next, we normalize them based on the kernel size
+    for (int k = 0; k < order; k++) {
+        kernel[static_cast<size_t>(k)] = static_cast<float>(gaussianWeights[static_cast<size_t>(k)]) / norm;
+    }
 }
 
 void Filter::buildBilateralKernel(int order) {
-
-    if (kernel != 0)
-        delete[] kernel;
+    if (order <= 0) {
+        this->order = 0;
+        kernel.clear();
+        return;
+    }
 
     this->order = order;
-    kernel = new float[order];
-    int kernelCenter = order / 2;
+    kernel.assign(static_cast<size_t>(order), 0.0f);
+    const int kernelCenter = order / 2;
 
     for (int i = 0; i <= kernelCenter; i++) {
-        kernel[kernelCenter - i] = kernel[kernelCenter + i] =
-            0.39894f * expf((-0.5f * i * i) / (sigmaSpace * sigmaSpace)) / sigmaSpace;
+        const float value =
+            0.39894f * std::exp((-0.5f * static_cast<float>(i * i)) / (sigmaSpace * sigmaSpace)) / sigmaSpace;
+        kernel[static_cast<size_t>(kernelCenter - i)] = value;
+        if (kernelCenter + i < order) {
+            kernel[static_cast<size_t>(kernelCenter) + static_cast<size_t>(i)] = value;
+        }
     }
 }

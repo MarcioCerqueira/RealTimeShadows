@@ -1,7 +1,10 @@
 #ifndef APP_CONTEXT_H
 #define APP_CONTEXT_H
 
+#include <array>
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include "Viewers/MyGLTextureViewer.h"
@@ -21,10 +24,10 @@ struct AppContext {
     MyGLGeometryViewer geometryViewer;
     ShadowParams shadowParams;
 
-    Mesh *scene = nullptr;
-    SceneLoader *sceneLoader = nullptr;
-    GLuint sceneVBO[5] = {};
-    GLuint sceneTextures[4] = {};
+    std::unique_ptr<Mesh> scene;
+    std::unique_ptr<SceneLoader> sceneLoader;
+    std::array<GLuint, 5> sceneVBO = {};
+    std::array<GLuint, 4> sceneTextures = {};
 
     GLuint commonSceneShader = 0;
     GLuint commonGBufferShader = 0;
@@ -36,9 +39,9 @@ struct AppContext {
     glm::vec3 lightAt{0.0f};
     glm::vec3 lightUp{0.0f, 0.0f, 1.0f};
 
-    float translationVector[3] = {0.0f, 0.0f, 0.0f};
-    float lightTranslationVector[3] = {0.0f, 0.0f, 0.0f};
-    float rotationAngles[3] = {0.0f, 0.0f, 0.0f};
+    glm::vec3 translationVector{0.0f};
+    glm::vec3 lightTranslationVector{0.0f};
+    glm::vec3 rotationAngles{0.0f};
 
     bool animationOn = false;
     bool stop = false;
@@ -51,7 +54,7 @@ struct AppContext {
 
     bool cudaPbaInitialized = false;
 
-    void initCommonResources(const char *configurationFile);
+    void initCommonResources(const std::string &configurationFile);
     glm::vec3 computeLightPosition() const;
     glm::mat4 applySceneTransform(const glm::mat4 &baseModel) const;
     void drawSceneMesh(const glm::vec3 &lightPos);

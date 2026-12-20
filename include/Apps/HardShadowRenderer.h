@@ -1,7 +1,9 @@
 #ifndef HARD_SHADOW_RENDERER_H
 #define HARD_SHADOW_RENDERER_H
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <GL/glew.h>
 #include "Apps/AppContext.h"
 #include "Filter.h"
@@ -52,9 +54,9 @@ class HardShadowRenderer {
     int shadowMapWidth = 512 * 4;
     int shadowMapHeight = 512 * 4;
 
-    Filter *gaussianFilter = nullptr;
-    GLuint textures[20] = {};
-    GLuint frameBuffer[10] = {};
+    std::unique_ptr<Filter> gaussianFilter;
+    std::array<GLuint, 20> textures = {};
+    std::array<GLuint, 10> frameBuffer = {};
 
     glm::mat4 lightMVP{1.0f};
     glm::mat4 lightMV{1.0f};
@@ -75,7 +77,7 @@ class HardShadowRenderer {
     bool initialized = false;
 
 #ifdef RTS_HAS_CUDA
-    cudaGraphicsResource_t cudaResources[2] = {};
+    std::array<cudaGraphicsResource_t, 2> cudaResources = {};
     float *gpuNormalizedEDTImage = nullptr;
     bool cudaInitialized = false;
 #endif

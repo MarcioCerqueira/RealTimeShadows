@@ -1,124 +1,97 @@
-#include <math.h>
-#include <stddef.h>
 #include "Scene/LightSource/QuadTreeLightSource.h"
 
-QuadTreeLightSource::QuadTreeLightSource(QuadTreeLightSource *lightSource, const glm::vec3 &referenceSampleEye,
-                                         const glm::vec3 &referenceSampleAt) {
+#include <cmath>
 
-    LightSource::setUp(((LightSource *)lightSource)->getUp());
-    LightSource::setSize(((LightSource *)lightSource)->getSize());
-    this->level = lightSource->getLevel() + 1;
-    this->weight = 1.0 / powf(powf(2, level) + 1, 2);
-    this->referenceSampleEye = referenceSampleEye;
-    this->referenceSampleAt = referenceSampleAt;
+QuadTreeLightSource::QuadTreeLightSource(const QuadTreeLightSource &parent, const glm::vec3 &referenceSampleEye,
+                                         const glm::vec3 &referenceSampleAt)
+    : referenceSampleEye(referenceSampleEye), referenceSampleAt(referenceSampleAt), level(parent.getLevel() + 1) {
+    setUp(parent.getUp());
+    setSize(parent.getSize());
+    weight = 1.0f / std::pow(std::pow(2.0f, static_cast<float>(level)) + 1.0f, 2.0f);
     configureLeafNodes();
 }
 
-QuadTreeLightSource::QuadTreeLightSource(LightSource *lightSource) {
-
-    LightSource::setEye(lightSource->getEye());
-    LightSource::setAt(lightSource->getAt());
-    LightSource::setUp(lightSource->getUp());
-    LightSource::setSize(lightSource->getSize());
-    this->level = 0;
-    this->weight = 0.25;
+QuadTreeLightSource::QuadTreeLightSource(const LightSource &lightSource) : level(0), weight(0.25f) {
+    setEye(lightSource.getEye());
+    setAt(lightSource.getAt());
+    setUp(lightSource.getUp());
+    setSize(lightSource.getSize());
     configureLeafNodes();
-}
-
-QuadTreeLightSource::~QuadTreeLightSource() {
-
-    if (hasChildren)
-        for (int node = 0; node < 4; node++)
-            delete nodes[node];
-
-    hasChildren = true;
 }
 
 void QuadTreeLightSource::buildFirstLevel() {
-
     level = 0;
-    weight = 0.25;
+    weight = 0.25f;
     configureLeafNodes();
-    updateReferenceSamples(LightSource::getEye(), LightSource::getAt());
+    updateReferenceSamples(getEye(), getAt());
 }
 
 void QuadTreeLightSource::condense() {
-
     hasChildren = false;
-    for (int node = 0; node < 4; node++)
-        delete nodes[node];
+    for (auto &node : nodes) {
+        node.reset();
+    }
 }
 
 void QuadTreeLightSource::configureLeafNodes() {
-
     hasChildren = false;
-    for (int node = 0; node < 4; node++)
-        nodes[node] = NULL;
+    for (auto &node : nodes) {
+        node.reset();
+    }
 }
 
 void QuadTreeLightSource::subdivide() {
-
-    glm::vec3 childNodeEye[4];
-    glm::vec3 childNodeAt[4];
-
-    for (int node = 0; node < 4; node++) {
-        childNodeEye[node] = computeReferenceSamples(referenceSampleEye, node);
-        childNodeAt[node] = computeReferenceSamples(referenceSampleAt, node);
-        nodes[node] = new QuadTreeLightSource(this, childNodeEye[node], childNodeAt[node]);
+    for (size_t node = 0; node < nodes.size(); node++) {
+        const glm::vec3 childNodeEye = computeReferenceSamples(referenceSampleEye, static_cast<int>(node));
+        const glm::vec3 childNodeAt = computeReferenceSamples(referenceSampleAt, static_cast<int>(node));
+        nodes[node].reset(new QuadTreeLightSource(*this, childNodeEye, childNodeAt));
     }
 
     hasChildren = true;
 }
 
-glm::vec3 QuadTreeLightSource::getEye(int sampleIndex) {
-
-    glm::vec3 sampleEye = referenceSampleEye;
-    return computeUniformSamples(sampleEye, sampleIndex);
+glm::vec3 QuadTreeLightSource::getEye(int sampleIndex) const {
+    return computeUniformSamples(referenceSampleEye, sampleIndex);
 }
 
-glm::vec3 QuadTreeLightSource::getAt(int sampleIndex) {
-
-    glm::vec3 sampleAt = referenceSampleAt;
-    return computeUniformSamples(sampleAt, sampleIndex);
+glm::vec3 QuadTreeLightSource::getAt(int sampleIndex) const {
+    return computeUniformSamples(referenceSampleAt, sampleIndex);
 }
 
-glm::vec3 QuadTreeLightSource::computeUniformSamples(glm::vec3 sample, int sampleIndex) {
+glm::vec3 QuadTreeLightSource::computeUniformSamples(glm::vec3 sample, int sampleIndex) const {
+    const int div = static_cast<int>(std::pow(2.0f, static_cast<float>(level + 1)));
+    const float step = static_cast<float>(getSize()) / static_cast<float>(div);
+    const int col = sampleIndex % 2;
+    const int row = sampleIndex / 2;
 
-    int div = powf(2, level + 1);
-    float step = (float)LightSource::getSize() / div;
-
-    sample[0] += -step + (2 * step * (sampleIndex % 2));
-    sample[1] += -step + (2 * step * (int)(sampleIndex / 2));
+    sample[0] += -step + (2.0f * step * static_cast<float>(col));
+    sample[1] += -step + (2.0f * step * static_cast<float>(row));
 
     return sample;
 }
 
-glm::vec3 QuadTreeLightSource::computeReferenceSamples(glm::vec3 sample, int sampleIndex) {
+glm::vec3 QuadTreeLightSource::computeReferenceSamples(glm::vec3 sample, int sampleIndex) const {
+    const int div = static_cast<int>(std::pow(2.0f, static_cast<float>(level + 2)));
+    const float step = static_cast<float>(getSize()) / static_cast<float>(div);
+    const int col = sampleIndex % 2;
+    const int row = sampleIndex / 2;
 
-    int div = powf(2, level + 2);
-    float step = (float)LightSource::getSize() / div;
-
-    sample[0] += -step + (2 * step * (sampleIndex % 2));
-    sample[1] += -step + (2 * step * (int)(sampleIndex / 2));
+    sample[0] += -step + (2.0f * step * static_cast<float>(col));
+    sample[1] += -step + (2.0f * step * static_cast<float>(row));
 
     return sample;
 }
 
 void QuadTreeLightSource::updateReferenceSamples(const glm::vec3 &referenceSampleEye,
                                                  const glm::vec3 &referenceSampleAt) {
-
     this->referenceSampleEye = referenceSampleEye;
     this->referenceSampleAt = referenceSampleAt;
 
     if (hasChildren) {
-
-        glm::vec3 childNodeEye[4];
-        glm::vec3 childNodeAt[4];
-
-        for (int node = 0; node < 4; node++) {
-            childNodeEye[node] = computeReferenceSamples(referenceSampleEye, node);
-            childNodeAt[node] = computeReferenceSamples(referenceSampleAt, node);
-            nodes[node]->updateReferenceSamples(childNodeEye[node], childNodeAt[node]);
+        for (size_t node = 0; node < nodes.size(); node++) {
+            const glm::vec3 childNodeEye = computeReferenceSamples(referenceSampleEye, static_cast<int>(node));
+            const glm::vec3 childNodeAt = computeReferenceSamples(referenceSampleAt, static_cast<int>(node));
+            nodes[node]->updateReferenceSamples(childNodeEye, childNodeAt);
         }
     }
 }

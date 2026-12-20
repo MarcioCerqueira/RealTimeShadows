@@ -2,11 +2,12 @@
 #define APP_UTILS_H
 
 #include <cstdint>
+#include <string>
 
 struct AppOptions {
-    const char *configFile = nullptr;
-    const char *outputImagePath = nullptr;
-    const char *technique = nullptr;
+    std::string configFile;
+    std::string outputImagePath;
+    std::string technique;
     int benchmarkFrames = 5;
     int width = 0;
     int height = 0;
@@ -23,7 +24,7 @@ struct OffscreenTarget {
 
 enum class FrameCaptureResult : std::uint8_t { Continue, Captured, Failed };
 
-bool equalsIgnoreCase(const char *a, const char *b);
+bool equalsIgnoreCase(const std::string &a, const std::string &b);
 bool parseAppArguments(int argc, char **argv, AppOptions &options);
 bool createOffscreenTarget(int width, int height, OffscreenTarget &target);
 void destroyOffscreenTarget(OffscreenTarget &target);

@@ -1,6 +1,5 @@
 #include "Apps/AppContext.h"
 
-#include <stdio.h>
 #include <iostream>
 #include "Viewers/shader.h"
 #ifdef RTS_HAS_CUDA
@@ -8,39 +7,37 @@
 #include "EDT/pba2D.h"
 #endif
 
-void AppContext::initCommonResources(const char *configurationFile) {
+void AppContext::initCommonResources(const std::string &configurationFile) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glShadeModel(GL_SMOOTH);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
     if (sceneVBO[0] == 0) {
-        glGenBuffers(5, sceneVBO);
+        glGenBuffers(static_cast<GLsizei>(sceneVBO.size()), sceneVBO.data());
     }
     if (sceneTextures[0] == 0) {
-        glGenTextures(4, sceneTextures);
+        glGenTextures(static_cast<GLsizei>(sceneTextures.size()), sceneTextures.data());
     }
 
-    scene = new Mesh();
-    sceneLoader = new SceneLoader(configurationFile, scene);
+    scene.reset(new Mesh());
+    sceneLoader.reset(new SceneLoader(configurationFile, *scene));
     sceneLoader->load();
     std::cout << scene->getNumberOfTriangles() << " triangles" << '\n';
 
-    float centroid[3] = {0.0f, 0.0f, 0.0f};
-    scene->computeCentroid(centroid);
-
-    cameraEye = glm::vec3(sceneLoader->getCameraPosition()[0], sceneLoader->getCameraPosition()[1],
-                          sceneLoader->getCameraPosition()[2]);
-    cameraAt = glm::vec3(sceneLoader->getCameraAt()[0], sceneLoader->getCameraAt()[1], sceneLoader->getCameraAt()[2]);
+    cameraEye = sceneLoader->getCameraPosition();
+    cameraAt = sceneLoader->getCameraAt();
     cameraUp = glm::vec3(0.0f, 0.0f, 1.0f);
-    lightAt = glm::vec3(sceneLoader->getLightAt()[0], sceneLoader->getLightAt()[1], sceneLoader->getLightAt()[2]);
+    lightAt = sceneLoader->getLightAt();
     lightUp = glm::vec3(0.0f, 0.0f, 1.0f);
 
     textureViewer.loadQuad();
 
     if (scene->textureFromImage()) {
-        for (int num = 0; num < scene->getNumberOfTextures(); num++) {
-            textureViewer.loadRGBTexture(scene->getTexture()[num]->getData(), sceneTextures, num,
-                                         scene->getTexture()[num]->getWidth(), scene->getTexture()[num]->getHeight());
+        const auto &sceneImages = scene->getTextures();
+        const size_t texCount = sceneImages.size() < sceneTextures.size() ? sceneImages.size() : sceneTextures.size();
+        for (size_t num = 0; num < texCount; num++) {
+            textureViewer.loadRGBTexture(sceneImages[num].getData(), sceneTextures[num], sceneImages[num].getWidth(),
+                                         sceneImages[num].getHeight());
         }
     }
 
@@ -50,9 +47,7 @@ void AppContext::initCommonResources(const char *configurationFile) {
 }
 
 glm::vec3 AppContext::computeLightPosition() const {
-    glm::vec3 lightEye(sceneLoader->getLightPosition()[0] + lightTranslationVector[0],
-                       sceneLoader->getLightPosition()[1] + lightTranslationVector[1],
-                       sceneLoader->getLightPosition()[2] + lightTranslationVector[2]);
+    glm::vec3 lightEye = sceneLoader->getLightPosition() + lightTranslationVector;
 
     if (animationOn) {
         lightEye = glm::mat3(glm::rotate(animation / 10.0f, glm::vec3(0.0f, 1.0f, 0.0f))) * lightEye;
@@ -63,7 +58,7 @@ glm::vec3 AppContext::computeLightPosition() const {
 
 glm::mat4 AppContext::applySceneTransform(const glm::mat4 &baseModel) const {
     glm::mat4 model = baseModel;
-    model *= glm::translate(glm::vec3(translationVector[0], translationVector[1], translationVector[2]));
+    model *= glm::translate(translationVector);
     model *= glm::rotate(rotationAngles[0], glm::vec3(1.0f, 0.0f, 0.0f));
     model *= glm::rotate(rotationAngles[1], glm::vec3(0.0f, 1.0f, 0.0f));
     model *= glm::rotate(rotationAngles[2], glm::vec3(0.0f, 0.0f, 1.0f));
@@ -71,18 +66,17 @@ glm::mat4 AppContext::applySceneTransform(const glm::mat4 &baseModel) const {
 }
 
 void AppContext::drawSceneMesh(const glm::vec3 &lightPos) {
-    glm::mat4 projection = geometryViewer.getProjectionMatrix();
-    glm::mat4 view = geometryViewer.getViewMatrix();
-    glm::mat4 model = applySceneTransform(geometryViewer.getModelMatrix());
+    const glm::mat4 projection = geometryViewer.getProjectionMatrix();
+    const glm::mat4 view = geometryViewer.getViewMatrix();
+    const glm::mat4 model = applySceneTransform(geometryViewer.getModelMatrix());
 
     geometryViewer.setProjectionMatrix(projection);
     geometryViewer.setViewMatrix(view);
     geometryViewer.setModelMatrix(model);
     geometryViewer.configurePhong(lightPos, cameraEye);
 
-    geometryViewer.loadVBOs(sceneVBO, scene);
-    geometryViewer.drawMesh(sceneVBO, scene->getIndicesSize(), scene->getTextureCoordsSize(), scene->getColorsSize(),
-                            scene->textureFromImage(), sceneTextures, scene->getNumberOfTextures());
+    geometryViewer.loadVBOs(sceneVBO, *scene);
+    geometryViewer.drawMesh(sceneVBO, *scene, sceneTextures);
 }
 
 void AppContext::resetAllShadowParams() {
@@ -155,6 +149,8 @@ void AppContext::cleanup() {
     }
 #endif
 
+    textureViewer.cleanup();
+
     if (commonSceneShader != 0) {
         glDeleteProgram(commonSceneShader);
         commonSceneShader = 0;
@@ -168,20 +164,14 @@ void AppContext::cleanup() {
         commonPhongShadingShader = 0;
     }
     if (sceneVBO[0] != 0) {
-        glDeleteBuffers(5, sceneVBO);
-        for (GLuint &vbo : sceneVBO) {
-            vbo = 0;
-        }
+        glDeleteBuffers(static_cast<GLsizei>(sceneVBO.size()), sceneVBO.data());
+        sceneVBO.fill(0);
     }
     if (sceneTextures[0] != 0) {
-        glDeleteTextures(4, sceneTextures);
-        for (GLuint &tex : sceneTextures) {
-            tex = 0;
-        }
+        glDeleteTextures(static_cast<GLsizei>(sceneTextures.size()), sceneTextures.data());
+        sceneTextures.fill(0);
     }
 
-    delete scene;
-    scene = nullptr;
-    delete sceneLoader;
-    sceneLoader = nullptr;
+    scene.reset();
+    sceneLoader.reset();
 }

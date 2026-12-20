@@ -1,201 +1,105 @@
 #include "Viewers/shader.h"
 
-//
-// Print out the information log for a shader object
-//
-static void printShaderInfoLog(GLuint shader) {
-    int infologLength = 0;
-    int charsWritten = 0;
-    GLchar *infoLog = nullptr;
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+
+void printShaderInfoLog(GLuint shader) {
+    GLint infologLength = 0;
+    GLsizei charsWritten = 0;
 
     printOpenGLError();
-
     glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &infologLength);
-
     printOpenGLError();
 
     if (infologLength > 0) {
-        infoLog = static_cast<GLchar *>(malloc(infologLength));
-        if (infoLog == nullptr) {
-            printf("ERROR: Could not allocate InfoLog buffer\n");
-            exit(1);
-        }
-        glGetShaderInfoLog(shader, infologLength, &charsWritten, infoLog);
-        printf("Shader InfoLog:\n%s\n\n", infoLog);
-        free(infoLog);
+        std::string infoLog(static_cast<size_t>(infologLength), '\0');
+        glGetShaderInfoLog(shader, infologLength, &charsWritten, &infoLog[0]);
+        std::cout << "Shader InfoLog:\n" << infoLog.c_str() << "\n\n";
     }
     printOpenGLError();
 }
 
-//
-// Print out the information log for a program object
-//
-static void printProgramInfoLog(GLuint program) {
-    int infologLength = 0;
-    int charsWritten = 0;
-    GLchar *infoLog = nullptr;
+void printProgramInfoLog(GLuint program) {
+    GLint infologLength = 0;
+    GLsizei charsWritten = 0;
 
     printOpenGLError();
-
     glGetProgramiv(program, GL_INFO_LOG_LENGTH, &infologLength);
-
     printOpenGLError();
 
     if (infologLength > 0) {
-        infoLog = static_cast<GLchar *>(malloc(infologLength));
-        if (infoLog == nullptr) {
-            printf("ERROR: Could not allocate InfoLog buffer\n");
-            exit(1);
-        }
-        glGetProgramInfoLog(program, infologLength, &charsWritten, infoLog);
-        printf("Program InfoLog:\n%s\n\n", infoLog);
-        free(infoLog);
+        std::string infoLog(static_cast<size_t>(infologLength), '\0');
+        glGetProgramInfoLog(program, infologLength, &charsWritten, &infoLog[0]);
+        std::cout << "Program InfoLog:\n" << infoLog.c_str() << "\n\n";
     }
     printOpenGLError();
 }
 
-//
-// File name convention:
-//
-// <fileName>.vert
-// <fileName>.frag
-//
-static void resolveShaderPath(const char *fileName, EShaderType shaderType, char *outPath, size_t outSize) {
-    const char *ext = nullptr;
-    char candidate[1024];
-    FILE *probe = nullptr;
-
+std::string resolveShaderPath(const std::string &fileName, ShaderType shaderType) {
+    std::string ext;
     switch (shaderType) {
-    case EVertexShader:
+    case ShaderType::Vertex:
         ext = ".vert";
         break;
-    case EFragmentShader:
+    case ShaderType::Fragment:
         ext = ".frag";
         break;
-    default:
-        printf("ERROR: unknown shader file type\n");
-        exit(1);
     }
 
-    snprintf(candidate, sizeof(candidate), "%s%s", fileName, ext);
-    probe = fopen(candidate, "r");
-    if (probe != nullptr) {
-        fclose(probe);
-        snprintf(outPath, outSize, "%s", candidate);
-        return;
+    std::string localCandidate = fileName + ext;
+    {
+        std::ifstream probe(localCandidate);
+        if (probe.is_open()) {
+            return localCandidate;
+        }
     }
 
 #ifdef RTS_SHADER_BASE_DIR
-    snprintf(candidate, sizeof(candidate), "%s/%s%s", RTS_SHADER_BASE_DIR, fileName, ext);
-    probe = fopen(candidate, "r");
-    if (probe != nullptr) {
-        fclose(probe);
-        snprintf(outPath, outSize, "%s", candidate);
-        return;
+    std::string baseCandidate = std::string(RTS_SHADER_BASE_DIR) + "/" + fileName + ext;
+    {
+        std::ifstream probe(baseCandidate);
+        if (probe.is_open()) {
+            return baseCandidate;
+        }
     }
 #endif
 
-    snprintf(outPath, outSize, "%s%s", fileName, ext);
+    return localCandidate;
 }
 
-static int shaderSize(const char *fileName, EShaderType shaderType) {
-    int fd = -1;
-    char name[1024];
-    int count = -1;
-
-    resolveShaderPath(fileName, shaderType, name, sizeof(name));
-
-#ifdef _WIN32
-    fd = _open(name, _O_RDONLY);
-    if (fd != -1) {
-        count = _lseek(fd, 0, SEEK_END) + 1;
-        _close(fd);
+bool readShaderFile(const std::string &fileName, ShaderType shaderType, std::string &outSource) {
+    const std::string path = resolveShaderPath(fileName, shaderType);
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        return false;
     }
-#else
-    fd = open(name, O_RDONLY);
-    if (fd != -1) {
-        count = lseek(fd, 0, SEEK_END) + 1;
-        close(fd);
-    }
-#endif
 
-    return count;
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    if (file.bad()) {
+        return false;
+    }
+
+    outSource = buffer.str();
+    return !outSource.empty();
 }
 
-static int readShader(const char *fileName, EShaderType shaderType, char *shaderText, int size) {
-    FILE *fh = nullptr;
-    char name[1024];
-    int count = 0;
-
-    resolveShaderPath(fileName, shaderType, name, sizeof(name));
-
-    fh = fopen(name, "r");
-    if (fh == nullptr) {
-        return -1;
-    }
-
-    fseek(fh, 0, SEEK_SET);
-    count = static_cast<int>(fread(shaderText, 1, size, fh));
-    shaderText[count] = '\0';
-
-    if (ferror(fh) != 0) {
-        count = 0;
-    }
-
-    fclose(fh);
-    return count;
-}
-
-int readShaderSource(const char *fileName, GLchar **vertexShader, GLchar **fragmentShader) {
-    int vSize = shaderSize(fileName, EVertexShader);
-    int fSize = shaderSize(fileName, EFragmentShader);
-
-    if ((vSize == -1) || (fSize == -1)) {
-        fprintf(stderr, "ERROR: Cannot determine size of shader %s\n", fileName);
-        exit(1);
-    }
-
-    *vertexShader = static_cast<GLchar *>(malloc(vSize));
-    *fragmentShader = static_cast<GLchar *>(malloc(fSize));
-    if (*vertexShader == nullptr || *fragmentShader == nullptr) {
-        free(*vertexShader);
-        free(*fragmentShader);
-        *vertexShader = nullptr;
-        *fragmentShader = nullptr;
-        fprintf(stderr, "ERROR: Out of memory reading shader %s\n", fileName);
-        exit(1);
-    }
-
-    if (readShader(fileName, EVertexShader, *vertexShader, vSize) <= 0) {
-        fprintf(stderr, "ERROR: Cannot read shader file %s.vert\n", fileName);
-        free(*vertexShader);
-        free(*fragmentShader);
-        *vertexShader = nullptr;
-        *fragmentShader = nullptr;
-        return 0;
-    }
-    if (readShader(fileName, EFragmentShader, *fragmentShader, fSize) <= 0) {
-        fprintf(stderr, "ERROR: Cannot read shader file %s.frag\n", fileName);
-        free(*vertexShader);
-        free(*fragmentShader);
-        *vertexShader = nullptr;
-        *fragmentShader = nullptr;
-        return 0;
-    }
-
-    return 1;
-}
-
-static GLuint compileAndLinkProgram(const GLchar *shVertex, const GLchar *shFragment) {
+GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shFragment) {
     GLint vertCompiled = 0;
     GLint fragCompiled = 0;
     GLint linked = 0;
 
-    GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
-    GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
+    const GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
+    const GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
 
-    glShaderSource(vertexShader, 1, &shVertex, nullptr);
-    glShaderSource(fragmentShader, 1, &shFragment, nullptr);
+    const GLchar *vertPtr = shVertex.c_str();
+    const GLchar *fragPtr = shFragment.c_str();
+    glShaderSource(vertexShader, 1, &vertPtr, nullptr);
+    glShaderSource(fragmentShader, 1, &fragPtr, nullptr);
 
     glCompileShader(vertexShader);
     printOpenGLError();
@@ -213,7 +117,7 @@ static GLuint compileAndLinkProgram(const GLchar *shVertex, const GLchar *shFrag
         return 0;
     }
 
-    GLuint program = glCreateProgram();
+    const GLuint program = glCreateProgram();
     glAttachShader(program, vertexShader);
     glAttachShader(program, fragmentShader);
 
@@ -233,55 +137,77 @@ static GLuint compileAndLinkProgram(const GLchar *shVertex, const GLchar *shFrag
     return program;
 }
 
+} // namespace
+
+bool readShaderSource(const std::string &fileName, std::string &vertexShader, std::string &fragmentShader) {
+    if (!readShaderFile(fileName, ShaderType::Vertex, vertexShader)) {
+        std::cerr << "ERROR: Cannot read shader file " << fileName << ".vert\n";
+        vertexShader.clear();
+        fragmentShader.clear();
+        return false;
+    }
+    if (!readShaderFile(fileName, ShaderType::Fragment, fragmentShader)) {
+        std::cerr << "ERROR: Cannot read shader file " << fileName << ".frag\n";
+        vertexShader.clear();
+        fragmentShader.clear();
+        return false;
+    }
+
+    return true;
+}
+
 int printOglError(const char *file, int line) {
-    GLenum glErr = GL_NO_ERROR;
+    GLenum glErr = glGetError();
     int retCode = 0;
 
-    glErr = glGetError();
     while (glErr != GL_NO_ERROR) {
-        printf("glError in file %s @ line %d: %s\n", file, line, gluErrorString(glErr));
+        std::cout << "glError in file " << file << " @ line " << line << ": " << gluErrorString(glErr) << '\n';
         retCode = 1;
         glErr = glGetError();
     }
     return retCode;
 }
 
-void getGlVersion(int *major, int *minor) {
-    const char *verstr = reinterpret_cast<const char *>(glGetString(GL_VERSION));
-    if ((verstr == nullptr) || (sscanf(verstr, "%d.%d", major, minor) != 2)) {
-        *major = *minor = 0;
-        fprintf(stderr, "Invalid GL_VERSION format!!!\n");
+void getGlVersion(int &major, int &minor) {
+    const auto *verstr = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+    if (verstr == nullptr) {
+        major = 0;
+        minor = 0;
+        std::cerr << "Invalid GL_VERSION format!!!\n";
+        return;
+    }
+
+    std::istringstream iss(verstr);
+    char dot = '\0';
+    if (!(iss >> major >> dot >> minor) || dot != '.') {
+        major = 0;
+        minor = 0;
+        std::cerr << "Invalid GL_VERSION format!!!\n";
     }
 }
 
-GLuint loadShaderProgram(const char *shaderName) {
+GLuint loadShaderProgram(const std::string &shaderName) {
     static bool versionChecked = false;
     if (!versionChecked) {
         int glMajor = 0;
         int glMinor = 0;
-        getGlVersion(&glMajor, &glMinor);
-        printf("GL_VERSION major=%d minor=%d\n", glMajor, glMinor);
+        getGlVersion(glMajor, glMinor);
+        std::cout << "GL_VERSION major=" << glMajor << " minor=" << glMinor << '\n';
         if (glMajor < 2) {
-            fprintf(stderr, "ERROR: Support for OpenGL 2.0 is required for this demo...exiting\n");
-            exit(1);
+            throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
         }
         versionChecked = true;
     }
 
-    GLchar *vertexShaderSource = nullptr;
-    GLchar *fragmentShaderSource = nullptr;
-    if (readShaderSource(shaderName, &vertexShaderSource, &fragmentShaderSource) == 0) {
-        fprintf(stderr, "ERROR: Failed to read shader %s\n", shaderName);
-        exit(1);
+    std::string vertexShaderSource;
+    std::string fragmentShaderSource;
+    if (!readShaderSource(shaderName, vertexShaderSource, fragmentShaderSource)) {
+        throw std::runtime_error("Failed to read shader: " + shaderName);
     }
 
-    GLuint program = compileAndLinkProgram(vertexShaderSource, fragmentShaderSource);
-    free(vertexShaderSource);
-    free(fragmentShaderSource);
-
+    const GLuint program = compileAndLinkProgram(vertexShaderSource, fragmentShaderSource);
     if (program == 0) {
-        fprintf(stderr, "ERROR: Failed to compile/link shader %s\n", shaderName);
-        exit(1);
+        throw std::runtime_error("Failed to compile/link shader: " + shaderName);
     }
 
     glUseProgram(0);

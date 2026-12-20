@@ -5,12 +5,13 @@
 
 class LightSource {
   public:
-    LightSource();
+    LightSource() = default;
+    virtual ~LightSource() = default;
 
-    glm::vec3 getUp() { return up; }
-    glm::vec3 getEye() { return eye; }
-    glm::vec3 getAt() { return at; }
-    int getSize() { return size; }
+    const glm::vec3 &getUp() const { return up; }
+    const glm::vec3 &getEye() const { return eye; }
+    const glm::vec3 &getAt() const { return at; }
+    int getSize() const { return size; }
 
     void setEye(const glm::vec3 &eye) { this->eye = eye; }
     void setAt(const glm::vec3 &at) { this->at = at; }
@@ -18,10 +19,10 @@ class LightSource {
     void setSize(int size) { this->size = size; }
 
   private:
-    glm::vec3 eye;
-    glm::vec3 at;
-    glm::vec3 up;
-    int size;
+    glm::vec3 eye{0.0f};
+    glm::vec3 at{0.0f};
+    glm::vec3 up{0.0f, 0.0f, 1.0f};
+    int size = 0;
 };
 
 #endif

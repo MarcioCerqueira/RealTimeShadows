@@ -1,7 +1,9 @@
-#include <stdio.h>
-#include <stdlib.h>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include "Apps/AppUtils.h"
@@ -47,14 +49,14 @@ bool g_changePenumbraSizeOn = false;
 bool g_changeBlockerSearchSizeOn = false;
 
 void printValidTechniques() {
-    fprintf(stderr, "Valid techniques:\n"
-                    "  Shadow Volumes:      HardShadow (alias: ShadowVolumes)\n"
-                    "  Hard Shadow Mapping: TraditionalSM, BilinearPCF, TricubicPCF, VSM, ESM, EVSM, MSM,\n"
-                    "                       ConservativeSMSR, NonConservativeSMSR, RSMSS, RPCFPlusSMSR,\n"
-                    "                       RPCFPlusRSMSS, EDTSM\n"
-                    "  Soft Shadow Mapping: PCSS, SAVSM, VSSM, ESSM, MSSM, RBSSM, EDTSSM,\n"
-                    "                       SSPCSS, SSABSS, SSSM, SSRBSSM, SSEDTSSM,\n"
-                    "                       MonteCarlo, AdaptiveSampling, RBAdaptiveSampling\n");
+    std::cerr << "Valid techniques:\n"
+                 "  Shadow Volumes:      HardShadow (alias: ShadowVolumes)\n"
+                 "  Hard Shadow Mapping: TraditionalSM, BilinearPCF, TricubicPCF, VSM, ESM, EVSM, MSM,\n"
+                 "                       ConservativeSMSR, NonConservativeSMSR, RSMSS, RPCFPlusSMSR,\n"
+                 "                       RPCFPlusRSMSS, EDTSM\n"
+                 "  Soft Shadow Mapping: PCSS, SAVSM, VSSM, ESSM, MSSM, RBSSM, EDTSSM,\n"
+                 "                       SSPCSS, SSABSS, SSSM, SSRBSSM, SSEDTSSM,\n"
+                 "                       MonteCarlo, AdaptiveSampling, RBAdaptiveSampling\n";
 }
 
 void activateShadowVolumes() {
@@ -72,8 +74,8 @@ void activateSoftShadow(SoftShadowTechnique technique) {
     g_activeCategory = ShadowCategory::SoftShadowMapping;
 }
 
-bool selectTechniqueByName(const char *name) {
-    if (name == nullptr) {
+bool selectTechniqueByName(const std::string &name) {
+    if (name.empty()) {
         activateHardShadow(HardShadowTechnique::TraditionalSM);
         return true;
     }
@@ -85,137 +87,82 @@ bool selectTechniqueByName(const char *name) {
     }
 
     // Hard shadow mapping
-    if (equalsIgnoreCase(name, "TraditionalSM")) {
-        activateHardShadow(HardShadowTechnique::TraditionalSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "BilinearPCF")) {
-        activateHardShadow(HardShadowTechnique::BilinearPCF);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "TricubicPCF")) {
-        activateHardShadow(HardShadowTechnique::TricubicPCF);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "VSM")) {
-        activateHardShadow(HardShadowTechnique::VSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "ESM")) {
-        activateHardShadow(HardShadowTechnique::ESM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "EVSM")) {
-        activateHardShadow(HardShadowTechnique::EVSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "MSM")) {
-        activateHardShadow(HardShadowTechnique::MSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "ConservativeSMSR")) {
-        activateHardShadow(HardShadowTechnique::ConservativeSMSR);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "NonConservativeSMSR")) {
-        activateHardShadow(HardShadowTechnique::NonConservativeSMSR);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "RSMSS")) {
-        activateHardShadow(HardShadowTechnique::RSMSS);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "RPCFPlusSMSR")) {
-        activateHardShadow(HardShadowTechnique::RPCFPlusSMSR);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "RPCFPlusRSMSS")) {
-        activateHardShadow(HardShadowTechnique::RPCFPlusRSMSS);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "EDTSM")) {
+    struct HardEntry {
+        const char *name;
+        HardShadowTechnique technique;
+        bool requiresCuda;
+    };
+    const std::array<HardEntry, 13> hardTechniques = {{
+        {"TraditionalSM", HardShadowTechnique::TraditionalSM, false},
+        {"BilinearPCF", HardShadowTechnique::BilinearPCF, false},
+        {"TricubicPCF", HardShadowTechnique::TricubicPCF, false},
+        {"VSM", HardShadowTechnique::VSM, false},
+        {"ESM", HardShadowTechnique::ESM, false},
+        {"EVSM", HardShadowTechnique::EVSM, false},
+        {"MSM", HardShadowTechnique::MSM, false},
+        {"ConservativeSMSR", HardShadowTechnique::ConservativeSMSR, false},
+        {"NonConservativeSMSR", HardShadowTechnique::NonConservativeSMSR, false},
+        {"RSMSS", HardShadowTechnique::RSMSS, false},
+        {"RPCFPlusSMSR", HardShadowTechnique::RPCFPlusSMSR, false},
+        {"RPCFPlusRSMSS", HardShadowTechnique::RPCFPlusRSMSS, false},
+        {"EDTSM", HardShadowTechnique::EDTSM, true},
+    }};
+    for (const auto &entry : hardTechniques) {
+        if (equalsIgnoreCase(name, entry.name)) {
+            if (entry.requiresCuda) {
 #ifdef RTS_HAS_CUDA
-        activateHardShadow(HardShadowTechnique::EDTSM);
-        return true;
+                activateHardShadow(entry.technique);
+                return true;
 #else
-        fprintf(stderr, "ERROR: Technique \"%s\" requires CUDA Toolkit (build with nvcc enabled).\n", name);
-        return false;
+                std::cerr << "ERROR: Technique \"" << name << "\" requires CUDA Toolkit (build with nvcc enabled).\n";
+                return false;
 #endif
+            }
+            activateHardShadow(entry.technique);
+            return true;
+        }
     }
 
     // Soft shadow mapping
-    if (equalsIgnoreCase(name, "PCSS")) {
-        activateSoftShadow(SoftShadowTechnique::PCSS);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "SAVSM")) {
-        activateSoftShadow(SoftShadowTechnique::SAVSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "VSSM")) {
-        activateSoftShadow(SoftShadowTechnique::VSSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "ESSM")) {
-        activateSoftShadow(SoftShadowTechnique::ESSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "MSSM")) {
-        activateSoftShadow(SoftShadowTechnique::MSSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "RBSSM")) {
-        activateSoftShadow(SoftShadowTechnique::RBSSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "EDTSSM")) {
+    struct SoftEntry {
+        const char *name;
+        SoftShadowTechnique technique;
+        bool requiresCuda;
+    };
+    const std::array<SoftEntry, 15> softTechniques = {{
+        {"PCSS", SoftShadowTechnique::PCSS, false},
+        {"SAVSM", SoftShadowTechnique::SAVSM, false},
+        {"VSSM", SoftShadowTechnique::VSSM, false},
+        {"ESSM", SoftShadowTechnique::ESSM, false},
+        {"MSSM", SoftShadowTechnique::MSSM, false},
+        {"RBSSM", SoftShadowTechnique::RBSSM, false},
+        {"EDTSSM", SoftShadowTechnique::EDTSSM, true},
+        {"SSPCSS", SoftShadowTechnique::SSPCSS, false},
+        {"SSABSS", SoftShadowTechnique::SSABSS, false},
+        {"SSSM", SoftShadowTechnique::SSSM, false},
+        {"SSRBSSM", SoftShadowTechnique::SSRBSSM, false},
+        {"SSEDTSSM", SoftShadowTechnique::SSEDTSSM, true},
+        {"MonteCarlo", SoftShadowTechnique::MonteCarlo, false},
+        {"AdaptiveSampling", SoftShadowTechnique::AdaptiveSampling, false},
+        {"RBAdaptiveSampling", SoftShadowTechnique::RBAdaptiveSampling, false},
+    }};
+    for (const auto &entry : softTechniques) {
+        if (equalsIgnoreCase(name, entry.name)) {
+            if (entry.requiresCuda) {
 #ifdef RTS_HAS_CUDA
-        activateSoftShadow(SoftShadowTechnique::EDTSSM);
-        return true;
+                activateSoftShadow(entry.technique);
+                return true;
 #else
-        fprintf(stderr, "ERROR: Technique \"%s\" requires CUDA Toolkit (build with nvcc enabled).\n", name);
-        return false;
+                std::cerr << "ERROR: Technique \"" << name << "\" requires CUDA Toolkit (build with nvcc enabled).\n";
+                return false;
 #endif
-    }
-    if (equalsIgnoreCase(name, "SSPCSS")) {
-        activateSoftShadow(SoftShadowTechnique::SSPCSS);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "SSABSS")) {
-        activateSoftShadow(SoftShadowTechnique::SSABSS);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "SSSM")) {
-        activateSoftShadow(SoftShadowTechnique::SSSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "SSRBSSM")) {
-        activateSoftShadow(SoftShadowTechnique::SSRBSSM);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "SSEDTSSM")) {
-#ifdef RTS_HAS_CUDA
-        activateSoftShadow(SoftShadowTechnique::SSEDTSSM);
-        return true;
-#else
-        fprintf(stderr, "ERROR: Technique \"%s\" requires CUDA Toolkit (build with nvcc enabled).\n", name);
-        return false;
-#endif
-    }
-    if (equalsIgnoreCase(name, "MonteCarlo")) {
-        activateSoftShadow(SoftShadowTechnique::MonteCarlo);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "AdaptiveSampling")) {
-        activateSoftShadow(SoftShadowTechnique::AdaptiveSampling);
-        return true;
-    }
-    if (equalsIgnoreCase(name, "RBAdaptiveSampling")) {
-        activateSoftShadow(SoftShadowTechnique::RBAdaptiveSampling);
-        return true;
+            }
+            activateSoftShadow(entry.technique);
+            return true;
+        }
     }
 
-    fprintf(stderr, "ERROR: Unknown technique \"%s\".\n", name);
+    std::cerr << "ERROR: Unknown technique \"" << name << "\".\n";
     printValidTechniques();
     return false;
 }
@@ -251,7 +198,7 @@ void display() {
         break;
     }
 
-    FrameCaptureResult captureResult =
+    const FrameCaptureResult captureResult =
         endFrameAndMaybeCapture(g_appOptions, g_ctx.windowWidth, g_ctx.windowHeight, g_ctx.outputFBO);
     if (g_appOptions.offscreen) {
         if (captureResult != FrameCaptureResult::Continue) {
@@ -281,7 +228,7 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
     switch (key) {
     case 27:
         cleanupAll();
-        exit(0);
+        std::exit(0);
     case 's':
         g_softShadowRenderer.toggleSAT(g_ctx);
         break;
@@ -304,31 +251,32 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
 }
 
 void specialKeyboard(int key, int /*x*/, int /*y*/) {
+    const float vel = static_cast<float>(g_ctx.vel);
     float savedZ = 0.0f;
     switch (key) {
     case GLUT_KEY_UP:
         if (g_cameraOn) {
             if (g_translationOn) {
-                g_ctx.cameraEye[1] += g_ctx.vel;
-                g_ctx.cameraAt[1] += g_ctx.vel;
+                g_ctx.cameraEye[1] += vel;
+                g_ctx.cameraAt[1] += vel;
             }
             if (g_rotationOn) {
                 savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * g_ctx.vel, glm::vec3(1.0f, 0.0f, 0.0f))) * g_ctx.cameraAt;
+                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * g_ctx.cameraAt;
                 g_ctx.cameraAt[2] = savedZ;
                 g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(5.0f * g_ctx.vel, glm::vec3(1.0f, 0.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                    glm::mat3(glm::rotate(5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
             }
         } else {
             if (g_translationOn) {
-                g_ctx.translationVector[1] += g_ctx.vel;
+                g_ctx.translationVector[1] += vel;
             }
             if (g_rotationOn) {
-                g_ctx.rotationAngles[1] += 5.0f * g_ctx.vel;
+                g_ctx.rotationAngles[1] += 5.0f * vel;
             }
         }
         if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[1] += 5.0f * g_ctx.vel;
+            g_ctx.lightTranslationVector[1] += 5.0f * vel;
         }
         if (g_shadowIntensityOn) {
             g_ctx.shadowIntensity += 0.05f;
@@ -350,27 +298,26 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
     case GLUT_KEY_DOWN:
         if (g_cameraOn) {
             if (g_translationOn) {
-                g_ctx.cameraEye[1] -= g_ctx.vel;
-                g_ctx.cameraAt[1] -= g_ctx.vel;
+                g_ctx.cameraEye[1] -= vel;
+                g_ctx.cameraAt[1] -= vel;
             }
             if (g_rotationOn) {
                 savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt =
-                    glm::mat3(glm::rotate(-5.0f * g_ctx.vel, glm::vec3(1.0f, 0.0f, 0.0f))) * g_ctx.cameraAt;
+                g_ctx.cameraAt = glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * g_ctx.cameraAt;
                 g_ctx.cameraAt[2] = savedZ;
-                g_ctx.cameraUp = glm::mat3(glm::rotate(-5.0f * g_ctx.vel, glm::vec3(1.0f, 0.0f, 0.0f))) *
-                                 glm::vec3(0.0f, 1.0f, 0.0f);
+                g_ctx.cameraUp =
+                    glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
             }
         } else {
             if (g_translationOn) {
-                g_ctx.translationVector[1] -= g_ctx.vel;
+                g_ctx.translationVector[1] -= vel;
             }
             if (g_rotationOn) {
-                g_ctx.rotationAngles[1] -= 5.0f * g_ctx.vel;
+                g_ctx.rotationAngles[1] -= 5.0f * vel;
             }
         }
         if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[1] -= 5.0f * g_ctx.vel;
+            g_ctx.lightTranslationVector[1] -= 5.0f * vel;
         }
         if (g_shadowIntensityOn) {
             g_ctx.shadowIntensity -= 0.05f;
@@ -392,99 +339,97 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
     case GLUT_KEY_LEFT:
         if (g_cameraOn) {
             if (g_translationOn) {
-                g_ctx.cameraEye[0] -= g_ctx.vel;
-                g_ctx.cameraAt[0] -= g_ctx.vel;
+                g_ctx.cameraEye[0] -= vel;
+                g_ctx.cameraAt[0] -= vel;
             }
             if (g_rotationOn) {
                 savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt =
-                    glm::mat3(glm::rotate(-5.0f * g_ctx.vel, glm::vec3(0.0f, 1.0f, 0.0f))) * g_ctx.cameraAt;
+                g_ctx.cameraAt = glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * g_ctx.cameraAt;
                 g_ctx.cameraAt[2] = savedZ;
-                g_ctx.cameraUp = glm::mat3(glm::rotate(-5.0f * g_ctx.vel, glm::vec3(0.0f, 1.0f, 0.0f))) *
-                                 glm::vec3(0.0f, 1.0f, 0.0f);
+                g_ctx.cameraUp =
+                    glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
             }
         } else {
             if (g_translationOn) {
-                g_ctx.translationVector[0] -= g_ctx.vel;
+                g_ctx.translationVector[0] -= vel;
             }
             if (g_rotationOn) {
-                g_ctx.rotationAngles[0] -= 5.0f * g_ctx.vel;
+                g_ctx.rotationAngles[0] -= 5.0f * vel;
             }
         }
         if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[0] -= 5.0f * g_ctx.vel;
+            g_ctx.lightTranslationVector[0] -= 5.0f * vel;
         }
         break;
     case GLUT_KEY_RIGHT:
         if (g_cameraOn) {
             if (g_translationOn) {
-                g_ctx.cameraEye[0] += g_ctx.vel;
-                g_ctx.cameraAt[0] += g_ctx.vel;
+                g_ctx.cameraEye[0] += vel;
+                g_ctx.cameraAt[0] += vel;
             }
             if (g_rotationOn) {
                 savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * g_ctx.vel, glm::vec3(0.0f, 1.0f, 0.0f))) * g_ctx.cameraAt;
+                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * g_ctx.cameraAt;
                 g_ctx.cameraAt[2] = savedZ;
                 g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(5.0f * g_ctx.vel, glm::vec3(0.0f, 1.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                    glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
             }
         } else {
             if (g_translationOn) {
-                g_ctx.translationVector[0] += g_ctx.vel;
+                g_ctx.translationVector[0] += vel;
             }
             if (g_rotationOn) {
-                g_ctx.rotationAngles[0] += 5.0f * g_ctx.vel;
+                g_ctx.rotationAngles[0] += 5.0f * vel;
             }
         }
         if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[0] += 5.0f * g_ctx.vel;
+            g_ctx.lightTranslationVector[0] += 5.0f * vel;
         }
         break;
     case GLUT_KEY_PAGE_UP:
         if (g_cameraOn) {
             if (g_translationOn) {
-                g_ctx.cameraEye[2] += g_ctx.vel;
-                g_ctx.cameraAt[2] += g_ctx.vel;
+                g_ctx.cameraEye[2] += vel;
+                g_ctx.cameraAt[2] += vel;
             }
             if (g_rotationOn) {
-                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * g_ctx.vel, glm::vec3(0.0f, 0.0f, 1.0f))) * g_ctx.cameraAt;
+                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * g_ctx.cameraAt;
                 g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(5.0f * g_ctx.vel, glm::vec3(0.0f, 0.0f, 1.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                    glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
             }
         } else {
             if (g_translationOn) {
-                g_ctx.translationVector[2] += g_ctx.vel;
+                g_ctx.translationVector[2] += vel;
             }
             if (g_rotationOn) {
-                g_ctx.rotationAngles[2] += 5.0f * g_ctx.vel;
+                g_ctx.rotationAngles[2] += 5.0f * vel;
             }
         }
         if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[2] += 5.0f * g_ctx.vel;
+            g_ctx.lightTranslationVector[2] += 5.0f * vel;
         }
         break;
     case GLUT_KEY_PAGE_DOWN:
         if (g_cameraOn) {
             if (g_translationOn) {
-                g_ctx.cameraEye[2] -= g_ctx.vel;
-                g_ctx.cameraAt[2] -= g_ctx.vel;
+                g_ctx.cameraEye[2] -= vel;
+                g_ctx.cameraAt[2] -= vel;
             }
             if (g_rotationOn) {
-                g_ctx.cameraAt =
-                    glm::mat3(glm::rotate(-5.0f * g_ctx.vel, glm::vec3(0.0f, 0.0f, 1.0f))) * g_ctx.cameraAt;
-                g_ctx.cameraUp = glm::mat3(glm::rotate(-5.0f * g_ctx.vel, glm::vec3(0.0f, 0.0f, 1.0f))) *
-                                 glm::vec3(0.0f, 1.0f, 0.0f);
+                g_ctx.cameraAt = glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * g_ctx.cameraAt;
+                g_ctx.cameraUp =
+                    glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
             }
         } else {
             if (g_translationOn) {
-                g_ctx.translationVector[2] -= g_ctx.vel;
+                g_ctx.translationVector[2] -= vel;
             }
             if (g_rotationOn) {
-                g_ctx.rotationAngles[2] -= 5.0f * g_ctx.vel;
+                g_ctx.rotationAngles[2] -= 5.0f * vel;
             }
         }
         if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[2] -= 5.0f * g_ctx.vel;
+            g_ctx.lightTranslationVector[2] -= 5.0f * vel;
         }
         break;
     default:
@@ -681,20 +626,21 @@ void otherFunctionsMenu(int id) {
         }
         break;
     case 1: {
-        glm::vec3 lightEye = (g_activeCategory == ShadowCategory::SoftShadowMapping)
-                                 ? g_softShadowRenderer.getLightEye(g_ctx)
-                                 : g_ctx.computeLightPosition();
-        glm::vec3 lightAt = (g_activeCategory == ShadowCategory::SoftShadowMapping)
-                                ? g_softShadowRenderer.getLightAt(g_ctx)
-                                : g_ctx.lightAt;
-        printf("LightPosition: %f %f %f\n", lightEye[0], lightEye[1], lightEye[2]);
-        printf("LightAt: %f %f %f\n", lightAt[0], lightAt[1], lightAt[2]);
-        printf("CameraPosition: %f %f %f\n", g_ctx.cameraEye[0], g_ctx.cameraEye[1], g_ctx.cameraEye[2]);
-        printf("CameraAt: %f %f %f\n", g_ctx.cameraAt[0], g_ctx.cameraAt[1], g_ctx.cameraAt[2]);
-        printf("Global Translation: %f %f %f\n", g_ctx.translationVector[0], g_ctx.translationVector[1],
-               g_ctx.translationVector[2]);
-        printf("Global Rotation: %f %f %f\n", g_ctx.rotationAngles[0], g_ctx.rotationAngles[1],
-               g_ctx.rotationAngles[2]);
+        const glm::vec3 lightEye = (g_activeCategory == ShadowCategory::SoftShadowMapping)
+                                       ? g_softShadowRenderer.getLightEye(g_ctx)
+                                       : g_ctx.computeLightPosition();
+        const glm::vec3 lightAt = (g_activeCategory == ShadowCategory::SoftShadowMapping)
+                                      ? g_softShadowRenderer.getLightAt(g_ctx)
+                                      : g_ctx.lightAt;
+        std::cout << "LightPosition: " << lightEye[0] << ' ' << lightEye[1] << ' ' << lightEye[2] << '\n';
+        std::cout << "LightAt: " << lightAt[0] << ' ' << lightAt[1] << ' ' << lightAt[2] << '\n';
+        std::cout << "CameraPosition: " << g_ctx.cameraEye[0] << ' ' << g_ctx.cameraEye[1] << ' ' << g_ctx.cameraEye[2]
+                  << '\n';
+        std::cout << "CameraAt: " << g_ctx.cameraAt[0] << ' ' << g_ctx.cameraAt[1] << ' ' << g_ctx.cameraAt[2] << '\n';
+        std::cout << "Global Translation: " << g_ctx.translationVector[0] << ' ' << g_ctx.translationVector[1] << ' '
+                  << g_ctx.translationVector[2] << '\n';
+        std::cout << "Global Rotation: " << g_ctx.rotationAngles[0] << ' ' << g_ctx.rotationAngles[1] << ' '
+                  << g_ctx.rotationAngles[2] << '\n';
         break;
     }
     default:
@@ -705,10 +651,10 @@ void otherFunctionsMenu(int id) {
 void mainMenu(int /*id*/) {}
 
 void createMenu() {
-    GLint shadowVolumesMenuID = glutCreateMenu(shadowVolumesMenu);
+    const GLint shadowVolumesMenuID = glutCreateMenu(shadowVolumesMenu);
     glutAddMenuEntry("Stencil Shadow Volumes (Hard Shadow)", 0);
 
-    GLint hardShadowFilteringMenuID = glutCreateMenu(hardShadowFilteringMenu);
+    const GLint hardShadowFilteringMenuID = glutCreateMenu(hardShadowFilteringMenu);
     glutAddMenuEntry("Bilinear Percentage-Closer Filtering", 0);
     glutAddMenuEntry("Tricubic Percentage-Closer Filtering", 1);
     glutAddMenuEntry("Variance Shadow Mapping", 2);
@@ -716,7 +662,7 @@ void createMenu() {
     glutAddMenuEntry("Exponential Variance Shadow Mapping", 4);
     glutAddMenuEntry("Moment Shadow Mapping", 5);
 
-    GLint hardShadowRbsmMenuID = glutCreateMenu(hardShadowRbsmMenu);
+    const GLint hardShadowRbsmMenuID = glutCreateMenu(hardShadowRbsmMenu);
     glutAddMenuEntry("Conservative Revectorization-based Shadow Mapping", 0);
     glutAddMenuEntry("Non-Conservative Revectorization-based Shadow Mapping", 1);
     glutAddMenuEntry("Revectorization-based Filtering (1D)", 2);
@@ -726,18 +672,18 @@ void createMenu() {
     glutAddMenuEntry("Euclidean Distance Transform Shadow Mapping (CUDA)", 5);
 #endif
 
-    GLint hardShadowMenuID = glutCreateMenu(hardShadowMainMenu);
+    const GLint hardShadowMenuID = glutCreateMenu(hardShadowMainMenu);
     glutAddMenuEntry("Traditional Shadow Mapping", 0);
     glutAddSubMenu("Shadow Filtering", hardShadowFilteringMenuID);
     glutAddSubMenu("RBSM", hardShadowRbsmMenuID);
 
-    GLint accurateSoftShadowMenuID = glutCreateMenu(accurateSoftShadowMenu);
+    const GLint accurateSoftShadowMenuID = glutCreateMenu(accurateSoftShadowMenu);
     glutAddMenuEntry("Monte-Carlo Sampling", 0);
     glutAddMenuEntry("Adaptive Light Source Sampling", 1);
     glutAddMenuEntry("Revectorization-Based Adaptive Light Source Sampling", 2);
     glutAddMenuEntry("Adaptive Light Source Sampling (Lower Accuracy)", 3);
 
-    GLint plausibleSoftShadowMenuID = glutCreateMenu(plausibleSoftShadowMenu);
+    const GLint plausibleSoftShadowMenuID = glutCreateMenu(plausibleSoftShadowMenu);
     glutAddMenuEntry("Percentage-Closer Soft Shadow Mapping", 0);
     glutAddMenuEntry("Summed-Area Variance Shadow Mapping", 1);
     glutAddMenuEntry("Variance Soft Shadow Mapping", 2);
@@ -748,7 +694,7 @@ void createMenu() {
     glutAddMenuEntry("Euclidean Distance Transform Soft Shadow Mapping (CUDA)", 6);
 #endif
 
-    GLint screenSpaceSoftShadowMenuID = glutCreateMenu(screenSpaceSoftShadowMenu);
+    const GLint screenSpaceSoftShadowMenuID = glutCreateMenu(screenSpaceSoftShadowMenu);
     glutAddMenuEntry("Screen-Space Percentage-Closer Soft Shadow Mapping", 0);
     glutAddMenuEntry("Screen-Space Anisotropic Blurred Soft Shadow Mapping", 1);
     glutAddMenuEntry("Separable Soft Shadow Mapping", 2);
@@ -757,24 +703,24 @@ void createMenu() {
     glutAddMenuEntry("Screen-Space Euclidean Distance Transform Soft Shadow Mapping (CUDA)", 4);
 #endif
 
-    GLint softShadowMenuID = glutCreateMenu(mainMenu);
+    const GLint softShadowMenuID = glutCreateMenu(mainMenu);
     glutAddSubMenu("Accurate Soft Shadow Mapping", accurateSoftShadowMenuID);
     glutAddSubMenu("Plausible Soft Shadow Mapping", plausibleSoftShadowMenuID);
     glutAddSubMenu("Screen-Space Soft Shadow Mapping", screenSpaceSoftShadowMenuID);
 
-    GLint shadowParametersMenuID = glutCreateMenu(shadowParametersMenu);
+    const GLint shadowParametersMenuID = glutCreateMenu(shadowParametersMenu);
     glutAddMenuEntry("Shadow Intensity [On/Off]", 0);
     glutAddMenuEntry("Change Kernel Size [On/Off]", 1);
     glutAddMenuEntry("Change Penumbra Size [On/Off]", 2);
     glutAddMenuEntry("Change Blocker Search Size [On/Off]", 3);
 
-    GLint transformationMenuID = glutCreateMenu(transformationMenu);
+    const GLint transformationMenuID = glutCreateMenu(transformationMenu);
     glutAddMenuEntry("Translation", 0);
     glutAddMenuEntry("Rotation", 1);
     glutAddMenuEntry("Light Translation [On/Off]", 2);
     glutAddMenuEntry("Camera Movement [On/Off]", 3);
 
-    GLint otherFunctionsMenuID = glutCreateMenu(otherFunctionsMenu);
+    const GLint otherFunctionsMenuID = glutCreateMenu(otherFunctionsMenu);
     glutAddMenuEntry("Animation [On/Off]", 0);
     glutAddMenuEntry("Print Data", 1);
 
@@ -850,10 +796,10 @@ int main(int argc, char **argv) {
         cleanupAll();
         return g_offscreenExitCode;
     } catch (const std::exception &e) {
-        fprintf(stderr, "ERROR: Unhandled exception: %s\n", e.what());
+        std::fprintf(stderr, "ERROR: Unhandled exception: %s\n", e.what());
         return 1;
     } catch (...) {
-        fprintf(stderr, "ERROR: Unknown unhandled exception\n");
+        std::fprintf(stderr, "ERROR: Unknown unhandled exception\n");
         return 1;
     }
 }

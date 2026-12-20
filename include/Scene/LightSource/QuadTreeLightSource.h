@@ -1,37 +1,43 @@
 #ifndef QUADTREELIGHTSOURCE_H
 #define QUADTREELIGHTSOURCE_H
 
+#include <array>
+#include <memory>
 #include "glm/glm.hpp"
-#include <GL/glut.h>
 #include "Scene/LightSource/LightSource.h"
 
 class QuadTreeLightSource : public LightSource {
   public:
-    QuadTreeLightSource(QuadTreeLightSource *lightSource, const glm::vec3 &referenceSampleEye,
+    QuadTreeLightSource(const QuadTreeLightSource &parent, const glm::vec3 &referenceSampleEye,
                         const glm::vec3 &referenceSampleAt);
-    QuadTreeLightSource(LightSource *lightSource);
-    ~QuadTreeLightSource();
+    explicit QuadTreeLightSource(const LightSource &lightSource);
+
+    using LightSource::getAt;
+    using LightSource::getEye;
+
     void buildFirstLevel();
     void condense();
     void configureLeafNodes();
-    glm::vec3 getEye(int sampleIndex);
-    glm::vec3 getAt(int sampleIndex);
-    QuadTreeLightSource *getChildNode(int index) { return nodes[index]; }
-    int getLevel() { return level; }
-    float getWeight() { return weight; }
-    bool hasAnyChildren() { return hasChildren; }
+    glm::vec3 getEye(int sampleIndex) const;
+    glm::vec3 getAt(int sampleIndex) const;
+    QuadTreeLightSource *getChildNode(int index) { return nodes[static_cast<size_t>(index)].get(); }
+    const QuadTreeLightSource *getChildNode(int index) const { return nodes[static_cast<size_t>(index)].get(); }
+    int getLevel() const { return level; }
+    float getWeight() const { return weight; }
+    bool hasAnyChildren() const { return hasChildren; }
     void subdivide();
     void updateReferenceSamples(const glm::vec3 &referenceSampleEye, const glm::vec3 &referenceSampleAt);
 
   private:
-    glm::vec3 computeUniformSamples(glm::vec3 sample, int sampleIndex);
-    glm::vec3 computeReferenceSamples(glm::vec3 sample, int sampleIndex);
-    glm::vec3 referenceSampleEye;
-    glm::vec3 referenceSampleAt;
-    int level;
-    float weight;
-    bool hasChildren;
-    QuadTreeLightSource *nodes[4];
+    glm::vec3 computeUniformSamples(glm::vec3 sample, int sampleIndex) const;
+    glm::vec3 computeReferenceSamples(glm::vec3 sample, int sampleIndex) const;
+
+    glm::vec3 referenceSampleEye{0.0f};
+    glm::vec3 referenceSampleAt{0.0f};
+    int level = 0;
+    float weight = 0.0f;
+    bool hasChildren = false;
+    std::array<std::unique_ptr<QuadTreeLightSource>, 4> nodes;
 };
 
 #endif

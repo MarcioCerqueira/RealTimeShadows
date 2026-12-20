@@ -1,8 +1,7 @@
 #ifndef MYGLGEOMETRYVIEWER_H
 #define MYGLGEOMETRYVIEWER_H
 
-#include <stdio.h>
-#include <stdlib.h>
+#include <array>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include "Viewers/ShadowParams.h"
@@ -13,26 +12,25 @@
 #include "glm/gtc/matrix_inverse.hpp"
 
 class MyGLGeometryViewer {
-
   public:
-    MyGLGeometryViewer();
+    MyGLGeometryViewer() = default;
+
     void configureAmbient(int windowWidth, int windowHeight);
     void configureGBuffer(const ShadowParams &shadowParams);
     void configureLight();
     void configureLinearization();
     void configureMoments(const ShadowParams &shadowParams);
-    void configurePhong(glm::vec3 lightPosition, glm::vec3 cameraPosition);
+    void configurePhong(const glm::vec3 &lightPosition, const glm::vec3 &cameraPosition);
     void configureShadow(const ShadowParams &shadowParams);
     void configureRevectorization(const ShadowParams &shadowParams, int imageWidth, int imageHeight);
     void drawPlane(float x, float y, float z);
-    void drawMesh(GLuint *VBOs, int numberOfIndices, int numberOfTexCoords, int numberOfColors, bool textureFromImage,
-                  GLuint *textures, int numberOfTextures);
-    glm::mat4 getProjectionMatrix() { return projection; }
-    glm::mat4 getViewMatrix() { return view; }
-    glm::mat4 getModelMatrix() { return model; }
-    glm::mat4 getPSRMatrix() { return psr; }
-    float *getMVMatrix();
-    void loadVBOs(GLuint *VBOs, Mesh *scene);
+    void drawMesh(const std::array<GLuint, 5> &VBOs, const Mesh &mesh, const std::array<GLuint, 4> &textures);
+    const glm::mat4 &getProjectionMatrix() const { return projection; }
+    const glm::mat4 &getViewMatrix() const { return view; }
+    const glm::mat4 &getModelMatrix() const { return model; }
+    const glm::mat4 &getPSRMatrix() const { return psr; }
+    std::array<float, 16> getMVMatrix() const;
+    void loadVBOs(const std::array<GLuint, 5> &VBOs, const Mesh &scene);
     void setEye(const glm::vec3 &eye) { this->eye = eye; }
     void setLook(const glm::vec3 &look) { this->look = look; }
     void setUp(const glm::vec3 &up) { this->up = up; }
@@ -43,20 +41,20 @@ class MyGLGeometryViewer {
     void setPSRMatrix(const glm::mat4 &psr) { this->psr = psr; }
     void setIsCameraViewpoint(bool isCameraViewpoint) { this->isCameraViewpoint = isCameraViewpoint; }
 
-    glm::mat4 projection;
-    glm::mat4 view;
-    glm::mat4 model;
-    glm::mat4 psr;
-    glm::mat3 normalMatrix;
-    glm::vec3 eye;
-    glm::vec3 look;
-    glm::vec3 up;
-    GLuint shaderProg;
-    float fov;
-    float zNear;
-    float zFar;
-    bool isCameraViewpoint;
-    bool hasNormalMatrixBeenSet;
+    glm::mat4 projection{1.0f};
+    glm::mat4 view{1.0f};
+    glm::mat4 model{1.0f};
+    glm::mat4 psr{1.0f};
+    glm::mat3 normalMatrix{1.0f};
+    glm::vec3 eye{0.0f};
+    glm::vec3 look{0.0f};
+    glm::vec3 up{0.0f, 0.0f, 1.0f};
+    GLuint shaderProg = 0;
+    float fov = 45.0f;
+    float zNear = 1.0f;
+    float zFar = 1000.0f;
+    bool isCameraViewpoint = false;
+    bool hasNormalMatrixBeenSet = false;
 };
 
 #endif

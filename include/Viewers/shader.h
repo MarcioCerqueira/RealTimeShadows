@@ -2,15 +2,7 @@
 #define SHADER_H
 
 #include <cstdint>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <fcntl.h>
-#if defined(_WIN32)
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
+#include <string>
 #include <GL/glew.h>
 
 #if defined(__APPLE__) || defined(MACOSX)
@@ -22,14 +14,14 @@
 //
 // Shader types
 //
-enum EShaderType : std::uint8_t { EVertexShader, EFragmentShader };
+enum class ShaderType : std::uint8_t { Vertex, Fragment };
 
 int printOglError(const char *file, int line);
 
 #define printOpenGLError() printOglError(__FILE__, __LINE__)
 
-int readShaderSource(const char *fileName, GLchar **vertexShader, GLchar **fragmentShader);
-void getGlVersion(int *major, int *minor);
-GLuint loadShaderProgram(const char *shaderName);
+bool readShaderSource(const std::string &fileName, std::string &vertexShader, std::string &fragmentShader);
+void getGlVersion(int &major, int &minor);
+GLuint loadShaderProgram(const std::string &shaderName);
 
 #endif

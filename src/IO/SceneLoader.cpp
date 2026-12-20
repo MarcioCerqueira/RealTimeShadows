@@ -1,100 +1,95 @@
 #include "IO/SceneLoader.h"
 
-SceneLoader::SceneLoader(const char *filename, Mesh *mesh) {
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
 
-    this->file = std::fstream(filename);
-    this->mesh = mesh;
-    this->HSMAlpha = 0;
-    this->HSMBeta = 0;
-}
+SceneLoader::SceneLoader(std::string filename, Mesh &mesh) : filename(std::move(filename)), mesh(mesh) {}
 
 void SceneLoader::load() {
+    std::ifstream file(filename);
+    if (!file.is_open()) {
+        throw std::runtime_error("SceneLoader::load() failed: can't open config file \"" + filename + "\".");
+    }
 
-    std::string line, key, value;
-    Mesh *temp;
-    float scale[3];
-    float translate[3];
-    float rotate[3];
-    float color[3];
+    std::unique_ptr<Mesh> temp;
     int numberOfTextures = 0;
 
-    while (!file.eof()) {
-
-        std::getline(file, line);
+    std::string line;
+    while (std::getline(file, line)) {
         std::istringstream split(line);
-        split >> key;
+        std::string key;
+        if (!(split >> key)) {
+            continue;
+        }
 
-        if (key[0] == 'o') {
-            split >> value;
-            temp = new Mesh();
-            temp->loadOBJFile(value.c_str());
-            temp->computeNormals();
-        } else if (key[0] == 'm') {
-            split >> value;
-            numberOfTextures++;
-            temp->loadTexture(value.c_str(), numberOfTextures);
-        } else if (key[0] == 's') {
-            for (int axis = 0; axis < 3; axis++) {
-                split >> value;
-                scale[axis] = atof(value.c_str());
+        if (key == "o") {
+            std::string path;
+            if (split >> path) {
+                temp.reset(new Mesh());
+                temp->loadOBJFile(path);
+                temp->computeNormals();
             }
-            temp->scale(scale[0], scale[1], scale[2]);
-        } else if (key[0] == 't') {
-            for (int axis = 0; axis < 3; axis++) {
-                split >> value;
-                translate[axis] = atof(value.c_str());
+        } else if (key == "m") {
+            std::string path;
+            if (temp && (split >> path)) {
+                numberOfTextures++;
+                temp->loadTexture(path, numberOfTextures);
             }
-            temp->translate(translate[0], translate[1], translate[2]);
-        } else if (key[0] == 'r') {
-            for (int axis = 0; axis < 3; axis++) {
-                split >> value;
-                rotate[axis] = atof(value.c_str());
+        } else if (key == "s") {
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            if (temp && (split >> x >> y >> z)) {
+                temp->scale(x, y, z);
             }
-            temp->rotate(rotate[0], rotate[1], rotate[2]);
-        } else if (key[0] == '+') {
-            mesh->addObject(temp);
-            delete temp;
-        } else if (key[0] == 'v') {
-            for (int axis = 0; axis < 3; axis++) {
-                split >> value;
-                if (key[1] == 'e')
-                    cameraPosition[axis] = atof(value.c_str());
-                else
-                    cameraAt[axis] = atof(value.c_str());
+        } else if (key == "t") {
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            if (temp && (split >> x >> y >> z)) {
+                temp->translate(x, y, z);
             }
-        } else if (key[0] == 'l') {
-            for (int axis = 0; axis < 3; axis++) {
-                split >> value;
-                if (key[1] == 'e')
-                    lightPosition[axis] = atof(value.c_str());
-                else
-                    lightAt[axis] = atof(value.c_str());
+        } else if (key == "r") {
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            if (temp && (split >> x >> y >> z)) {
+                temp->rotate(x, y, z);
             }
-        } else if (key[0] == 'c') {
-
-            if (key[1] == 'f') {
-
-                split >> value;
-                temp->loadColorFromOBJFile(value.c_str());
-
-            } else {
-
-                for (int axis = 0; axis < 3; axis++) {
-                    split >> value;
-                    color[axis] = atof(value.c_str());
-                }
-                temp->setBaseColor(color[0], color[1], color[2]);
+        } else if (key == "+") {
+            if (temp) {
+                mesh.addObject(*temp);
+                temp.reset();
             }
-
-        } else if (key[0] == 'd') {
-            split >> value;
-            depthThreshold = atof(value.c_str());
-        } else if (key[0] == 'h') {
-            split >> value;
-            if (key[1] == 'a')
-                HSMAlpha = atof(value.c_str());
-            else
-                HSMBeta = atof(value.c_str());
+        } else if (key == "ve") {
+            split >> cameraPosition.x >> cameraPosition.y >> cameraPosition.z;
+        } else if (key == "va") {
+            split >> cameraAt.x >> cameraAt.y >> cameraAt.z;
+        } else if (key == "le") {
+            split >> lightPosition.x >> lightPosition.y >> lightPosition.z;
+        } else if (key == "la") {
+            split >> lightAt.x >> lightAt.y >> lightAt.z;
+        } else if (key == "cf") {
+            std::string path;
+            if (temp && (split >> path)) {
+                temp->loadColorFromOBJFile(path);
+            }
+        } else if (key == "c") {
+            float r = 0.0f;
+            float g = 0.0f;
+            float b = 0.0f;
+            if (temp && (split >> r >> g >> b)) {
+                temp->setBaseColor(r, g, b);
+            }
+        } else if (key == "d") {
+            split >> depthThreshold;
+        } else if (key == "ha") {
+            split >> HSMAlpha;
+        } else if (key == "hb") {
+            split >> HSMBeta;
         }
     }
 }

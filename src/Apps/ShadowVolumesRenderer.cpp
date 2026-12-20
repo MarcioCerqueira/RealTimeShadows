@@ -7,9 +7,9 @@ void ShadowVolumesRenderer::ensureInitialized(AppContext &ctx) {
         return;
     }
 
-    glGenBuffers(5, shadowVolumeVBO);
-    shadowVolume = new ShadowVolume(100);
-    shadowVolume->build(ctx.scene, ctx.computeLightPosition());
+    glGenBuffers(static_cast<GLsizei>(shadowVolumeVBO.size()), shadowVolumeVBO.data());
+    shadowVolume.reset(new ShadowVolume(100));
+    shadowVolume->build(*ctx.scene, ctx.computeLightPosition());
     phongShader = loadShaderProgram("Shaders/ShadowVolumes/Phong");
     initialized = true;
 }
@@ -22,10 +22,10 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
-    glm::vec3 lightEye = ctx.computeLightPosition();
-    shadowVolume->update(ctx.scene, lightEye);
+    const glm::vec3 lightEye = ctx.computeLightPosition();
+    shadowVolume->update(*ctx.scene, lightEye);
 
-    glm::vec3 shadingLightEye = glm::mat3(glm::rotate(180.0f, glm::vec3(0.0f, 1.0f, 0.0f))) * lightEye;
+    const glm::vec3 shadingLightEye = glm::mat3(glm::rotate(180.0f, glm::vec3(0.0f, 1.0f, 0.0f))) * lightEye;
 
     glUseProgram(phongShader);
     ctx.geometryViewer.setShaderProg(phongShader);
@@ -36,9 +36,9 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     ctx.geometryViewer.configureAmbient(ctx.windowWidth, ctx.windowHeight);
     ctx.geometryViewer.setIsCameraViewpoint(false);
 
-    glm::mat4 projection = ctx.geometryViewer.getProjectionMatrix();
-    glm::mat4 view = ctx.geometryViewer.getViewMatrix();
-    glm::mat4 model = ctx.applySceneTransform(ctx.geometryViewer.getModelMatrix());
+    const glm::mat4 projection = ctx.geometryViewer.getProjectionMatrix();
+    const glm::mat4 view = ctx.geometryViewer.getViewMatrix();
+    const glm::mat4 model = ctx.applySceneTransform(ctx.geometryViewer.getModelMatrix());
 
     ctx.geometryViewer.setProjectionMatrix(projection);
     ctx.geometryViewer.setViewMatrix(view);
@@ -47,10 +47,8 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
 
     // Depth pre-pass
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, ctx.scene);
-    ctx.geometryViewer.drawMesh(ctx.sceneVBO, ctx.scene->getIndicesSize(), ctx.scene->getTextureCoordsSize(),
-                                ctx.scene->getColorsSize(), ctx.scene->textureFromImage(), ctx.sceneTextures,
-                                ctx.scene->getNumberOfTextures());
+    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, *ctx.scene);
+    ctx.geometryViewer.drawMesh(ctx.sceneVBO, *ctx.scene, ctx.sceneTextures);
 
     // Stencil shadow volume pass
     glEnable(GL_DEPTH_TEST);
@@ -62,11 +60,9 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_INCR_WRAP);
     glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
 
-    Mesh *volumeData = shadowVolume->getData();
+    const Mesh &volumeData = shadowVolume->getData();
     ctx.geometryViewer.loadVBOs(shadowVolumeVBO, volumeData);
-    ctx.geometryViewer.drawMesh(shadowVolumeVBO, volumeData->getIndicesSize(), volumeData->getTextureCoordsSize(),
-                                volumeData->getColorsSize(), volumeData->textureFromImage(), ctx.sceneTextures,
-                                volumeData->getNumberOfTextures());
+    ctx.geometryViewer.drawMesh(shadowVolumeVBO, volumeData, ctx.sceneTextures);
 
     // Lit pass
     glDepthFunc(GL_LEQUAL);
@@ -74,10 +70,8 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glStencilFunc(GL_EQUAL, 0, 0xFF);
 
-    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, ctx.scene);
-    ctx.geometryViewer.drawMesh(ctx.sceneVBO, ctx.scene->getIndicesSize(), ctx.scene->getTextureCoordsSize(),
-                                ctx.scene->getColorsSize(), ctx.scene->textureFromImage(), ctx.sceneTextures,
-                                ctx.scene->getNumberOfTextures());
+    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, *ctx.scene);
+    ctx.geometryViewer.drawMesh(ctx.sceneVBO, *ctx.scene, ctx.sceneTextures);
 
     // Shadowed blended pass
     glEnable(GL_BLEND);
@@ -89,10 +83,8 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glStencilFunc(GL_NOTEQUAL, 0, 0xFF);
 
-    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, ctx.scene);
-    ctx.geometryViewer.drawMesh(ctx.sceneVBO, ctx.scene->getIndicesSize(), ctx.scene->getTextureCoordsSize(),
-                                ctx.scene->getColorsSize(), ctx.scene->textureFromImage(), ctx.sceneTextures,
-                                ctx.scene->getNumberOfTextures());
+    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, *ctx.scene);
+    ctx.geometryViewer.drawMesh(ctx.sceneVBO, *ctx.scene, ctx.sceneTextures);
 
     // Restore clean GL state for other pipelines
     glDisable(GL_BLEND);
@@ -110,13 +102,10 @@ void ShadowVolumesRenderer::cleanup() {
             phongShader = 0;
         }
         if (shadowVolumeVBO[0] != 0) {
-            glDeleteBuffers(5, shadowVolumeVBO);
-            for (GLuint &vbo : shadowVolumeVBO) {
-                vbo = 0;
-            }
+            glDeleteBuffers(static_cast<GLsizei>(shadowVolumeVBO.size()), shadowVolumeVBO.data());
+            shadowVolumeVBO.fill(0);
         }
-        delete shadowVolume;
-        shadowVolume = nullptr;
+        shadowVolume.reset();
         initialized = false;
     }
 }

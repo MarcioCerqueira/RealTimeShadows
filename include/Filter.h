@@ -1,35 +1,29 @@
 #ifndef FILTER_H
 #define FILTER_H
 
-#include <stdlib.h>
-#include <math.h>
-#include <stdio.h>
+#include <vector>
 
 class Filter {
-
   public:
-    Filter();
-    ~Filter();
-
     void buildGaussianKernel(int order);
     void buildBilateralKernel(int order);
 
-    int getOrder() { return order; }
-    float *getKernel() { return kernel; }
-    float getSigmaSpace() { return sigmaSpace; }
-    float getSigmaColor() { return sigmaColor; }
-    int getIterations() { return iterations; }
+    int getOrder() const { return order; }
+    const std::vector<float> &getKernel() const { return kernel; }
+    float getSigmaSpace() const { return sigmaSpace; }
+    float getSigmaColor() const { return sigmaColor; }
+    int getIterations() const { return iterations; }
 
     void setSigmaSpace(float sigmaSpace) { this->sigmaSpace = sigmaSpace; }
     void setSigmaColor(float sigmaColor) { this->sigmaColor = sigmaColor; }
     void setIterations(int iterations) { this->iterations = iterations; }
 
   private:
-    int order;
-    float *kernel;
-    float sigmaSpace;
-    float sigmaColor;
-    int iterations;
+    int order = 0;
+    std::vector<float> kernel;
+    float sigmaSpace = 0.0f;
+    float sigmaColor = 0.0f;
+    int iterations = 0;
 };
 
 #endif
