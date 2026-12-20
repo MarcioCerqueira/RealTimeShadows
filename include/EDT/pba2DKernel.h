@@ -113,6 +113,7 @@ __global__ void kernelTranspose(short2 *odata, short2 *idata, int width, int hei
 __global__ void kernelFloodDown(short2 *output, int size, int bandSize, cudaTextureObject_t pbaTexColor) 
 {
     int tx = blockIdx.x * blockDim.x + threadIdx.x; //X
+    if (tx >= size) return;
     int ty = blockIdx.y * bandSize; //band Y
     int id = TOID(tx, ty, size); 
 
@@ -134,6 +135,7 @@ __global__ void kernelFloodDown(short2 *output, int size, int bandSize, cudaText
 __global__ void kernelFloodUp(short2 *output, int size, int bandSize, cudaTextureObject_t pbaTexColor) 
 {
     int tx = blockIdx.x * blockDim.x + threadIdx.x; 
+    if (tx >= size) return;
     int ty = (blockIdx.y+1) * bandSize - 1; 
     int id = TOID(tx, ty, size); 
 
@@ -155,9 +157,10 @@ __global__ void kernelFloodUp(short2 *output, int size, int bandSize, cudaTextur
     }
 }
 
-__global__ void kernelPropagateInterband(short2 *output, int size, int bandSize, cudaTextureObject_t pbaTexColor) 
+__global__ void kernelPropagateInterband(short2 *output, int size, int height, int bandSize, cudaTextureObject_t pbaTexColor) 
 {
     int tx = blockIdx.x * blockDim.x + threadIdx.x; 
+    if (tx >= size) return;
     int inc = __mul24(bandSize, size); 
     int ny, nid, nDist; 
     short2 pixel; 
@@ -188,7 +191,7 @@ __global__ void kernelPropagateInterband(short2 *output, int size, int bandSize,
     pixel = tex1Dfetch<short2>(pbaTexColor, bottomId); 
     myDist = abs(pixel.y - ty); 
 
-    for (ny = ty + 1, nid = topId + inc; ny < size; ny += bandSize, nid += inc) {
+    for (ny = ty + 1, nid = topId + inc; ny < height; ny += bandSize, nid += inc) {
         pixel = tex1Dfetch<short2>(pbaTexColor, nid); 
 
         if (pixel.x != MARKER) { 
@@ -205,6 +208,7 @@ __global__ void kernelPropagateInterband(short2 *output, int size, int bandSize,
 __global__ void kernelUpdateVertical(short2 *output, int size, int band, int bandSize, cudaTextureObject_t pbaTexColor, cudaTextureObject_t pbaTexLinks) 
 {
     int tx = blockIdx.x * blockDim.x + threadIdx.x; 
+    if (tx >= size) return;
     int ty = blockIdx.y * bandSize; 
 
     short2 top = tex1Dfetch<short2>(pbaTexLinks, TOID(tx, ty, size)); 
@@ -243,6 +247,7 @@ __device__ float interpoint(int x1, int y1, int x2, int y2, int x0)
 __global__ void kernelProximatePoints(short2 *stack, int size, int bandSize, cudaTextureObject_t pbaTexColor) 
 {
     int tx = __mul24(blockIdx.x, blockDim.x) + threadIdx.x; 
+    if (tx >= size) return;
     int ty = __mul24(blockIdx.y, bandSize); 
     int id = TOID(tx, ty, size); 
     int lasty = -1; 
@@ -282,6 +287,7 @@ __global__ void kernelProximatePoints(short2 *stack, int size, int bandSize, cud
 __global__ void kernelCreateForwardPointers(short2 *output, int size, int bandSize, cudaTextureObject_t pbaTexLinks) 
 {
     int tx = __mul24(blockIdx.x, blockDim.x) + threadIdx.x; 
+    if (tx >= size) return;
     int ty = __mul24(blockIdx.y+1, bandSize) - 1; 
     int id = TOID(tx, ty, size); 
     int lasty = -1, nexty; 
@@ -312,6 +318,7 @@ __global__ void kernelCreateForwardPointers(short2 *output, int size, int bandSi
 __global__ void kernelMergeBands(short2 *output, int size, int bandSize, cudaTextureObject_t pbaTexColor, cudaTextureObject_t pbaTexLinks)
 {
     int tx = __mul24(blockIdx.x, blockDim.x) + threadIdx.x; 
+    if (tx >= size) return;
     int band1 = blockIdx.y * 2; 
     int band2 = band1 + 1; 
     int firsty, lasty; 
@@ -434,6 +441,7 @@ __global__ void kernelMergeBands(short2 *output, int size, int bandSize, cudaTex
 __global__ void kernelDoubleToSingleList(short2 *output, int size, cudaTextureObject_t pbaTexColor, cudaTextureObject_t pbaTexLinks)
 {
     int tx = __mul24(blockIdx.x, blockDim.x) + threadIdx.x; 
+    if (tx >= size) return;
     int ty = blockIdx.y; 
     int id = TOID(tx, ty, size); 
 
@@ -453,28 +461,34 @@ __global__ void kernelColor(short2 *output, int size, int height, cudaTextureObj
     short2 last1, last2; 
 
     if (tid == blockDim.y - 1) {
-        lasty = size - 1; 
+        lasty = height - 1; 
 
         last2 = tex1Dfetch<short2>(pbaTexColor, __mul24(lasty, size) + tx); 
 
         if (last2.x == MARKER) {
-            lasty = last2.y; 
-            last2 = tex1Dfetch<short2>(pbaTexColor, __mul24(lasty, size) + tx); 
+            lasty = last2.y;
+            if (lasty >= 0)
+                last2 = tex1Dfetch<short2>(pbaTexColor, __mul24(lasty, size) + tx);
+            else
+                last2 = make_short2(MARKER, MARKER);
         }
 
-        if (last2.y >= 0) 
-            last1 = tex1Dfetch<short2>(pbaTexColor, __mul24(last2.y, size) + tx); 
+        if (last2.y >= 0)
+            last1 = tex1Dfetch<short2>(pbaTexColor, __mul24(last2.y, size) + tx);
+        else
+            last1 = make_short2(MARKER, MARKER);
 
         s_last1[col] = last1; s_last2[col] = last2; s_lasty[col] = lasty; 
     }
 
     __syncthreads(); 
 
-    for (int ty = size - 1 - tid; ty >= 0; ty -= blockDim.y) {
+    for (int ty = height - 1 - tid; ty >= 0; ty -= blockDim.y) {
         last1 = s_last1[col]; last2 = s_last2[col]; lasty = s_lasty[col]; 
 
-        dx = last2.x - tx; dy = lasty - ty; 
-        best = dist = __mul24(dx, dx) + __mul24(dy, dy); 
+        if (last2.x != MARKER) {
+        dx = last2.x - tx; dy = lasty - ty;
+        best = dist = __mul24(dx, dx) + __mul24(dy, dy);
 
         while (last2.y >= 0) {
             dx = last1.x - tx; dy = last2.y - ty; 
@@ -487,6 +501,7 @@ __global__ void kernelColor(short2 *output, int size, int height, cudaTextureObj
 
             if (last2.y >= 0) 
                 last1 = tex1Dfetch<short2>(pbaTexColor, __mul24(last2.y, size) + tx); 
+        }
         }
 
         __syncthreads(); 
@@ -511,17 +526,21 @@ __device__ float linearize(float depth) {
 }
 
 
-__global__ void initializeHardShadowInput(short2 *output, int rows, int cols, cudaTextureObject_t pbaImage) {
+__global__ void initializeHardShadowInput(short2 *output, int origRows, int origCols, int paddedRows, int paddedCols, cudaTextureObject_t pbaImage) {
 
 	int pixel = blockIdx.x * blockDim.x + threadIdx.x;
-	if (pixel >= rows * cols) return;
-	int px = pixel % cols;
-	int py = pixel / cols;
+	if (pixel >= paddedRows * paddedCols) return;
+	int px = pixel % paddedCols;
+	int py = pixel / paddedCols;
+	if (px >= origCols || py >= origRows) {
+		output[pixel] = make_short2(MARKER, MARKER);
+		return;
+	}
 	float4 imagePixel = tex2D<float4>(pbaImage, (float)px, (float)py);
 
 	for(int x = -1; x <= 1; x++) {
 		for(int y = -1; y <= 1; y++) {
-			if(px + x >= 0 && px + x < cols && py + y >= 0 && py + y < rows) {
+			if(px + x >= 0 && px + x < origCols && py + y >= 0 && py + y < origRows) {
 				float4 p = tex2D<float4>(pbaImage, (float)(px + x), (float)(py + y));
 				if(p.x != imagePixel.x && fabsf(linearize(imagePixel.y) - linearize(p.y)) <= 0.0025f && p.z == 1.0f) {
 					output[pixel] = make_short2(px, py);
@@ -535,19 +554,23 @@ __global__ void initializeHardShadowInput(short2 *output, int rows, int cols, cu
 
 }
 
-__global__ void initializeSoftShadowInput(short2 *output, int rows, int cols, float siteValue, cudaTextureObject_t pbaImage) {
+__global__ void initializeSoftShadowInput(short2 *output, int origRows, int origCols, int paddedRows, int paddedCols, float siteValue, cudaTextureObject_t pbaImage) {
 
 	
 	int pixel = blockIdx.x * blockDim.x + threadIdx.x;
-	if (pixel >= rows * cols) return;
-	int px = pixel % cols;
-	int py = pixel / cols;
+	if (pixel >= paddedRows * paddedCols) return;
+	int px = pixel % paddedCols;
+	int py = pixel / paddedCols;
+	if (px >= origCols || py >= origRows) {
+		output[pixel] = make_short2(MARKER, MARKER);
+		return;
+	}
 	float4 imagePixel = tex2D<float4>(pbaImage, (float)px, (float)py);
 	/*
 	if(imagePixel.w == siteValue) {
 		for(int x = -1; x <= 1; x++) {
 			for(int y = -1; y <= 1; y++) {
-				if(px + x >= 0 && px + x < cols && py + y >= 0 && py + y < rows) {
+				if(px + x >= 0 && px + x < origCols && py + y >= 0 && py + y < origRows) {
 					float4 p = tex2D(pbaImage, px + x, py + y);
 					if(p.w != (1.0 - siteValue) && p.w != imagePixel.w && abs(linearize(imagePixel.y) - linearize(p.y)) <= 0.0025 && p.z == 1.0) {
 						output[pixel] = make_short2(px, py);
@@ -577,13 +600,21 @@ template <typename T> __host__ __device__ inline T plerp(T v0, T v1, T t) {
     return (1-t)*v0 + t*v1;
 }
 
-__global__ void pbaNormalizeHardShadowEDT(short2 *umbraNearestSite, float *normalizedEDTImage, float penumbraSize, int cols, float shadowIntensity, cudaTextureObject_t pbaImage, cudaTextureObject_t pbaGlobalPosition) {
+__global__ void pbaNormalizeHardShadowEDT(short2 *umbraNearestSite, float *normalizedEDTImage, float penumbraSize, int origCols, int origRows, int paddedCols, float shadowIntensity, cudaTextureObject_t pbaImage, cudaTextureObject_t pbaGlobalPosition) {
 
 	int pixel = blockIdx.x * blockDim.x + threadIdx.x;
-	short2 nearestSite = umbraNearestSite[pixel];
-	float4 imagePixel = tex2D<float4>(pbaImage, (float)(pixel % cols), (float)(pixel / cols));
+	if (pixel >= origCols * origRows) return;
+	int px = pixel % origCols;
+	int py = pixel / origCols;
+	short2 nearestSite = umbraNearestSite[py * paddedCols + px];
+	float4 imagePixel = tex2D<float4>(pbaImage, (float)px, (float)py);
+	if (nearestSite.x == MARKER) {
+		normalizedEDTImage[pixel * 4 + 0] = imagePixel.x;
+		normalizedEDTImage[pixel * 4 + 1] = imagePixel.y;
+		return;
+	}
 	float4 nearestSiteImagePixel = tex2D<float4>(pbaImage, (float)nearestSite.x, (float)nearestSite.y);
-	float4 p1 = tex2D<float4>(pbaGlobalPosition, (float)(pixel % cols), (float)(pixel / cols));
+	float4 p1 = tex2D<float4>(pbaGlobalPosition, (float)px, (float)py);
 	float4 p2 = tex2D<float4>(pbaGlobalPosition, (float)nearestSite.x, (float)nearestSite.y);
 
 	float distance = sqrtf((p1.x - p2.x) * (p1.x - p2.x) + (p1.y - p2.y) * (p1.y - p2.y) + (p1.z - p2.z) * (p1.z - p2.z));
@@ -614,32 +645,21 @@ __global__ void pbaNormalizeSoftShadowEDT(short2 *nearestSite, float *normalized
 	normalizedEDTImage[pixel * 4 + 2] = imagePixel.w;
 }
 
-__global__ void pba2DSoftShadowEDTKernel(short2 *nearestSite, float *EDTImage, int cols, float shadowIntensity, cudaTextureObject_t pbaImage, cudaTextureObject_t pbaGlobalPosition) {
+__global__ void pba2DSoftShadowEDTKernel(short2 *nearestSite, float *EDTImage, int origCols, int origRows, int paddedCols, float shadowIntensity, cudaTextureObject_t pbaImage, cudaTextureObject_t pbaGlobalPosition) {
 
-	/*
 	int pixel = blockIdx.x * blockDim.x + threadIdx.x;
-	float4 imagePixel = tex2D(pbaImage, pixel % cols, pixel / cols);
-	if(imagePixel.w != 0.0 && imagePixel.w != 1.0) {
-		short2 site = nearestSite[pixel];
-		float4 p1 = tex2D(pbaGlobalPosition, pixel % cols, pixel / cols);
-		float4 p2 = tex2D(pbaGlobalPosition, site.x, site.y);
-		float distance = sqrtf((p1.x - p2.x) * (p1.x - p2.x) + (p1.y - p2.y) * (p1.y - p2.y) + (p1.z - p2.z) * (p1.z - p2.z));
-		//EDTImage[pixel * 4 + 0] = distance/(imagePixel.w * 800);
-		//if(EDTImage[pixel * 4 + 0] > 1.0) EDTImage[pixel * 4 + 0] = 1.0;
-		//EDTImage[pixel * 4 + 0] = plerp<float>(EDTImage[pixel * 4 + 0], 1.0, 0.25);
-		EDTImage[pixel * 4 + 0] = distance;
-		//EDTImage[pixel * 4 + 0] = pbaComputeEuclideanDistance(site.y * cols + site.x, pixel, cols);
-	} else {
-		EDTImage[pixel * 4 + 0] = 0.0;
-		//EDTImage[pixel * 4 + 0] = plerp<float>(imagePixel.w, 1.0, 0.25);
+	if (pixel >= origCols * origRows) return;
+	int px = pixel % origCols;
+	int py = pixel / origCols;
+	short2 site = nearestSite[py * paddedCols + px];
+	float4 imagePixel = tex2D<float4>(pbaImage, (float)px, (float)py);
+	if (site.x == MARKER) {
+		EDTImage[pixel * 4 + 0] = imagePixel.x;
+		EDTImage[pixel * 4 + 1] = imagePixel.y;
+		return;
 	}
-	//EDTImage[pixel * 4 + 1] = imagePixel.y;
-	*/
-	int pixel = blockIdx.x * blockDim.x + threadIdx.x;
-	short2 site = nearestSite[pixel];
-	float4 imagePixel = tex2D<float4>(pbaImage, (float)(pixel % cols), (float)(pixel / cols));
 	float4 nearestSiteImagePixel = tex2D<float4>(pbaImage, (float)site.x, (float)site.y);
-	float4 p1 = tex2D<float4>(pbaGlobalPosition, (float)(pixel % cols), (float)(pixel / cols));
+	float4 p1 = tex2D<float4>(pbaGlobalPosition, (float)px, (float)py);
 	float4 p2 = tex2D<float4>(pbaGlobalPosition, (float)site.x, (float)site.y);
 	float distance = sqrtf((p1.x - p2.x) * (p1.x - p2.x) + (p1.y - p2.y) * (p1.y - p2.y) + (p1.z - p2.z) * (p1.z - p2.z));
 	float penumbraSize = nearestSiteImagePixel.w * 750;

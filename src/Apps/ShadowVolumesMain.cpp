@@ -29,8 +29,11 @@ bool temp = false;
 int windowWidth = 640;
 int windowHeight = 480;
 
-const char *outputImagePath = NULL;
-int renderedFrames = 0;
+AppOptions appOptions;
+OffscreenTarget offscreenTarget;
+GLuint outputFBO = 0;
+bool offscreenDone = false;
+int offscreenExitCode = 0;
 
 //  The number of frames
 int frameCount = 0;
@@ -86,6 +89,8 @@ float xmin, xmax, ymin, ymax;
 
 void reshape(int w, int h)
 {
+	if (appOptions.offscreen)
+		return;
 	
 	windowWidth = w;
 	windowHeight = h;
@@ -106,7 +111,9 @@ void updateLight()
 
 void display()
 {
+	beginFrameTiming(appOptions);
 
+	glBindFramebuffer(GL_FRAMEBUFFER, outputFBO);
 	glViewport(0, 0, windowWidth, windowHeight);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 	
@@ -187,7 +194,14 @@ void display()
 	
 	glUseProgram(0);
 	
-	captureFramebufferAndExit(outputImagePath, renderedFrames, windowWidth, windowHeight);
+	FrameCaptureResult captureResult = endFrameAndMaybeCapture(appOptions, windowWidth, windowHeight, outputFBO);
+	if (appOptions.offscreen) {
+		if (captureResult != FrameCaptureResult::Continue) {
+			offscreenDone = true;
+			offscreenExitCode = (captureResult == FrameCaptureResult::Captured) ? 0 : 1;
+		}
+		return;
+	}
 	glutSwapBuffers();
 	glutPostRedisplay();
 	
@@ -458,7 +472,8 @@ void initGL(const char *configurationFile) {
 	shadowVolume->build(scene, lightEye);
 
 	myGLTextureViewer.loadQuad();
-	createMenu();
+	if (!appOptions.offscreen)
+		createMenu();
 
 	if(scene->textureFromImage())
 		for(int num = 0; num < scene->getNumberOfTextures(); num++)
@@ -468,17 +483,36 @@ void initGL(const char *configurationFile) {
 
 
 
+static bool selectTechnique(const char *name) {
+	if (name == nullptr || equalsIgnoreCase(name, "HardShadow")) {
+		return true;
+	}
+	fprintf(stderr, "ERROR: Unknown technique \"%s\". Valid techniques: HardShadow\n", name);
+	return false;
+}
+
 int main(int argc, char **argv) {
 
-	const char *configFile = NULL;
-	if (!parseAppArguments(argc, argv, configFile, outputImagePath)) {
+	if (!parseAppArguments(argc, argv, appOptions)) {
 		return 1;
 	}
 
+	if (appOptions.width > 0)
+		windowWidth = appOptions.width;
+	if (appOptions.height > 0)
+		windowHeight = appOptions.height;
+
 	glutInit(&argc, argv);
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_ALPHA | GLUT_STENCIL);
-	glutInitWindowSize(windowWidth, windowHeight);
+	if (appOptions.offscreen) {
+		glutInitWindowSize(1, 1);
+	} else {
+		glutInitWindowSize(windowWidth, windowHeight);
+	}
 	glutCreateWindow("Shadow Volumes");
+	if (appOptions.offscreen) {
+		glutHideWindow();
+	}
 
 	glutReshapeFunc(reshape);
 	glutDisplayFunc(display);
@@ -487,17 +521,33 @@ int main(int argc, char **argv) {
 	glutSpecialFunc(specialKeyboard);
 
 	glewInit();
-	initGL(configFile);
+	if (appOptions.offscreen) {
+		if (!createOffscreenTarget(windowWidth, windowHeight, offscreenTarget)) {
+			return 1;
+		}
+		outputFBO = offscreenTarget.fbo;
+	}
+	initGL(appOptions.configFile);
+	if (!selectTechnique(appOptions.technique)) {
+		return 1;
+	}
 
 	initShader("Shaders/ShadowVolumes/Phong", PHONG_SHADER);
 	glUseProgram(0); 
 
-	glutMainLoop();
+	if (appOptions.offscreen) {
+		while (!offscreenDone) {
+			display();
+		}
+		destroyOffscreenTarget(offscreenTarget);
+	} else {
+		glutMainLoop();
+	}
 
 	delete scene;
 	delete sceneLoader;
 	delete shadowVolume;
 
-	return 0;
+	return offscreenExitCode;
 
 }

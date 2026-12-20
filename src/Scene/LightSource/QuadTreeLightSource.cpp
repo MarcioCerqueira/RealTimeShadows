@@ -20,6 +20,9 @@ QuadTreeLightSource::QuadTreeLightSource(LightSource *lightSource) {
 	LightSource::setAt(lightSource->getAt());
 	LightSource::setUp(lightSource->getUp());
 	LightSource::setSize(lightSource->getSize());
+	this->level = 0;
+	this->weight = 0.25;
+	configureLeafNodes();
 	
 }
 

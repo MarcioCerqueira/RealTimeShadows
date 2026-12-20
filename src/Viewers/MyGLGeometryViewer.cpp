@@ -1,4 +1,6 @@
 #include "Viewers/MyGLGeometryViewer.h"
+#include <algorithm>
+#include <vector>
 
 MyGLGeometryViewer::MyGLGeometryViewer()
 {
@@ -21,7 +23,7 @@ void MyGLGeometryViewer::configureAmbient(int windowWidth, int windowHeight)
 	glEnable(GL_DEPTH_TEST);
 }
 
-void MyGLGeometryViewer::configureGBuffer(ShadowParams shadowParams)
+void MyGLGeometryViewer::configureGBuffer(const ShadowParams &shadowParams)
 {
 	GLuint vertexMap = glGetUniformLocation(shaderProg, "vertexMap");
 	glUniform1i(vertexMap, 8);
@@ -106,7 +108,7 @@ void MyGLGeometryViewer::configureLinearization()
 	glUniform1f(fovID, fov);
 }
 
-void MyGLGeometryViewer::configureMoments(ShadowParams shadowParams)
+void MyGLGeometryViewer::configureMoments(const ShadowParams &shadowParams)
 {
 	glm::mat4 mQuantization, mQuantizationInverse;
 
@@ -176,7 +178,7 @@ void MyGLGeometryViewer::configurePhong(glm::vec3 lightPosition, glm::vec3 camer
 	glUniform3f(cameraLightId, cameraPosition[0], cameraPosition[1], cameraPosition[2]);
 }
 
-void MyGLGeometryViewer::configureShadow(ShadowParams shadowParams)
+void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams)
 {
 	bool screenSpace = shadowParams.SSPCSS || shadowParams.SSABSS || shadowParams.SSSM || shadowParams.SSRBSSM || shadowParams.SSEDTSSM;
 
@@ -186,14 +188,14 @@ void MyGLGeometryViewer::configureShadow(ShadowParams shadowParams)
 	bias[2][0] = 0;		bias[2][1] = 0;		bias[2][2] = 0.5;	bias[2][3] = 0.0;
 	bias[3][0] = 0.5;	bias[3][1] = 0.5;	bias[3][2] = 0.5;	bias[3][3] = 1.0;
 
-	shadowParams.lightMVP = bias * shadowParams.lightMVP;
+	glm::mat4 biasedLightMVP = bias * shadowParams.lightMVP;
 	GLuint lightMVPID = glGetUniformLocation(shaderProg, "lightMVP");
-	glUniformMatrix4fv(lightMVPID, 1, GL_FALSE, &shadowParams.lightMVP[0][0]);
+	glUniformMatrix4fv(lightMVPID, 1, GL_FALSE, &biasedLightMVP[0][0]);
 	GLuint lightMVID = glGetUniformLocation(shaderProg, "lightMV");
 	glUniformMatrix4fv(lightMVID, 1, GL_FALSE, &shadowParams.lightMV[0][0]);
 	GLuint lightPID = glGetUniformLocation(shaderProg, "lightP");
 	glUniformMatrix4fv(lightPID, 1, GL_FALSE, &shadowParams.lightP[0][0]);
-	glm::mat4 invLightMVP = glm::inverse(shadowParams.lightMVP);
+	glm::mat4 invLightMVP = glm::inverse(biasedLightMVP);
 	GLuint lightMVPInvID = glGetUniformLocation(shaderProg, "lightMVPInv");
 	glUniformMatrix4fv(lightMVPInvID, 1, GL_FALSE, &invLightMVP[0][0]);
 	GLuint inverseMVPID = glGetUniformLocation(shaderProg, "inverseLightMVP");
@@ -203,20 +205,28 @@ void MyGLGeometryViewer::configureShadow(ShadowParams shadowParams)
 		GLuint indexID = glGetUniformLocation(shaderProg, "shadowMapIndices");
 		glUniform1iv(indexID, 4, shadowParams.localQuadTreeHash);
 		GLuint lightMVPsID = glGetUniformLocation(shaderProg, "lightMVPs");
+		glm::mat4 quadTreeLightMVPs[4];
 		for (int index = 0; index < 4; index++) {
 			int hashIndex = shadowParams.localQuadTreeHash[index];
-			shadowParams.quadTreeLightMVPs[index] = bias * shadowParams.lightMVPs[hashIndex];
+			if (hashIndex >= 0 && hashIndex < 1024) {
+				quadTreeLightMVPs[index] = bias * shadowParams.lightMVPs[hashIndex];
+			} else {
+				quadTreeLightMVPs[index] = glm::mat4(1.0f);
+			}
 		}
-		glUniformMatrix4fv(lightMVPsID, 4, GL_FALSE, &(shadowParams.quadTreeLightMVPs[0])[0][0]);
+		glUniformMatrix4fv(lightMVPsID, 4, GL_FALSE, &(quadTreeLightMVPs[0])[0][0]);
 	} else if (shadowParams.monteCarlo || (shadowParams.adaptiveSampling && !shadowParams.quadTreeEvaluation)) {
 		GLuint lightMVPTransID = glGetUniformLocation(shaderProg, "lightMVPTrans");
-		for (int index = 0; index < shadowParams.numberOfSamples; index++) {
-			shadowParams.lightMVPs[index] = bias * shadowParams.lightMVPs[index];
-			shadowParams.lightTrans[index] = glm::vec4(shadowParams.lightMVPs[index][3][0], shadowParams.lightMVPs[index][3][1], shadowParams.lightMVPs[index][3][2],
-				shadowParams.lightMVPs[index][3][3]);
-			if (shadowParams.adaptiveSampling) shadowParams.lightTrans[index][3] += shadowParams.accFactor[index] * 10000;
+		int sampleCount = std::max(0, std::min(shadowParams.numberOfSamples, 1024));
+		if (sampleCount > 0) {
+			std::vector<glm::vec4> lightTrans(sampleCount);
+			for (int index = 0; index < sampleCount; index++) {
+				glm::mat4 sampleMVP = bias * shadowParams.lightMVPs[index];
+				lightTrans[index] = glm::vec4(sampleMVP[3][0], sampleMVP[3][1], sampleMVP[3][2], sampleMVP[3][3]);
+				if (shadowParams.adaptiveSampling) lightTrans[index][3] += shadowParams.accFactor[index] * 10000;
+			}
+			glUniform4fv(lightMVPTransID, sampleCount, &(lightTrans[0])[0]);
 		}
-		glUniform4fv(lightMVPTransID, shadowParams.numberOfSamples, &(shadowParams.lightTrans[0])[0]);
 	}
 
 	GLuint shadowMapWidthID = glGetUniformLocation(shaderProg, "shadowMapWidth");
@@ -414,11 +424,11 @@ void MyGLGeometryViewer::configureShadow(ShadowParams shadowParams)
 		glActiveTexture(GL_TEXTURE12);
 		glDisable(GL_TEXTURE_2D_ARRAY);
 		glActiveTexture(GL_TEXTURE13);
-		glDisable(GL_TEXTURE_2D_ARRAY);
+		glDisable(GL_TEXTURE_2D);
 	}
 }
 
-void MyGLGeometryViewer::configureRevectorization(ShadowParams shadowParams, int imageWidth, int imageHeight)
+void MyGLGeometryViewer::configureRevectorization(const ShadowParams &shadowParams, int imageWidth, int imageHeight)
 {
 	glm::mat4 bias;
 	bias[0][0] = 0.5;	bias[0][1] = 0;		bias[0][2] = 0;		bias[0][3] = 0.0;
@@ -426,8 +436,8 @@ void MyGLGeometryViewer::configureRevectorization(ShadowParams shadowParams, int
 	bias[2][0] = 0;		bias[2][1] = 0;		bias[2][2] = 0.5;	bias[2][3] = 0.0;
 	bias[3][0] = 0.5;	bias[3][1] = 0.5;	bias[3][2] = 0.5;	bias[3][3] = 1.0;
 
-	shadowParams.lightMVP = bias * shadowParams.lightMVP;
-	glm::mat4 inverseMVP = glm::inverse(shadowParams.lightMVP);
+	glm::mat4 biasedLightMVP = bias * shadowParams.lightMVP;
+	glm::mat4 inverseMVP = glm::inverse(biasedLightMVP);
 
 	GLuint width = glGetUniformLocation(shaderProg, "width");
 	glUniform1i(width, imageWidth);
@@ -446,7 +456,7 @@ void MyGLGeometryViewer::configureRevectorization(ShadowParams shadowParams, int
 	GLuint shadowIntensityID = glGetUniformLocation(shaderProg, "shadowIntensity");
 	glUniform1f(shadowIntensityID, shadowParams.shadowIntensity);
 	GLuint lightMVPID = glGetUniformLocation(shaderProg, "lightMVP");
-	glUniformMatrix4fv(lightMVPID, 1, GL_FALSE, &shadowParams.lightMVP[0][0]);
+	glUniformMatrix4fv(lightMVPID, 1, GL_FALSE, &biasedLightMVP[0][0]);
 	GLuint inverseLightMVPID = glGetUniformLocation(shaderProg, "inverseLightMVP");
 	glUniformMatrix4fv(inverseLightMVPID, 1, GL_FALSE, &inverseMVP[0][0]);
 	GLuint kernelOrderID = glGetUniformLocation(shaderProg, "kernelOrder");

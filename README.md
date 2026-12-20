@@ -162,7 +162,15 @@ If `nvcc` is not detected during configure, CMake logs a warning and builds only
 
 ## Running the Applications
 
-Each executable takes a scene configuration file as its first command-line argument and an optional `--output <image_path>` flag to render a frame, save it to an image file (e.g., PNG), and exit automatically. **Run from the repository root** so relative paths inside `Configs/*.txt` (like `OBJ/Armadillo/armadillo.obj`) and `Shaders/` resolve correctly. Shaders are automatically resolved from `./Shaders/` or the source directory fallback (`RTS_SHADER_BASE_DIR`).
+Each executable takes a scene configuration file as its first command-line argument and optional flags:
+
+- `--output <image_path>` — Render frames, save the final frame to an image file (e.g., PNG), print `PERF:` timing metrics, and exit automatically.
+- `--technique <name>` — Select a specific shadow technique at startup (case-insensitive; e.g., `TraditionalSM`, `ConservativeSMSR`, `PCSS`, `SSABSS`, `RBAdaptiveSampling`).
+- `--frames <N>` — Number of timed frames (after 1 warmup frame) to measure before capturing `--output` (default: `5`).
+- `--width <W>` / `--height <H>` — Override the render resolution in pixels (e.g., `--width 1920 --height 1080`).
+- `--offscreen` — Render into a hidden offscreen framebuffer object (FBO) instead of displaying a window (requires `--output`). Avoids desktop window clamping and VSync waits.
+
+**Run from the repository root** so relative paths inside `Configs/*.txt` (like `OBJ/Armadillo/armadillo.obj`) and `Shaders/` resolve correctly. Shaders are automatically resolved from `./Shaders/` or the source directory fallback (`RTS_SHADER_BASE_DIR`).
 
 ### Examples (from the repository root)
 
@@ -203,30 +211,56 @@ Each executable takes a scene configuration file as its first command-line argum
 
 ## Running Tests
 
-The repository includes CTest runtime rendering smoke tests in `tests/` that run each built application with `--output` on a scene (`Configs/Door.txt` by default), save the rendered PNG to `build/test_outputs/`, and verify that the image is valid, non-blank, and contains contrast between lit and shadowed regions:
+The repository includes **29 per-technique CTest runtime rendering tests** in `tests/` (`ValidateRenderTest`) that run each built application **offscreen at 1920×1080 (Full HD)** by default (configurable via `-DRTS_TEST_WIDTH` and `-DRTS_TEST_HEIGHT`) with `--technique`, `--frames`, `--width`, `--height`, `--offscreen`, and `--output` on a scene (`Configs/Door.txt` by default), save the rendered PNG to `build/test_outputs/`, and check both:
 
-- `ShadowMapping_TraditionalSM` — Hard shadows with Traditional Shadow Mapping (`build/test_outputs/shadow_mapping_traditional.png`)
-- `ShadowVolumes_HardShadow` — Hard shadows with Stencil Shadow Volumes (`build/test_outputs/shadow_volumes_hard.png`)
-- `SoftShadowMapping_PCSS` — Soft shadows with PCSS (`build/test_outputs/soft_shadow_mapping_pcss.png`)
+- **Visual quality** — Image validity, exact target dimensions (`1920x1080x3` by default), non-blank contrast (`stddev`), dynamic range, mean intensity, and lit/dark distribution. *(Formal reference-image baseline comparisons are planned for the future; for now, these image-statistics evaluations are used alongside visual inspection.)*
+- **Performance** — GPU-synchronized per-frame timing (`glFinish()` after 1 warmup frame), checking `medianFrameMs` against a permissive per-technique budget to tolerate minor hardware/OS flakiness while catching major regressions. Per-test metrics are also written to `build/test_outputs/performance_metrics.csv`.
 
 Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
+
+### Registered Tests & Labels
+
+| Application | Tests | Labels |
+| --- | --- | --- |
+| `ShadowMapping` (13) | `ShadowMapping_TraditionalSM`, `ShadowMapping_BilinearPCF`, `ShadowMapping_TricubicPCF`, `ShadowMapping_VSM`, `ShadowMapping_ESM`, `ShadowMapping_EVSM`, `ShadowMapping_MSM`, `ShadowMapping_ConservativeSMSR`, `ShadowMapping_NonConservativeSMSR`, `ShadowMapping_RSMSS`, `ShadowMapping_RPCFPlusSMSR`, `ShadowMapping_RPCFPlusRSMSS`, `ShadowMapping_EDTSM` | `ShadowMapping`, `HardShadow`, plus `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM` |
+| `ShadowVolumes` (1) | `ShadowVolumes_HardShadow` | `ShadowVolumes`, `HardShadow` |
+| `SoftShadowMapping` (15) | Plausible: `SoftShadowMapping_PCSS`, `SoftShadowMapping_SAVSM`, `SoftShadowMapping_VSSM`, `SoftShadowMapping_ESSM`, `SoftShadowMapping_MSSM`, `SoftShadowMapping_RBSSM`, `SoftShadowMapping_EDTSSM`<br>Screen-space: `SoftShadowMapping_SSPCSS`, `SoftShadowMapping_SSABSS`, `SoftShadowMapping_SSSM`, `SoftShadowMapping_SSRBSSM`, `SoftShadowMapping_SSEDTSSM`<br>Accurate: `SoftShadowMapping_MonteCarlo`, `SoftShadowMapping_AdaptiveSampling`, `SoftShadowMapping_RBAdaptiveSampling` | `SoftShadowMapping`, plus `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow` |
+
+### Running Only Impacted Tests (Recommended)
+
+You do **not** need to run the entire 29-test suite on every change. Filter to the tests impacted by what you modified using `-R <regex>` or `-L <label>`:
 
 **Windows (PowerShell):**
 
 ```powershell
+# Single technique (e.g., after editing PCSS)
+ctest --test-dir build -C Release -R SoftShadowMapping_PCSS --output-on-failure --verbose
+
+# Technique group (e.g., after editing SMSR / RBSM or CUDA EDT)
+ctest --test-dir build -C Release -R "SMSR|RSMSS|RPCF" --output-on-failure --verbose
+ctest --test-dir build -C Release -R "EDTSM|EDTSSM|SSEDTSSM" --output-on-failure --verbose
+
+# By label (e.g., all screen-space soft shadows or all hard shadows)
+ctest --test-dir build -C Release -L ScreenSpaceSoftShadow --output-on-failure
+ctest --test-dir build -C Release -L HardShadow --output-on-failure
+
+# Full suite (for broad changes to shared plumbing)
 ctest --test-dir build -C Release --output-on-failure
 ```
 
 **Linux / macOS:**
 
 ```bash
+ctest --test-dir build -R SoftShadowMapping_PCSS --output-on-failure --verbose
+ctest --test-dir build -L ScreenSpaceSoftShadow --output-on-failure
 ctest --test-dir build --output-on-failure
 ```
 
-To test with a different scene or disable test target generation:
+### Test Configuration Options
 
 ```bash
 cmake -B build -S . -DRTS_TEST_SCENE=Configs/Armadillo.txt
+cmake -B build -S . -DRTS_PERF_BUDGET_SCALE=2.0   # Multiply all frame-time budgets (0 disables perf failure)
 cmake -B build -S . -DBUILD_TESTING=OFF
 ```
 

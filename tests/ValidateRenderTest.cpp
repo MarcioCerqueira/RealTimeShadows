@@ -1,19 +1,54 @@
 #include <opencv2/opencv.hpp>
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 
 namespace {
+
+struct TestOptions {
+    std::string appExecutable;
+    std::string sceneConfig;
+    std::filesystem::path outputPath;
+    std::string testName;
+    std::filesystem::path metricsFile;
+    std::string technique;
+    int frames = 0;
+    int expectedWidth = 0;
+    int expectedHeight = 0;
+    bool offscreen = false;
+    bool hasMaxFrameMs = false;
+    double maxFrameMs = 0.0;
+    double perfScale = 1.0;
+};
+
+struct PerfMetrics {
+    bool found = false;
+    int frames = 0;
+    double medianFrameMs = 0.0;
+    double avgFrameMs = 0.0;
+    double minFrameMs = 0.0;
+    double maxFrameMs = 0.0;
+    double fps = 0.0;
+};
 
 #ifdef _WIN32
 std::string quoteWindowsArg(const std::string& arg) {
@@ -30,17 +65,135 @@ std::string quoteWindowsArg(const std::string& arg) {
 }
 #endif
 
-int runProcess(const std::string& executable,
-               const std::string& sceneConfig,
-               const std::string& outputImage) {
+void printUsage(const char* progName) {
+    std::cerr << "Usage: " << progName
+              << " <app_executable> <scene_config> <output_image_path>"
+              << " [--technique <name>] [--frames <N>] [--width <W>] [--height <H>] [--offscreen]"
+              << " [--max-frame-ms <ms>] [--perf-scale <scale>]"
+              << " [--test-name <name>] [--metrics-file <path>]\n";
+}
+
+bool parseDoubleArg(const char* value, double& out) {
+    char* endPtr = nullptr;
+    out = std::strtod(value, &endPtr);
+    return endPtr != nullptr && *endPtr == '\0';
+}
+
+bool parseIntArg(const char* value, int& out) {
+    char* endPtr = nullptr;
+    long v = std::strtol(value, &endPtr, 10);
+    if (endPtr == nullptr || *endPtr != '\0') {
+        return false;
+    }
+    out = static_cast<int>(v);
+    return true;
+}
+
+bool parseArgs(int argc, char** argv, TestOptions& opts) {
+    if (argc < 4) {
+        printUsage(argv[0]);
+        return false;
+    }
+
+    opts.appExecutable = argv[1];
+    opts.sceneConfig = argv[2];
+    opts.outputPath = argv[3];
+
+    for (int i = 4; i < argc; i++) {
+        if (std::strcmp(argv[i], "--technique") == 0 && i + 1 < argc) {
+            opts.technique = argv[++i];
+        } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
+            if (!parseIntArg(argv[++i], opts.frames) || opts.frames < 1) {
+                std::cerr << "FAIL: Invalid --frames value: " << argv[i] << "\n";
+                return false;
+            }
+        } else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
+            if (!parseIntArg(argv[++i], opts.expectedWidth) || opts.expectedWidth < 1) {
+                std::cerr << "FAIL: Invalid --width value: " << argv[i] << "\n";
+                return false;
+            }
+        } else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
+            if (!parseIntArg(argv[++i], opts.expectedHeight) || opts.expectedHeight < 1) {
+                std::cerr << "FAIL: Invalid --height value: " << argv[i] << "\n";
+                return false;
+            }
+        } else if (std::strcmp(argv[i], "--offscreen") == 0) {
+            opts.offscreen = true;
+        } else if (std::strcmp(argv[i], "--max-frame-ms") == 0 && i + 1 < argc) {
+            if (!parseDoubleArg(argv[++i], opts.maxFrameMs) || opts.maxFrameMs < 0.0) {
+                std::cerr << "FAIL: Invalid --max-frame-ms value: " << argv[i] << "\n";
+                return false;
+            }
+            opts.hasMaxFrameMs = true;
+        } else if (std::strcmp(argv[i], "--perf-scale") == 0 && i + 1 < argc) {
+            if (!parseDoubleArg(argv[++i], opts.perfScale) || opts.perfScale < 0.0) {
+                std::cerr << "FAIL: Invalid --perf-scale value: " << argv[i] << "\n";
+                return false;
+            }
+        } else if (std::strcmp(argv[i], "--test-name") == 0 && i + 1 < argc) {
+            opts.testName = argv[++i];
+        } else if (std::strcmp(argv[i], "--metrics-file") == 0 && i + 1 < argc) {
+            opts.metricsFile = argv[++i];
+        } else {
+            std::cerr << "FAIL: Unknown or incomplete option: " << argv[i] << "\n";
+            printUsage(argv[0]);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+int runProcess(const TestOptions& opts, std::string& capturedOutput) {
+    capturedOutput.clear();
+    const std::string outputImage = opts.outputPath.string();
+
 #ifdef _WIN32
-    std::string cmdLine = quoteWindowsArg(executable) + " "
-                        + quoteWindowsArg(sceneConfig) + " --output "
+    std::string cmdLine = quoteWindowsArg(opts.appExecutable) + " "
+                        + quoteWindowsArg(opts.sceneConfig) + " --output "
                         + quoteWindowsArg(outputImage);
+    if (!opts.technique.empty()) {
+        cmdLine += " --technique " + quoteWindowsArg(opts.technique);
+    }
+    if (opts.frames > 0) {
+        cmdLine += " --frames " + std::to_string(opts.frames);
+    }
+    if (opts.expectedWidth > 0) {
+        cmdLine += " --width " + std::to_string(opts.expectedWidth);
+    }
+    if (opts.expectedHeight > 0) {
+        cmdLine += " --height " + std::to_string(opts.expectedHeight);
+    }
+    if (opts.offscreen) {
+        cmdLine += " --offscreen";
+    }
+
+    SECURITY_ATTRIBUTES sa;
+    ZeroMemory(&sa, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    sa.lpSecurityDescriptor = nullptr;
+
+    HANDLE readPipe = nullptr;
+    HANDLE writePipe = nullptr;
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) {
+        std::cerr << "FAIL: CreatePipe failed with error " << GetLastError() << "\n";
+        return -1;
+    }
+
+    if (!SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0)) {
+        std::cerr << "FAIL: SetHandleInformation failed with error " << GetLastError() << "\n";
+        CloseHandle(readPipe);
+        CloseHandle(writePipe);
+        return -1;
+    }
 
     STARTUPINFOA si;
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
+    si.hStdOutput = writePipe;
+    si.hStdError = writePipe;
+    si.dwFlags |= STARTF_USESTDHANDLES;
 
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
@@ -48,12 +201,24 @@ int runProcess(const std::string& executable,
     std::vector<char> mutableCmd(cmdLine.begin(), cmdLine.end());
     mutableCmd.push_back('\0');
 
-    if (!CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, FALSE, 0,
+    if (!CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE, 0,
                         nullptr, nullptr, &si, &pi)) {
         std::cerr << "FAIL: CreateProcessA failed with error " << GetLastError()
                   << " for command: " << cmdLine << "\n";
+        CloseHandle(readPipe);
+        CloseHandle(writePipe);
         return -1;
     }
+
+    // Close write end in parent immediately so ReadFile terminates with EOF when child exits.
+    CloseHandle(writePipe);
+
+    char buffer[4096];
+    DWORD bytesRead = 0;
+    while (ReadFile(readPipe, buffer, sizeof(buffer), &bytesRead, nullptr) && bytesRead > 0) {
+        capturedOutput.append(buffer, bytesRead);
+    }
+    CloseHandle(readPipe);
 
     WaitForSingleObject(pi.hProcess, INFINITE);
 
@@ -69,22 +234,65 @@ int runProcess(const std::string& executable,
     CloseHandle(pi.hProcess);
     return static_cast<int>(exitCode);
 #else
+    int fds[2];
+    if (pipe(fds) != 0) {
+        std::cerr << "FAIL: pipe() failed\n";
+        return -1;
+    }
+
     pid_t pid = fork();
     if (pid < 0) {
         std::cerr << "FAIL: fork() failed\n";
+        close(fds[0]);
+        close(fds[1]);
         return -1;
     }
 
     if (pid == 0) {
+        close(fds[0]);
+        dup2(fds[1], STDOUT_FILENO);
+        dup2(fds[1], STDERR_FILENO);
+        close(fds[1]);
+
+        std::string framesStr = std::to_string(opts.frames);
+        std::string widthStr = std::to_string(opts.expectedWidth);
+        std::string heightStr = std::to_string(opts.expectedHeight);
         std::vector<char*> args;
-        args.push_back(const_cast<char*>(executable.c_str()));
-        args.push_back(const_cast<char*>(sceneConfig.c_str()));
+        args.push_back(const_cast<char*>(opts.appExecutable.c_str()));
+        args.push_back(const_cast<char*>(opts.sceneConfig.c_str()));
         args.push_back(const_cast<char*>("--output"));
         args.push_back(const_cast<char*>(outputImage.c_str()));
+        if (!opts.technique.empty()) {
+            args.push_back(const_cast<char*>("--technique"));
+            args.push_back(const_cast<char*>(opts.technique.c_str()));
+        }
+        if (opts.frames > 0) {
+            args.push_back(const_cast<char*>("--frames"));
+            args.push_back(const_cast<char*>(framesStr.c_str()));
+        }
+        if (opts.expectedWidth > 0) {
+            args.push_back(const_cast<char*>("--width"));
+            args.push_back(const_cast<char*>(widthStr.c_str()));
+        }
+        if (opts.expectedHeight > 0) {
+            args.push_back(const_cast<char*>("--height"));
+            args.push_back(const_cast<char*>(heightStr.c_str()));
+        }
+        if (opts.offscreen) {
+            args.push_back(const_cast<char*>("--offscreen"));
+        }
         args.push_back(nullptr);
-        execv(executable.c_str(), args.data());
+        execv(opts.appExecutable.c_str(), args.data());
         _exit(127);
     }
+
+    close(fds[1]);
+    char buffer[4096];
+    ssize_t bytesRead = 0;
+    while ((bytesRead = read(fds[0], buffer, sizeof(buffer))) > 0) {
+        capturedOutput.append(buffer, static_cast<size_t>(bytesRead));
+    }
+    close(fds[0]);
 
     int status = 0;
     if (waitpid(pid, &status, 0) < 0) {
@@ -99,64 +307,270 @@ int runProcess(const std::string& executable,
 #endif
 }
 
+PerfMetrics parsePerfMetrics(const std::string& output) {
+    PerfMetrics metrics;
+    std::istringstream iss(output);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.rfind("PERF:", 0) == 0) {
+            int parsed = std::sscanf(
+                line.c_str(),
+                "PERF: frames=%d medianFrameMs=%lf avgFrameMs=%lf minFrameMs=%lf maxFrameMs=%lf fps=%lf",
+                &metrics.frames,
+                &metrics.medianFrameMs,
+                &metrics.avgFrameMs,
+                &metrics.minFrameMs,
+                &metrics.maxFrameMs,
+                &metrics.fps);
+            if (parsed == 6) {
+                metrics.found = true;
+            }
+        }
+    }
+    return metrics;
+}
+
+std::string buildUpdatedMetricsCsv(const std::string& existingContent,
+                                   const std::string& testName,
+                                   const std::string& csvRow) {
+    static const char* kHeader =
+        "test_name,technique,width,height,frames,median_frame_ms,avg_frame_ms,min_frame_ms,max_frame_ms,fps,budget_ms,status,output_image";
+
+    std::map<std::string, std::string> rows;
+    std::istringstream iss(existingContent);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty() || line.rfind("test_name,", 0) == 0) {
+            continue;
+        }
+        const size_t commaPos = line.find(',');
+        if (commaPos == std::string::npos || commaPos == 0) {
+            continue;
+        }
+        rows[line.substr(0, commaPos)] = line;
+    }
+
+    rows[testName] = csvRow;
+
+    std::ostringstream oss;
+    oss << kHeader << "\n";
+    for (const auto& entry : rows) {
+        oss << entry.second << "\n";
+    }
+    return oss.str();
+}
+
+bool upsertMetricsRow(const std::filesystem::path& metricsPath,
+                      const std::string& testName,
+                      const std::string& csvRow) {
+    std::error_code ec;
+    if (metricsPath.has_parent_path()) {
+        std::filesystem::create_directories(metricsPath.parent_path(), ec);
+        if (ec) {
+            std::cerr << "FAIL: Could not create metrics directory \""
+                      << metricsPath.parent_path().string() << "\": " << ec.message() << "\n";
+            return false;
+        }
+    }
+
+#ifdef _WIN32
+    HANDLE fileHandle = CreateFileA(
+        metricsPath.string().c_str(),
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (fileHandle == INVALID_HANDLE_VALUE) {
+        std::cerr << "FAIL: Could not open metrics file \"" << metricsPath.string()
+                  << "\" (error " << GetLastError() << ")\n";
+        return false;
+    }
+
+    OVERLAPPED overlapped;
+    ZeroMemory(&overlapped, sizeof(overlapped));
+    if (!LockFileEx(fileHandle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlapped)) {
+        std::cerr << "FAIL: Could not lock metrics file \"" << metricsPath.string()
+                  << "\" (error " << GetLastError() << ")\n";
+        CloseHandle(fileHandle);
+        return false;
+    }
+
+    std::string existing;
+    char buffer[4096];
+    DWORD bytesRead = 0;
+    bool readOk = true;
+    while (true) {
+        if (!ReadFile(fileHandle, buffer, sizeof(buffer), &bytesRead, nullptr)) {
+            std::cerr << "FAIL: Could not read metrics file \"" << metricsPath.string()
+                      << "\" (error " << GetLastError() << ")\n";
+            readOk = false;
+            break;
+        }
+        if (bytesRead == 0) {
+            break;
+        }
+        existing.append(buffer, bytesRead);
+    }
+
+    bool writeOk = false;
+    if (readOk) {
+        const std::string updated = buildUpdatedMetricsCsv(existing, testName, csvRow);
+        LARGE_INTEGER zeroOffset;
+        zeroOffset.QuadPart = 0;
+        if (SetFilePointerEx(fileHandle, zeroOffset, nullptr, FILE_BEGIN) &&
+            SetEndOfFile(fileHandle)) {
+            writeOk = true;
+            size_t totalWritten = 0;
+            while (totalWritten < updated.size()) {
+                const DWORD chunkSize = static_cast<DWORD>(
+                    std::min<size_t>(updated.size() - totalWritten, 65536));
+                DWORD bytesWritten = 0;
+                if (!WriteFile(fileHandle, updated.data() + totalWritten, chunkSize, &bytesWritten, nullptr) ||
+                    bytesWritten == 0) {
+                    writeOk = false;
+                    break;
+                }
+                totalWritten += bytesWritten;
+            }
+            if (writeOk) {
+                FlushFileBuffers(fileHandle);
+            }
+        }
+        if (!writeOk) {
+            std::cerr << "FAIL: Could not write metrics file \"" << metricsPath.string()
+                      << "\" (error " << GetLastError() << ")\n";
+        }
+    }
+
+    UnlockFileEx(fileHandle, 0, MAXDWORD, MAXDWORD, &overlapped);
+    CloseHandle(fileHandle);
+    return readOk && writeOk;
+#else
+    int fd = open(metricsPath.c_str(), O_RDWR | O_CREAT, 0644);
+    if (fd < 0) {
+        std::cerr << "FAIL: Could not open metrics file \"" << metricsPath.string() << "\"\n";
+        return false;
+    }
+    if (flock(fd, LOCK_EX) != 0) {
+        std::cerr << "FAIL: Could not lock metrics file \"" << metricsPath.string() << "\"\n";
+        close(fd);
+        return false;
+    }
+
+    std::string existing;
+    char buffer[4096];
+    ssize_t bytesRead = 0;
+    bool readOk = true;
+    while ((bytesRead = read(fd, buffer, sizeof(buffer))) > 0) {
+        existing.append(buffer, static_cast<size_t>(bytesRead));
+    }
+    if (bytesRead < 0) {
+        std::cerr << "FAIL: Could not read metrics file \"" << metricsPath.string() << "\"\n";
+        readOk = false;
+    }
+
+    bool writeOk = false;
+    if (readOk) {
+        const std::string updated = buildUpdatedMetricsCsv(existing, testName, csvRow);
+        if (lseek(fd, 0, SEEK_SET) == 0 && ftruncate(fd, 0) == 0) {
+            writeOk = true;
+            size_t totalWritten = 0;
+            while (totalWritten < updated.size()) {
+                ssize_t written = write(fd, updated.data() + totalWritten, updated.size() - totalWritten);
+                if (written <= 0) {
+                    writeOk = false;
+                    break;
+                }
+                totalWritten += static_cast<size_t>(written);
+            }
+            if (writeOk) {
+                fsync(fd);
+            }
+        }
+        if (!writeOk) {
+            std::cerr << "FAIL: Could not write metrics file \"" << metricsPath.string() << "\"\n";
+        }
+    }
+
+    flock(fd, LOCK_UN);
+    close(fd);
+    return readOk && writeOk;
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::cerr << "Usage: " << argv[0]
-                  << " <app_executable> <scene_config> <output_image_path>\n";
+    TestOptions opts;
+    if (!parseArgs(argc, argv, opts)) {
         return 1;
     }
 
-    const std::string appExecutable = argv[1];
-    const std::string sceneConfig = argv[2];
-    const std::filesystem::path outputPath = argv[3];
-
     std::error_code ec;
-    if (outputPath.has_parent_path()) {
-        std::filesystem::create_directories(outputPath.parent_path(), ec);
+    if (opts.outputPath.has_parent_path()) {
+        std::filesystem::create_directories(opts.outputPath.parent_path(), ec);
         if (ec) {
             std::cerr << "FAIL: Could not create output directory \""
-                      << outputPath.parent_path().string() << "\": " << ec.message() << "\n";
+                      << opts.outputPath.parent_path().string() << "\": " << ec.message() << "\n";
             return 1;
         }
     }
 
-    if (std::filesystem::exists(outputPath, ec)) {
-        std::filesystem::remove(outputPath, ec);
+    if (std::filesystem::exists(opts.outputPath, ec)) {
+        std::filesystem::remove(opts.outputPath, ec);
         if (ec) {
             std::cerr << "FAIL: Could not remove stale output file \""
-                      << outputPath.string() << "\": " << ec.message() << "\n";
+                      << opts.outputPath.string() << "\": " << ec.message() << "\n";
             return 1;
         }
     }
 
-    const int exitCode = runProcess(appExecutable, sceneConfig, outputPath.string());
+    std::string capturedOutput;
+    const int exitCode = runProcess(opts, capturedOutput);
+    if (!capturedOutput.empty()) {
+        std::cout << capturedOutput;
+        if (capturedOutput.back() != '\n') {
+            std::cout << "\n";
+        }
+    }
+
     if (exitCode != 0) {
         std::cerr << "FAIL: Application exited with code " << exitCode << "\n";
         return 1;
     }
 
-    if (!std::filesystem::exists(outputPath, ec) || ec) {
+    if (!std::filesystem::exists(opts.outputPath, ec) || ec) {
         std::cerr << "FAIL: Output image was not created at \""
-                  << outputPath.string() << "\"\n";
+                  << opts.outputPath.string() << "\"\n";
         return 1;
     }
 
-    const auto fileSize = std::filesystem::file_size(outputPath, ec);
+    const auto fileSize = std::filesystem::file_size(opts.outputPath, ec);
     if (ec || fileSize == 0) {
         std::cerr << "FAIL: Output image is empty at \""
-                  << outputPath.string() << "\"\n";
+                  << opts.outputPath.string() << "\"\n";
         return 1;
     }
 
-    cv::Mat img = cv::imread(outputPath.string(), cv::IMREAD_COLOR);
+    cv::Mat img = cv::imread(opts.outputPath.string(), cv::IMREAD_COLOR);
     if (img.empty()) {
-        std::cerr << "FAIL: OpenCV failed to decode \"" << outputPath.string() << "\"\n";
+        std::cerr << "FAIL: OpenCV failed to decode \"" << opts.outputPath.string() << "\"\n";
         return 1;
     }
 
-    if (img.cols < 640 || img.rows < 480 || img.channels() != 3) {
+    if (opts.expectedWidth > 0 && opts.expectedHeight > 0) {
+        if (img.cols != opts.expectedWidth || img.rows != opts.expectedHeight || img.channels() != 3) {
+            std::cerr << "FAIL: Unexpected image dimensions/channels: got "
+                      << img.cols << "x" << img.rows << "x" << img.channels()
+                      << ", expected " << opts.expectedWidth << "x" << opts.expectedHeight << "x3\n";
+            return 1;
+        }
+    } else if (img.cols < 640 || img.rows < 480 || img.channels() != 3) {
         std::cerr << "FAIL: Unexpected image dimensions/channels: "
                   << img.cols << "x" << img.rows << "x" << img.channels() << "\n";
         return 1;
@@ -200,7 +614,7 @@ int main(int argc, char** argv) {
     const double darkRatio = static_cast<double>(darkPixels) / static_cast<double>(totalPixels);
     const double litRatio = static_cast<double>(litPixels) / static_cast<double>(totalPixels);
 
-    std::cout << "Output: " << outputPath.string()
+    std::cout << "Output: " << opts.outputPath.string()
               << " (" << img.cols << "x" << img.rows << ", " << fileSize << " bytes)"
               << " | mean=" << meanVal
               << " stddev=" << stddevVal
@@ -230,5 +644,68 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "PASS: Valid non-blank shadow render confirmed.\n";
+
+    const PerfMetrics perf = parsePerfMetrics(capturedOutput);
+    const bool checkPerf = opts.hasMaxFrameMs && opts.perfScale > 0.0;
+    const double effectiveBudgetMs = checkPerf ? (opts.maxFrameMs * opts.perfScale) : 0.0;
+    const bool perfPassed = !checkPerf || (perf.found && perf.medianFrameMs <= effectiveBudgetMs);
+
+    if (!opts.metricsFile.empty() && perf.found) {
+        const std::string effectiveTestName =
+            !opts.testName.empty() ? opts.testName : opts.outputPath.stem().string();
+        std::ostringstream row;
+        row << effectiveTestName << ","
+            << opts.technique << ","
+            << img.cols << ","
+            << img.rows << ","
+            << perf.frames << ","
+            << std::fixed << std::setprecision(3)
+            << perf.medianFrameMs << ","
+            << perf.avgFrameMs << ","
+            << perf.minFrameMs << ","
+            << perf.maxFrameMs << ","
+            << std::setprecision(2) << perf.fps << ",";
+        if (checkPerf) {
+            row << std::setprecision(3) << effectiveBudgetMs;
+        } else {
+            row << "disabled";
+        }
+        row << "," << (perfPassed ? "PASS" : "FAIL")
+            << "," << opts.outputPath.filename().string();
+
+        if (!upsertMetricsRow(opts.metricsFile, effectiveTestName, row.str())) {
+            return 1;
+        }
+        std::cout << "Metrics written to " << opts.metricsFile.string() << "\n";
+    }
+
+    if (checkPerf) {
+        if (!perf.found) {
+            std::cerr << "FAIL: Missing PERF timing metrics in application output.\n";
+            return 1;
+        }
+        std::cout << "Perf: medianFrameMs=" << perf.medianFrameMs
+                  << " avgFrameMs=" << perf.avgFrameMs
+                  << " minFrameMs=" << perf.minFrameMs
+                  << " maxFrameMs=" << perf.maxFrameMs
+                  << " fps=" << perf.fps
+                  << " (budget <= " << effectiveBudgetMs << " ms)\n";
+        if (!perfPassed) {
+            std::cerr << "FAIL: Performance regression detected (medianFrameMs "
+                      << perf.medianFrameMs << " ms > budget "
+                      << effectiveBudgetMs << " ms).\n";
+            return 1;
+        }
+        std::cout << "PASS: Performance within budget ("
+                  << perf.medianFrameMs << " ms <= " << effectiveBudgetMs << " ms).\n";
+    } else if (perf.found) {
+        std::cout << "Perf: medianFrameMs=" << perf.medianFrameMs
+                  << " avgFrameMs=" << perf.avgFrameMs
+                  << " minFrameMs=" << perf.minFrameMs
+                  << " maxFrameMs=" << perf.maxFrameMs
+                  << " fps=" << perf.fps
+                  << " (budget check disabled)\n";
+    }
+
     return 0;
 }

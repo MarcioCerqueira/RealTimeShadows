@@ -59,9 +59,11 @@ DAMAGE.
 short2 **pbaTextures;       // Two textures used to compute 2D Voronoi Diagram
 short2 *pbaTransposed;
 
-int pbaMemSize;             // Size (in bytes) of a texture
-int pbaTexWidth;             // Texture size (squared texture)
-int pbaTexHeight;             // Texture size (squared texture)
+int pbaMemSize;             // Size (in bytes) of a padded texture
+int pbaOrigWidth = 0;       // Original unpadded texture width
+int pbaOrigHeight = 0;      // Original unpadded texture height
+int pbaTexWidth;            // Padded texture width (multiple of BLOCKSIZE)
+int pbaTexHeight;           // Padded texture height (multiple of BLOCKSIZE)
 
 cudaTextureObject_t pbaTexObj0 = 0;
 cudaTextureObject_t pbaTexObj1 = 0;
@@ -120,8 +122,10 @@ static cudaTextureObject_t createArrayTextureObject(cudaArray_t array)
 ///////////////////////////////////////////////////////////////////////////
 void pba2DInitialization(int textureWidth, int textureHeight)
 {
-    pbaTexWidth = textureWidth;
-	pbaTexHeight = textureHeight; 
+    pbaOrigWidth = textureWidth;
+    pbaOrigHeight = textureHeight;
+    pbaTexWidth = ((textureWidth + BLOCKSIZE - 1) / BLOCKSIZE) * BLOCKSIZE;
+    pbaTexHeight = ((textureHeight + BLOCKSIZE - 1) / BLOCKSIZE) * BLOCKSIZE;
     pbaMemSize = pbaTexWidth * pbaTexHeight * sizeof(short2); 
 
     pbaTextures = (short2 **) malloc(2 * sizeof(short2 *)); 
@@ -130,7 +134,7 @@ void pba2DInitialization(int textureWidth, int textureHeight)
     cudaMalloc((void **) &pbaTextures[0], pbaMemSize); 
     cudaMalloc((void **) &pbaTextures[1], pbaMemSize); 
 	cudaMalloc((void **) &pbaTransposed, pbaMemSize);
-	cudaMalloc((void **) &GPUNormalizedEDTImage, pbaTexWidth * pbaTexHeight * 4 * sizeof(float));
+	cudaMalloc((void **) &GPUNormalizedEDTImage, pbaOrigWidth * pbaOrigHeight * 4 * sizeof(float));
 
     pbaTexObj0 = createLinearTextureObject(pbaTextures[0], pbaMemSize);
     pbaTexObj1 = createLinearTextureObject(pbaTextures[1], pbaMemSize);
@@ -163,12 +167,12 @@ void pba2DInitializeInput(short *input)
 
 void pba2DInitializeHardShadowInput()
 {
-	initializeHardShadowInput<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth, pbaTexImage);
+	initializeHardShadowInput<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[0], pbaOrigHeight, pbaOrigWidth, pbaTexHeight, pbaTexWidth, pbaTexImage);
 }
 
 void pba2DInitializeSoftShadowInput(float siteValue)
 {
-	initializeSoftShadowInput<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth, siteValue, pbaTexImage);
+	initializeSoftShadowInput<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[0], pbaOrigHeight, pbaOrigWidth, pbaTexHeight, pbaTexWidth, siteValue, pbaTexImage);
 }
 
 // In-place transpose a squared texture. 
@@ -194,7 +198,7 @@ void pba2DPhase1(int m1)
 
     // Passing information between bands
     grid = dim3(pbaTexWidth / block.x, m1); 
-    kernelPropagateInterband<<< grid, block>>>(pbaTextures[0], pbaTexWidth, pbaTexHeight / m1, pbaTexObj1); 
+    kernelPropagateInterband<<< grid, block>>>(pbaTextures[0], pbaTexWidth, pbaTexHeight, pbaTexHeight / m1, pbaTexObj1); 
 
     kernelUpdateVertical<<< grid, block>>>(pbaTextures[1], pbaTexWidth, m1, pbaTexHeight / m1, pbaTexObj1, pbaTexObj0); 
 }
@@ -204,20 +208,20 @@ void pba2DPhase2(int m2)
 {
     // Compute proximate points locally in each band
     dim3 block = dim3(BLOCKSIZE);   
-    dim3 grid = dim3(pbaTexHeight / block.x, m2); 
+    dim3 grid = dim3((pbaTexHeight + block.x - 1) / block.x, m2); 
 	kernelProximatePoints<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / m2, pbaTexObjTransposed); 
 	
     kernelCreateForwardPointers<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / m2, pbaTexObj0); 
 	
     // Repeatly merging two bands into one
     for (int noBand = m2; noBand > 1; noBand /= 2) {
-        grid = dim3(pbaTexHeight / block.x, noBand / 2); 
+        grid = dim3((pbaTexHeight + block.x - 1) / block.x, noBand / 2); 
         kernelMergeBands<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / noBand, pbaTexObjTransposed, pbaTexObj0); 
     }
 	
     // Replace the forward link with the X coordinate of the seed to remove
     // the need of looking at the other texture. We need it for coloring.
-    grid = dim3(pbaTexWidth / block.x, pbaTexWidth); 
+    grid = dim3((pbaTexHeight + block.x - 1) / block.x, pbaTexWidth); 
     kernelDoubleToSingleList<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexObjTransposed, pbaTexObj0); 
 }
 
@@ -248,8 +252,9 @@ void pba2DCompute(int floodBand, int maurerBand, int colorBand)
 
 void pba2DSoftShadowEDT(float shadowIntensity)
 {
-	pba2DSoftShadowEDTKernel<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[1], GPUNormalizedEDTImage, pbaTexWidth, shadowIntensity, pbaTexImage, pbaTexGlobalPosition);
-	cudaMemcpy2DToArray(arrayDevice[0], 0, 0, GPUNormalizedEDTImage, pbaTexWidth * 4 * sizeof(float), pbaTexWidth * 4 * sizeof(float), pbaTexHeight, cudaMemcpyDeviceToDevice);
+	int totalPixels = pbaOrigWidth * pbaOrigHeight;
+	pba2DSoftShadowEDTKernel<<<(totalPixels + 511) / 512, 512>>>(pbaTextures[1], GPUNormalizedEDTImage, pbaOrigWidth, pbaOrigHeight, pbaTexWidth, shadowIntensity, pbaTexImage, pbaTexGlobalPosition);
+	cudaMemcpy2DToArray(arrayDevice[0], 0, 0, GPUNormalizedEDTImage, pbaOrigWidth * 4 * sizeof(float), pbaOrigWidth * 4 * sizeof(float), pbaOrigHeight, cudaMemcpyDeviceToDevice);
 }
 
 // Compute 2D Voronoi diagram for hard shadow mapping
@@ -295,6 +300,7 @@ void pbaCudaUnbindTexture(cudaGraphicsResource_t *resource)
 
 void pbaNormalizeEDT(float *normalizedEDTImage, float penumbraSize, float shadowIntensity)
 {
-	pbaNormalizeHardShadowEDT<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[1], normalizedEDTImage, penumbraSize, pbaTexWidth, shadowIntensity, pbaTexImage, pbaTexGlobalPosition);
-	cudaMemcpy2DToArray(arrayDevice[0], 0, 0, normalizedEDTImage, pbaTexWidth * 4 * sizeof(float), pbaTexWidth * 4 * sizeof(float), pbaTexHeight, cudaMemcpyDeviceToDevice);
+	int totalPixels = pbaOrigWidth * pbaOrigHeight;
+	pbaNormalizeHardShadowEDT<<<(totalPixels + 511) / 512, 512>>>(pbaTextures[1], normalizedEDTImage, penumbraSize, pbaOrigWidth, pbaOrigHeight, pbaTexWidth, shadowIntensity, pbaTexImage, pbaTexGlobalPosition);
+	cudaMemcpy2DToArray(arrayDevice[0], 0, 0, normalizedEDTImage, pbaOrigWidth * 4 * sizeof(float), pbaOrigWidth * 4 * sizeof(float), pbaOrigHeight, cudaMemcpyDeviceToDevice);
 }

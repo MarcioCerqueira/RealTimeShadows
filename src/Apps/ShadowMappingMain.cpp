@@ -71,8 +71,11 @@ enum
 int windowWidth = 1024;
 int windowHeight = 1024;
 
-const char *outputImagePath = NULL;
-int renderedFrames = 0;
+AppOptions appOptions;
+OffscreenTarget offscreenTarget;
+GLuint outputFBO = 0;
+bool offscreenDone = false;
+int offscreenExitCode = 0;
 
 int shadowMapWidth = 512 * 4;
 int shadowMapHeight = 512 * 4;
@@ -144,6 +147,8 @@ double cpu_time(void)
 
 void reshape(int w, int h)
 {
+	if (appOptions.offscreen)
+		return;
 	
 	windowWidth = w;
 	windowHeight = h;
@@ -416,6 +421,7 @@ void shadeScene()
 {
 
 	shadowParams.useHardShadowMap = true;
+	glBindFramebuffer(GL_FRAMEBUFFER, outputFBO);
 	glClearColor(0.63f, 0.82f, 0.96f, 1.0);
 	displaySceneFromGBuffer(shaderProg[PHONG_SHADING_SHADER]);
 	shadowParams.useHardShadowMap = false;
@@ -424,7 +430,8 @@ void shadeScene()
 
 void display()
 {
-	
+	beginFrameTiming(appOptions);
+
 	renderShadowMap();
 	if(shadowParams.VSM || shadowParams.ESM || shadowParams.EVSM || shadowParams.MSM) filterShadowMap();
 	renderGBuffer();
@@ -432,7 +439,14 @@ void display()
 	if(shadowParams.EDTSM) filterHardShadowsUsingEDT();
 	shadeScene();
 	
-	captureFramebufferAndExit(outputImagePath, renderedFrames, windowWidth, windowHeight);
+	FrameCaptureResult captureResult = endFrameAndMaybeCapture(appOptions, windowWidth, windowHeight, outputFBO);
+	if (appOptions.offscreen) {
+		if (captureResult != FrameCaptureResult::Continue) {
+			offscreenDone = true;
+			offscreenExitCode = (captureResult == FrameCaptureResult::Captured) ? 0 : 1;
+		}
+		return;
+	}
 	glutSwapBuffers();
 	glutPostRedisplay();
 
@@ -844,7 +858,8 @@ void initGL(const char *configurationFile) {
 	shadowParams.shadowIntensity = 0.25;
 	
 	myGLTextureViewer.loadQuad();
-	createMenu();
+	if (!appOptions.offscreen)
+		createMenu();
 
 	if(scene->textureFromImage())
 		for(int num = 0; num < scene->getNumberOfTextures(); num++)
@@ -920,17 +935,68 @@ void initGL(const char *configurationFile) {
 	
 }
 
+static bool selectTechnique(const char *name) {
+	if (name == nullptr) {
+		return true;
+	}
+	if (equalsIgnoreCase(name, "TraditionalSM")) {
+		mainMenu(0);
+	} else if (equalsIgnoreCase(name, "BilinearPCF")) {
+		shadowFilteringMenu(0);
+	} else if (equalsIgnoreCase(name, "TricubicPCF")) {
+		shadowFilteringMenu(1);
+	} else if (equalsIgnoreCase(name, "VSM")) {
+		shadowFilteringMenu(2);
+	} else if (equalsIgnoreCase(name, "ESM")) {
+		shadowFilteringMenu(3);
+	} else if (equalsIgnoreCase(name, "EVSM")) {
+		shadowFilteringMenu(4);
+	} else if (equalsIgnoreCase(name, "MSM")) {
+		shadowFilteringMenu(5);
+	} else if (equalsIgnoreCase(name, "ConservativeSMSR")) {
+		shadowRevectorizationBasedFilteringMenu(0);
+	} else if (equalsIgnoreCase(name, "NonConservativeSMSR")) {
+		shadowRevectorizationBasedFilteringMenu(1);
+	} else if (equalsIgnoreCase(name, "RSMSS")) {
+		shadowRevectorizationBasedFilteringMenu(2);
+	} else if (equalsIgnoreCase(name, "RPCFPlusSMSR")) {
+		shadowRevectorizationBasedFilteringMenu(3);
+	} else if (equalsIgnoreCase(name, "RPCFPlusRSMSS")) {
+		shadowRevectorizationBasedFilteringMenu(4);
+	} else if (equalsIgnoreCase(name, "EDTSM")) {
+		shadowRevectorizationBasedFilteringMenu(5);
+	} else {
+		fprintf(stderr, "ERROR: Unknown technique \"%s\". Valid techniques: "
+		                "TraditionalSM, BilinearPCF, TricubicPCF, VSM, ESM, EVSM, MSM, "
+		                "ConservativeSMSR, NonConservativeSMSR, RSMSS, RPCFPlusSMSR, "
+		                "RPCFPlusRSMSS, EDTSM\n", name);
+		return false;
+	}
+	return true;
+}
+
 int main(int argc, char **argv) {
 
-	const char *configFile = NULL;
-	if (!parseAppArguments(argc, argv, configFile, outputImagePath)) {
+	if (!parseAppArguments(argc, argv, appOptions)) {
 		return 1;
 	}
 
+	if (appOptions.width > 0)
+		windowWidth = appOptions.width;
+	if (appOptions.height > 0)
+		windowHeight = appOptions.height;
+
 	glutInit(&argc, argv);
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_ALPHA);
-	glutInitWindowSize(windowWidth, windowHeight);
+	if (appOptions.offscreen) {
+		glutInitWindowSize(1, 1);
+	} else {
+		glutInitWindowSize(windowWidth, windowHeight);
+	}
 	glutCreateWindow("Shadow Mapping");
+	if (appOptions.offscreen) {
+		glutHideWindow();
+	}
 
 	glutReshapeFunc(reshape);
 	glutDisplayFunc(display);
@@ -939,7 +1005,16 @@ int main(int argc, char **argv) {
 	glutSpecialFunc(specialKeyboard);
 
 	glewInit();
-	initGL(configFile);
+	if (appOptions.offscreen) {
+		if (!createOffscreenTarget(windowWidth, windowHeight, offscreenTarget)) {
+			return 1;
+		}
+		outputFBO = offscreenTarget.fbo;
+	}
+	initGL(appOptions.configFile);
+	if (!selectTechnique(appOptions.technique)) {
+		return 1;
+	}
 
 	initShader("Shaders/Common/Scene", SCENE_SHADER);
 	initShader("Shaders/HardShadow/Shadow", SHADOW_MAPPING_SHADER);
@@ -957,13 +1032,20 @@ int main(int argc, char **argv) {
 	initShader("Shaders/Common/PhongShading", PHONG_SHADING_SHADER);
 	glUseProgram(0); 
 
-	glutMainLoop();
+	if (appOptions.offscreen) {
+		while (!offscreenDone) {
+			display();
+		}
+		destroyOffscreenTarget(offscreenTarget);
+	} else {
+		glutMainLoop();
+	}
 
 	delete scene;
 	delete sceneLoader;
 	delete gaussianFilter;
 	pba2DDeinitialization();
 	cudaFree(GPUNormalizedEDTImage);
-	return 0;
+	return offscreenExitCode;
 
 }

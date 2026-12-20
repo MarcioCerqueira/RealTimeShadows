@@ -18,13 +18,13 @@ class MyGLGeometryViewer
 public:
 	MyGLGeometryViewer();
 	void configureAmbient(int windowWidth, int windowHeight);
-	void configureGBuffer(ShadowParams shadowParams);
+	void configureGBuffer(const ShadowParams &shadowParams);
 	void configureLight();
 	void configureLinearization();
-	void configureMoments(ShadowParams shadowParams);
+	void configureMoments(const ShadowParams &shadowParams);
 	void configurePhong(glm::vec3 lightPosition, glm::vec3 cameraPosition);
-	void configureShadow(ShadowParams shadowParams);
-	void configureRevectorization(ShadowParams shadowParams, int imageWidth, int imageHeight);
+	void configureShadow(const ShadowParams &shadowParams);
+	void configureRevectorization(const ShadowParams &shadowParams, int imageWidth, int imageHeight);
 	void drawPlane(float x, float y, float z);
 	void drawMesh(GLuint *VBOs, int numberOfIndices, int numberOfTexCoords, int numberOfColors, bool textureFromImage, GLuint *textures, int numberOfTextures);
 	glm::mat4 getProjectionMatrix() { return projection; }

@@ -1,44 +1,62 @@
 ---
 name: verify-shadow-regression
 description: >-
-  Builds the affected targets, verifies what was built, and runs the existing
-  CTest runtime rendering smoke tests to check for regressions without creating
-  new automated tests. Use whenever modifying files in src/, include/, Shaders/,
-  Configs/, OBJ/, tests/, or CMakeLists.txt.
+  Builds the affected targets and runs only the existing CTest runtime
+  rendering tests impacted by the current changes, checking both visual quality
+  and permissive performance budgets without creating new automated tests. Use
+  whenever modifying files in src/, include/, Shaders/, Configs/, OBJ/, tests/,
+  or CMakeLists.txt.
 ---
 
 # Verify Shadow Regression
 
-Always rebuild, verify what you built, and run the **existing** CTest runtime rendering smoke tests after updating any source, header, shader, build, test, or scene asset file to ensure no regression was introduced.
+Always rebuild and run the **existing** CTest runtime rendering tests that could be impacted by your changes before finishing.
+
+**Do NOT run the entire 29-test suite on every change.** Use CTest `-R <regex>` or `-L <label>` filters to execute only the tests affected by the files modified in the branch (e.g., editing a PCSS shader only requires running `SoftShadowMapping_PCSS`). Reserve the full suite for broad changes to shared plumbing (`Viewers/`, `Shaders/Common/`, `Scene/`, `IO/`, `CMakeLists.txt`, or `tests/`).
 
 Do **not** create new automated tests unless the user explicitly asks for them — the user decides when new tests should be added.
 
-## When to Use
+## Visual & Performance Evaluation
 
-Run this procedure before finishing any task that edits files inside any of the paths below. Verify the changes you built and run the existing tests to catch regressions; do not add new automated tests unless explicitly requested.
+Each test runs its application with `--technique <name> --frames <N> --width 1920 --height 1080 --offscreen --output <png>` (configurable via `-DRTS_TEST_WIDTH` / `-DRTS_TEST_HEIGHT`) and validates:
 
-- `src/`
-- `include/`
-- `Shaders/`
-- `Configs/`
-- `OBJ/`
-- `tests/`
-- `CMakeLists.txt`
+1. **Visual quality (current evaluations):** Image decoding, exact target dimensions (`1920x1080x3` by default), non-blank contrast (`stddev >= 5.0`), dynamic range (`max - min >= 30.0`), mean intensity (`5.0 < mean < 250.0`), and dark/lit pixel distribution (`>= 0.5%` each).
+   - *Future plan:* Formal reference-image baseline comparisons will be introduced later. For now, keep using these evaluations and visually inspect the updated PNG(s) in `build/test_outputs/` when changing shaders or rendering logic.
+2. **Performance (permissive budgets):** GPU-synchronized per-frame timing (`glFinish()` after warmup frame 0) reported via `PERF: frames=<N> medianFrameMs=<m> avgFrameMs=<a> minFrameMs=<mn> maxFrameMs=<mx> fps=<f>` and recorded in `build/test_outputs/performance_metrics.csv`. `ValidateRenderTest` fails if `medianFrameMs` exceeds the technique's permissive budget (`maxFrameMs * RTS_PERF_BUDGET_SCALE`). Pass `-DRTS_PERF_BUDGET_SCALE=0` only when explicitly benchmarking without failing on slow hardware.
 
-## Subfolder-to-Test Mapping
+## Change-to-Test Mapping
 
-| Modified Path | CTest Name | Rendered Output |
-| --- | --- | --- |
-| `src/Apps/ShadowMappingMain.cpp`, `Shaders/HardShadow/` | `ShadowMapping_TraditionalSM` | `build/test_outputs/shadow_mapping_traditional.png` |
-| `src/Apps/ShadowVolumesMain.cpp`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/` | `ShadowVolumes_HardShadow` | `build/test_outputs/shadow_volumes_hard.png` |
-| `src/Apps/SoftShadowMappingMain.cpp`, `Shaders/SoftShadow/` | `SoftShadowMapping_PCSS` | `build/test_outputs/soft_shadow_mapping_pcss.png` |
-| Shared files (`src/`, `include/`, `Shaders/Common/`, `CMakeLists.txt`, `tests/`, `Configs/`, `OBJ/`) | All built targets | All outputs above |
+| Modified Path | Recommended CTest Filter |
+| --- | --- |
+| `Shaders/HardShadow/Shadow.*` | `-R ShadowMapping_TraditionalSM` |
+| `Shaders/HardShadow/Filter/*`, `src/Filter.cpp`, `include/Filter.h` | `-L "VSM\|ESM\|MSM\|ScreenSpaceSoftShadow\|EDTSM"` or `-R "VSM\|ESM\|EVSM\|MSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|EDTSM"` |
+| `Shaders/HardShadow/ShadowMap/Moments.*` | `-R "ShadowMapping_(VSM\|EVSM\|MSM)"` |
+| `Shaders/HardShadow/ShadowMap/Exponential.*` | `-R "ShadowMapping_ESM"` |
+| `Shaders/HardShadow/ShadowMap/ExponentialMoments.*` | `-R "ShadowMapping_EVSM"` |
+| `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
+| `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|NonConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
+| `Shaders/HardShadow/RBSM/FilteredRBSM.*` | `-R "ShadowMapping_(RSMSS\|RPCFPlusRSMSS)"` |
+| `src/Apps/ShadowMappingMain.cpp` | `-L ShadowMapping` |
+| `src/Apps/ShadowVolumesMain.cpp`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/*` | `-R ShadowVolumes_HardShadow` |
+| `Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.*` (PCSS/SAVSM/VSSM/ESSM/MSSM) | `-R "SoftShadowMapping_(PCSS\|SAVSM\|VSSM\|ESSM\|MSSM)"` (or just `-R SoftShadowMapping_PCSS` if only PCSS logic changed) |
+| `Shaders/SoftShadow/SoftShadow/RBSSM.*` | `-R SoftShadowMapping_RBSSM` |
+| `Shaders/SoftShadow/SoftShadow/AccurateSoftShadow.*` | `-R "SoftShadowMapping_(MonteCarlo\|AdaptiveSampling)"` |
+| `Shaders/SoftShadow/SoftShadow/RevectorizationBasedAccurateSoftShadow.*`, `Shaders/SoftShadow/QuadTree/RevectorizationBasedReprojection.*`, `Shaders/SoftShadow/HardShadow/Discontinuity.*` | `-R SoftShadowMapping_RBAdaptiveSampling` |
+| `Shaders/SoftShadow/QuadTree/Reprojection.*`, `Shaders/SoftShadow/QuadTree/Evaluation.*` | `-R "SoftShadowMapping_(AdaptiveSampling\|RBAdaptiveSampling)"` |
+| `Shaders/SoftShadow/Moments/*`, `Shaders/SoftShadow/Exponential.*` | `-R "SoftShadowMapping_(SAVSM\|VSSM\|ESSM\|MSSM\|RBSSM\|SSRBSSM)"` |
+| `Shaders/SoftShadow/HardShadow/*` | `-R "SoftShadowMapping_(EDTSSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|SSEDTSSM\|RBAdaptiveSampling)"` |
+| `Shaders/SoftShadow/ScreenSpace/*` | `-L ScreenSpaceSoftShadow` (or single test, e.g. `-R SoftShadowMapping_SSEDTSSM`) |
+| `src/EDT/*`, `include/EDT/*` | `-R "EDTSM\|EDTSSM\|SSEDTSSM"` |
+| `src/Apps/SoftShadowMappingMain.cpp`, `include/Scene/LightSource/*`, `src/Scene/LightSource/*` | `-L SoftShadowMapping` |
+| `Shaders/Common/*`, `src/Viewers/*`, `include/Viewers/*`, `src/Scene/Mesh.cpp`, `include/Scene/Mesh.h`, `src/IO/*`, `include/IO/*`, `src/Apps/AppUtils.cpp`, `include/Apps/AppUtils.h`, `Configs/*`, `OBJ/*`, `tests/*`, `CMakeLists.txt` | Full suite (all built targets) or the impacted app labels |
+
+Available CTest labels: `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `HardShadow`, `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM`, `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow`.
 
 ## Build & Test Procedure
 
 ### Windows (Visual Studio 2022 + built-in vcpkg)
 
-1. Configure `build/` first if it does not exist yet (or after changing `CMakeLists.txt` source paths):
+1. Configure `build/` first if it does not exist yet (or after changing `CMakeLists.txt` / `tests/CMakeLists.txt`):
 
    ```powershell
    $cmake = "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
@@ -52,33 +70,37 @@ Run this procedure before finishing any task that edits files inside any of the 
    & $cmake --build build --config Release --parallel
    ```
 
-3. Run the CTest smoke tests (from any directory — CTest runs them from the repo root automatically):
+3. Run **only the impacted tests** using `-R` or `-L`:
 
    ```powershell
    $ctest = "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe"
-   & $ctest --test-dir build -C Release --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -R SoftShadowMapping_PCSS --output-on-failure --verbose
    ```
 
-   To run only the test for one app while iterating:
+   Other examples:
 
    ```powershell
-   & $ctest --test-dir build -C Release -R ShadowVolumes_HardShadow --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -R "SMSR|RSMSS|RPCF" --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -L ScreenSpaceSoftShadow --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -R "EDTSM|EDTSSM|SSEDTSSM" --output-on-failure --verbose
    ```
+
+   *(Run without `-R`/`-L` only for broad shared changes.)*
 
 ### Linux / macOS
 
 ```bash
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-ctest --test-dir build --output-on-failure --verbose
+ctest --test-dir build -R SoftShadowMapping_PCSS --output-on-failure --verbose
 ```
 
 *(On headless Linux environments without a display server, prefix `ctest` with `xvfb-run -a`.)*
 
 ## Verification Checklist
 
-1. Verify what you built exits with code `0` and the **existing** CTest suite reports `0 tests failed`.
-2. Confirm `ValidateRenderTest` prints `PASS: Valid non-blank shadow render confirmed.` for every executed test.
-3. If shaders, lighting, or rendering logic changed, visually inspect the updated PNG(s) in `build/test_outputs/` (and test any changed feature/scene manually when appropriate, without adding new automated tests unless asked).
-4. If `nvcc` (NVIDIA CUDA Toolkit) is not installed on the current machine, explicitly report that `ShadowMapping_TraditionalSM` and `SoftShadowMapping_PCSS` were skipped instead of claiming all tests passed.
+1. Verify the build exits with code `0` and all executed impacted CTest tests report `0 tests failed`.
+2. Confirm `ValidateRenderTest` prints both `PASS: Valid non-blank shadow render confirmed.` and `PASS: Performance within budget (...)` for every executed test.
+3. If shaders, lighting, or rendering logic changed, visually inspect the updated PNG(s) in `build/test_outputs/`.
+4. If `nvcc` (NVIDIA CUDA Toolkit) is not installed on the current machine, explicitly report that `ShadowMapping_*` and `SoftShadowMapping_*` tests were skipped instead of claiming all tests passed.
 5. Do not add new automated tests unless the user explicitly asks for them.

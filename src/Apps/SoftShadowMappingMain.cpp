@@ -110,8 +110,13 @@ bool temp = false;
 int windowWidth = 1280;
 int windowHeight = 720;
 
-const char *outputImagePath = NULL;
-int renderedFrames = 0;
+AppOptions appOptions;
+OffscreenTarget offscreenTarget;
+GLuint outputFBO = 0;
+bool offscreenDone = false;
+int offscreenExitCode = 0;
+bool depthShadowMapArrayAllocated = false;
+bool discontinuityMapArrayAllocated = false;
 
 int shadowMapWidth = 512 * 2;
 int shadowMapHeight = 512 * 2;
@@ -190,10 +195,24 @@ double cpu_time(void)
 
 void reshape(int w, int h)
 {
+	if (appOptions.offscreen)
+		return;
 	
 	windowWidth = w;
 	windowHeight = h;
 
+}
+
+void ensureAccurateSoftShadowResources(bool needDiscontinuityArray)
+{
+	if (!depthShadowMapArrayAllocated) {
+		myGLTextureViewer.createDepthComponentTextureArray(textureArray, 0, shadowMapWidth, shadowMapHeight, 289);
+		depthShadowMapArrayAllocated = true;
+	}
+	if (needDiscontinuityArray && !discontinuityMapArrayAllocated) {
+		myGLTextureViewer.createRGBATextureArray(textureArray, 1, windowWidth, windowHeight, 289);
+		discontinuityMapArrayAllocated = true;
+	}
 }
 
 void displayScene()
@@ -449,12 +468,15 @@ bool evaluateSubAreaLightSource(QuadTreeLightSource *quadTree, int nodeIndex)
 			
 			shadowParams.currentShadowMapSample = quadTreeShadowMapSamples;
 			shadowParams.revectorizationBasedQuadTreeEvaluation = false;
+			bool prevQuadTreeEvaluation = shadowParams.quadTreeEvaluation;
+			shadowParams.quadTreeEvaluation = false;
 			
 			glClearColor(1.0f, 1.0f, 1.0f, 1.0);
 			glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[HARD_SHADOW_FRAMEBUFFER]);
 			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 			displaySceneFromGBuffer(shaderProg[DISCONTINUITY_SHADER]);
 			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			shadowParams.quadTreeEvaluation = prevQuadTreeEvaluation;
 			
 		}
 		
@@ -489,7 +511,7 @@ bool evaluateSubAreaLightSource(QuadTreeLightSource *quadTree, int nodeIndex)
 		glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[VISIBILITY_FRAMEBUFFER]);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		glViewport(0, 0, windowWidth, windowHeight);
-		myGLTextureViewer.drawTextureOnShader(textures[TEMP_VISIBILITY_MAP_COLOR], windowWidth, windowWidth);
+		myGLTextureViewer.drawTextureOnShader(textures[TEMP_VISIBILITY_MAP_COLOR], windowWidth, windowHeight);
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		glFinish();
 	
@@ -521,12 +543,14 @@ bool evaluateSubAreaLightSource(QuadTreeLightSource *quadTree, int nodeIndex)
 	
 	}
 
+	glBindFramebuffer(GL_FRAMEBUFFER, outputFBO);
 	glBeginQuery(GL_SAMPLES_PASSED, queryObject[0]);
 	myGLTextureViewer.setShaderProg(shaderProg[QUAD_TREE_EVALUATION_SHADER]);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	glViewport(0, 0, windowWidth/div, windowHeight/div);
 	myGLTextureViewer.drawTextureOnShader(textures[QUAD_TREE_REPROJECTION_COLOR], windowWidth/div, windowHeight/div);
 	glEndQuery(GL_SAMPLES_PASSED);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	
 	GLuint output;
 	glGetQueryObjectuiv(queryObject[0], GL_QUERY_RESULT, &output);
@@ -609,7 +633,9 @@ void renderSubAreaLightSource(QuadTreeLightSource *quadTree, int nodeIndex)
 		
 		if(quadTreeShadowMapIndices[x][y]) {
 			int index = quadTreeHash[x][y];
-			shadowParams.accFactor[index] = level;
+			if(index >= 0 && index < 1024) {
+				shadowParams.accFactor[index] = (float)level;
+			}
 			continue;
 		} else {
 			quadTreeShadowMapIndices[x][y] = true;
@@ -629,8 +655,9 @@ void renderSubAreaLightSource(QuadTreeLightSource *quadTree, int nodeIndex)
 		displaySceneFromLightPOV();
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		
+		quadTreeHash[x][y] = quadTreeShadowMapSamples;
 		shadowParams.lightMVPs[quadTreeShadowMapSamples] = lightMVP;
-		shadowParams.accFactor[quadTreeShadowMapSamples] = level;
+		shadowParams.accFactor[quadTreeShadowMapSamples] = (float)level;
 		quadTreeShadowMapSamples++;
 
 	}
@@ -722,6 +749,7 @@ void renderHSM()
 
 void renderMonteCarlo()
 {
+	ensureAccurateSoftShadowResources(false);
 
 	myGLTextureViewer.setShaderProg(shaderProg[CLEAR_IMAGE_SHADER]);
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0);
@@ -735,6 +763,12 @@ void renderMonteCarlo()
 
 	lightSource->setEye(((LightSource*)uniformSampledLightSource)->getEye());
 	lightSource->setAt(((LightSource*)uniformSampledLightSource)->getAt());
+
+	glClearColor(0.0f, 0.0f, 0.0f, 1.0);
+	glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[GBUFFER_FRAMEBUFFER]);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	displaySceneFromCameraPOV(shaderProg[GBUFFER_SHADER]);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 	int pointLightSample = 0;
 	
@@ -779,6 +813,7 @@ void renderMonteCarlo()
 
 void renderAdaptiveLightSourceSampling()
 {
+	ensureAccurateSoftShadowResources(shadowParams.revectorizationBasedAdaptiveSampling);
 
 	myGLTextureViewer.setShaderProg(shaderProg[CLEAR_IMAGE_SHADER]);
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0);
@@ -991,6 +1026,7 @@ void renderSoftShadows()
 void renderScreenSpaceSoftShadows()
 {
 	
+	glBindFramebuffer(GL_FRAMEBUFFER, outputFBO);
 	myGLTextureViewer.setShaderProg(shaderProg[CLEAR_IMAGE_SHADER]);
 	myGLTextureViewer.drawTextureOnShader(textures[SHADOW_MAP_COLOR], shadowMapWidth, shadowMapHeight);
 	
@@ -1077,6 +1113,7 @@ void deferredShading()
 {
 	
 	shadowParams.useSoftShadowMap = true;
+	glBindFramebuffer(GL_FRAMEBUFFER, outputFBO);
 	glClearColor(0.63f, 0.82f, 0.96f, 1.0);
 	displaySceneFromGBuffer(shaderProg[PHONG_SHADING_SHADER]);
 	shadowParams.useSoftShadowMap = false;
@@ -1085,7 +1122,8 @@ void deferredShading()
 
 void display()
 {
-	
+	beginFrameTiming(appOptions);
+
 	if(shadowParams.monteCarlo)
 		renderMonteCarlo();
 	else if(shadowParams.adaptiveSampling)
@@ -1097,7 +1135,14 @@ void display()
 
 	deferredShading();
 	
-	captureFramebufferAndExit(outputImagePath, renderedFrames, windowWidth, windowHeight);
+	FrameCaptureResult captureResult = endFrameAndMaybeCapture(appOptions, windowWidth, windowHeight, outputFBO);
+	if (appOptions.offscreen) {
+		if (captureResult != FrameCaptureResult::Continue) {
+			offscreenDone = true;
+			offscreenExitCode = (captureResult == FrameCaptureResult::Captured) ? 0 : 1;
+		}
+		return;
+	}
 	glutSwapBuffers();
 	glutPostRedisplay();
 
@@ -1593,14 +1638,14 @@ void initGL(const char *configurationFile) {
 	bilateralFilter->setSigmaSpace(0.001); //SanMiguel 0.001
 
 	myGLTextureViewer.loadQuad();
-	createMenu();
+	if (!appOptions.offscreen)
+		createMenu();
 
 	if(scene->textureFromImage())
 		for(int num = 0; num < scene->getNumberOfTextures(); num++)
 			myGLTextureViewer.loadRGBTexture(scene->getTexture()[num]->getData(), sceneTextures, num, scene->getTexture()[num]->getWidth(), scene->getTexture()[num]->getHeight());
 
-	myGLTextureViewer.createDepthComponentTextureArray(textureArray, 0, shadowMapWidth, shadowMapHeight, 289.0);
-	myGLTextureViewer.createRGBATextureArray(textureArray, 1, windowWidth, windowHeight, 50);
+	// 289-layer texture arrays for accurate soft shadows are allocated lazily on first use.
 	
 	myGLTextureViewer.loadRGBATexture((float*)NULL, textures, SHADOW_MAP_COLOR, shadowMapWidth, shadowMapHeight);
 	myGLTextureViewer.loadRGBATexture((float*)NULL, textures, TEMP_SHADOW_MAP_COLOR, shadowMapWidth, shadowMapHeight);
@@ -1713,17 +1758,72 @@ void releaseGL() {
 	
 }
 
+static bool selectTechnique(const char *name) {
+	if (name == nullptr) {
+		return true;
+	}
+	if (equalsIgnoreCase(name, "PCSS")) {
+		plausibleSoftShadowMenu(0);
+	} else if (equalsIgnoreCase(name, "SAVSM")) {
+		plausibleSoftShadowMenu(1);
+	} else if (equalsIgnoreCase(name, "VSSM")) {
+		plausibleSoftShadowMenu(2);
+	} else if (equalsIgnoreCase(name, "ESSM")) {
+		plausibleSoftShadowMenu(3);
+	} else if (equalsIgnoreCase(name, "MSSM")) {
+		plausibleSoftShadowMenu(4);
+	} else if (equalsIgnoreCase(name, "RBSSM")) {
+		plausibleSoftShadowMenu(5);
+	} else if (equalsIgnoreCase(name, "EDTSSM")) {
+		plausibleSoftShadowMenu(6);
+	} else if (equalsIgnoreCase(name, "SSPCSS")) {
+		screenSpaceSoftShadowMenu(0);
+	} else if (equalsIgnoreCase(name, "SSABSS")) {
+		screenSpaceSoftShadowMenu(1);
+	} else if (equalsIgnoreCase(name, "SSSM")) {
+		screenSpaceSoftShadowMenu(2);
+	} else if (equalsIgnoreCase(name, "SSRBSSM")) {
+		screenSpaceSoftShadowMenu(3);
+	} else if (equalsIgnoreCase(name, "SSEDTSSM")) {
+		screenSpaceSoftShadowMenu(4);
+	} else if (equalsIgnoreCase(name, "MonteCarlo")) {
+		accurateSoftShadowMenu(0);
+	} else if (equalsIgnoreCase(name, "AdaptiveSampling")) {
+		accurateSoftShadowMenu(1);
+	} else if (equalsIgnoreCase(name, "RBAdaptiveSampling")) {
+		accurateSoftShadowMenu(2);
+	} else {
+		fprintf(stderr, "ERROR: Unknown technique \"%s\". Valid techniques: "
+		                "PCSS, SAVSM, VSSM, ESSM, MSSM, RBSSM, EDTSSM, "
+		                "SSPCSS, SSABSS, SSSM, SSRBSSM, SSEDTSSM, "
+		                "MonteCarlo, AdaptiveSampling, RBAdaptiveSampling\n", name);
+		return false;
+	}
+	return true;
+}
+
 int main(int argc, char **argv) {
 
-	const char *configFile = NULL;
-	if (!parseAppArguments(argc, argv, configFile, outputImagePath)) {
+	if (!parseAppArguments(argc, argv, appOptions)) {
 		return 1;
 	}
 
+	if (appOptions.width > 0)
+		windowWidth = appOptions.width;
+	if (appOptions.height > 0)
+		windowHeight = appOptions.height;
+
 	glutInit(&argc, argv);
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_ALPHA);
-	glutInitWindowSize(windowWidth, windowHeight);
+	if (appOptions.offscreen) {
+		glutInitWindowSize(1, 1);
+	} else {
+		glutInitWindowSize(windowWidth, windowHeight);
+	}
 	glutCreateWindow("Soft Shadow Mapping");
+	if (appOptions.offscreen) {
+		glutHideWindow();
+	}
 
 	glutReshapeFunc(reshape);
 	glutDisplayFunc(display);
@@ -1732,7 +1832,16 @@ int main(int argc, char **argv) {
 	glutSpecialFunc(specialKeyboard);
 
 	glewInit();
-	initGL(configFile);
+	if (appOptions.offscreen) {
+		if (!createOffscreenTarget(windowWidth, windowHeight, offscreenTarget)) {
+			return 1;
+		}
+		outputFBO = offscreenTarget.fbo;
+	}
+	initGL(appOptions.configFile);
+	if (!selectTechnique(appOptions.technique)) {
+		return 1;
+	}
 
 	initShader("Shaders/Common/Scene", SCENE_SHADER);
 	initShader("Shaders/SoftShadow/Image/Clear", CLEAR_IMAGE_SHADER);
@@ -1764,7 +1873,14 @@ int main(int argc, char **argv) {
 	initShader("Shaders/SoftShadow/SoftShadow/RevectorizationBasedAccurateSoftShadow", REVECTORIZATION_BASED_ACCURATE_SOFT_SHADOW_SHADER);
 	glUseProgram(0); 
 
-	glutMainLoop();
+	if (appOptions.offscreen) {
+		while (!offscreenDone) {
+			display();
+		}
+		destroyOffscreenTarget(offscreenTarget);
+	} else {
+		glutMainLoop();
+	}
 
 	delete scene;
 	delete sceneLoader;
@@ -1774,6 +1890,6 @@ int main(int argc, char **argv) {
 	delete bilateralFilter;
 	pba2DDeinitialization();
 	releaseGL();
-	return 0;
+	return offscreenExitCode;
 
 }
