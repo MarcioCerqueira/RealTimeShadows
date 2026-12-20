@@ -47,6 +47,7 @@ DAMAGE.
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <cuda_runtime.h>
 // Initialize CUDA and allocate memory
 // textureSize is 2^k with k >= 6
 extern "C" void pba2DInitialization(int textureWidth, int textureHeight); 

@@ -1,4 +1,4 @@
-#include "Viewers\MyGLGeometryViewer.h"
+#include "Viewers/MyGLGeometryViewer.h"
 
 MyGLGeometryViewer::MyGLGeometryViewer()
 {
@@ -56,12 +56,12 @@ void MyGLGeometryViewer::configureGBuffer(ShadowParams shadowParams) {
 
 void MyGLGeometryViewer::configureLight() {
 	
-	GLfloat ambient[4] = {0.1, 0.1, 0.1, 1.0};
-	GLfloat diffuse[4] = {0.9, 0.9, 0.9, 1.0};
-	GLfloat specular[4] = {1.0, 1.0, 1.0, 1.0};
-	GLfloat position[4] = {10.0, 40.0, 0.0, 1.0};
+	GLfloat ambient[4] = {0.1f, 0.1f, 0.1f, 1.0f};
+	GLfloat diffuse[4] = {0.9f, 0.9f, 0.9f, 1.0f};
+	GLfloat specular[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+	GLfloat position[4] = {10.0f, 40.0f, 0.0f, 1.0f};
 
-	GLfloat specularity[4] = {1.0, 1.0, 1.0, 1.0};
+	GLfloat specularity[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 	GLint shininess = 60;
 
 	glClearColor(0.0, 0, 0, 1);
@@ -141,8 +141,9 @@ void MyGLGeometryViewer::configurePhong(glm::vec3 lightPosition, glm::vec3 camer
 
 	GLuint mvpId = glGetUniformLocation(shaderProg, "MVP");
 	glUniformMatrix4fv(mvpId, 1, GL_FALSE, &mvp[0][0]);
+	glm::mat4 invMvp = glm::inverse(mvp);
 	GLuint inverseMVPID = glGetUniformLocation(shaderProg, "inverseMVP");
-	glUniformMatrix4fv(inverseMVPID, 1, GL_FALSE, &glm::inverse(mvp)[0][0]);
+	glUniformMatrix4fv(inverseMVPID, 1, GL_FALSE, &invMvp[0][0]);
 	GLuint mvId = glGetUniformLocation(shaderProg, "MV");
 	glUniformMatrix4fv(mvId, 1, GL_FALSE, &mv[0][0]);
 	GLuint nMId = glGetUniformLocation(shaderProg, "normalMatrix");
@@ -168,8 +169,9 @@ void MyGLGeometryViewer::configureShadow(ShadowParams shadowParams)
 	shadowParams.lightMVP = bias * shadowParams.lightMVP;
 	GLuint lightMVPID = glGetUniformLocation(shaderProg, "lightMVP");
 	glUniformMatrix4fv(lightMVPID, 1, GL_FALSE, &shadowParams.lightMVP[0][0]);
+	glm::mat4 invLightMVP = glm::inverse(shadowParams.lightMVP);
 	GLuint inverseMVPID = glGetUniformLocation(shaderProg, "inverseLightMVP");
-	glUniformMatrix4fv(inverseMVPID, 1, GL_FALSE, &glm::inverse(shadowParams.lightMVP)[0][0]);
+	glUniformMatrix4fv(inverseMVPID, 1, GL_FALSE, &invLightMVP[0][0]);
 	if(shadowParams.adaptiveSampling && shadowParams.quadTreeEvaluation) {
 
 		GLuint indexID = glGetUniformLocation(shaderProg, "shadowMapIndices");

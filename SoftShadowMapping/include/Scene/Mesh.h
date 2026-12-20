@@ -1,7 +1,9 @@
 #ifndef MESH_H
 #define MESH_H
 
-#include <malloc.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 #include <fstream>
 #include <string>
 #include <sstream>
@@ -23,9 +25,9 @@ public:
 	void addObject(Mesh *mesh);
 	void computeNormals();
 	void computeCentroid(float *centroid);
-	void loadOBJFile(char *filename);
-	void loadTexture(char *filename, int ID);
-	void loadColorFromOBJFile(char *filename);
+	void loadOBJFile(const char *filename);
+	void loadTexture(const char *filename, int ID);
+	void loadColorFromOBJFile(const char *filename);
 	void translate(float x, float y, float z);
 	void scale(float x, float y, float z);
 	void rotate(float x, float y, float z);

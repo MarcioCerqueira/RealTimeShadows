@@ -158,7 +158,7 @@ duplicate:
 
 /* glmFindGroup: Find a group in the model */
 GLMgroup*
-glmFindGroup(GLMmodel* model, char* name)
+glmFindGroup(GLMmodel* model, const char* name)
 {
     GLMgroup* group;
     
@@ -176,7 +176,7 @@ glmFindGroup(GLMmodel* model, char* name)
 
 /* glmAddGroup: Add a group to the model */
 GLMgroup*
-glmAddGroup(GLMmodel* model, char* name)
+glmAddGroup(GLMmodel* model, const char* name)
 {
     GLMgroup* group;
     
@@ -197,7 +197,7 @@ glmAddGroup(GLMmodel* model, char* name)
 
 /* glmFindGroup: Find a material in the model */
 GLuint
-glmFindMaterial(GLMmodel* model, char* name)
+glmFindMaterial(GLMmodel* model, const char* name)
 {
     GLuint i;
     
@@ -225,7 +225,7 @@ found:
  * NOTE: the return value should be free'd.
  */
 static char*
-glmDirName(char* path)
+glmDirName(const char* path)
 {
     char* dir;
     char* s;
@@ -248,7 +248,7 @@ glmDirName(char* path)
  * name  - name of the material library
  */
 static GLvoid
-glmReadMTL(GLMmodel* model, char* name)
+glmReadMTL(GLMmodel* model, const char* name)
 {
     FILE* file;
     char* dir;
@@ -383,7 +383,7 @@ glmReadMTL(GLMmodel* model, char* name)
  * mtllibname - name of the material library to be written
  */
 static GLvoid
-glmWriteMTL(GLMmodel* model, char* modelpath, char* mtllibname)
+glmWriteMTL(GLMmodel* model, const char* modelpath, const char* mtllibname)
 {
     FILE* file;
     char* dir;
@@ -1306,7 +1306,7 @@ glmDelete(GLMmodel* model)
  * filename - name of the file containing the Wavefront .OBJ format data.  
  */
 GLMmodel* 
-glmReadOBJ(char* filename)
+glmReadOBJ(const char* filename)
 {
     GLMmodel* model;
     FILE* file;
@@ -1386,7 +1386,7 @@ glmReadOBJ(char* filename)
  *             GLM_FLAT and GLM_SMOOTH should not both be specified.  
  */
 GLvoid
-glmWriteOBJ(GLMmodel* model, char* filename, GLuint mode)
+glmWriteOBJ(GLMmodel* model, const char* filename, GLuint mode)
 {
     GLuint i;
     FILE* file;
@@ -1788,7 +1788,7 @@ glmWeld(GLMmodel* model, GLfloat epsilon)
  *
  */
 GLubyte* 
-glmReadPPM(char* filename, int* width, int* height)
+glmReadPPM(const char* filename, int* width, int* height)
 {
     FILE* fp;
     int i, w, h, d;

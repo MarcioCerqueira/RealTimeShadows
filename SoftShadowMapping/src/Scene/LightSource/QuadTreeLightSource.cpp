@@ -1,3 +1,5 @@
+#include <math.h>
+#include <stddef.h>
 #include "Scene/LightSource/QuadTreeLightSource.h"
 
 QuadTreeLightSource::QuadTreeLightSource(QuadTreeLightSource *lightSource, glm::vec3 referenceSampleEye, glm::vec3 referenceSampleAt) {

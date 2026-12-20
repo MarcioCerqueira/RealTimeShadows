@@ -1,4 +1,4 @@
-#include "Viewers\MyGLTextureViewer.h"
+#include "Viewers/MyGLTextureViewer.h"
 
 void MyGLTextureViewer::loadDepthComponentTexture(float *data, GLuint *texVBO, int index, int imageWidth, int imageHeight)
 {

@@ -1,14 +1,14 @@
 #ifndef IMAGE_H
 #define IMAGE_H
 
-#include <malloc.h>
-#include <opencv2\opencv.hpp>
+#include <stdlib.h>
+#include <opencv2/opencv.hpp>
 
 class Image
 {
 public:
 	Image(int width, int height, int channels);
-	Image(char *filename);
+	Image(const char *filename);
 	~Image();
 	
 	void computeBoundingBoxFromOpenGLImage();

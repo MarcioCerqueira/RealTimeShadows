@@ -14,7 +14,7 @@
 //Variance Soft Shadow Mapping - B. Yang et al. Variance Soft Shadow Mapping. 2010.
 //Euclidean Distance Transform - T. Cao et al. Parallel Banding Algorithm to Compute Exact Distance Transform with the GPU. 2010
 //Screen Space Anisotropic Blurred Soft Shadows - Z. Zheng and S. Saito. Screen Space Anisotropic Blurred Soft Shadows. 2011.
-//Adaptive Light Source Sampling - M. Schw‰rzler et al. - Fast Accurate Soft Shadows with Adaptive Light Source Sampling. 2012.
+//Adaptive Light Source Sampling - M. Schw√§rzler et al. - Fast Accurate Soft Shadows with Adaptive Light Source Sampling. 2012.
 //Exponential Soft Shadow Mapping - L. Shen et al. Exponential Soft Shadow Mapping. 2013.
 //Separable Soft Shadow Mapping - J. M. Buades et al. Separable Soft Shadow Mapping. 2015.
 //Moment Soft Shadow Mapping - C. Peters et al. Beyond Hard Shadows: Moment Shadow Maps for Single Scattering, Soft Shadows and Translucent Occluders. 2016.
@@ -25,25 +25,32 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 #include <GL/glew.h>
 #include <GL/glut.h>
+#include <opencv2/opencv.hpp>
 #include <time.h>
 #include <cuda_gl_interop.h>
-#include <cuda.h>
 #include <cuda_runtime_api.h>
-#include "Viewers\MyGLTextureViewer.h"
-#include "Viewers\MyGLGeometryViewer.h"
-#include "Viewers\shader.h"
-#include "Viewers\ShadowParams.h"
-#include "IO\SceneLoader.h"
-#include "Scene\Mesh.h"
-#include "Scene\LightSource\LightSource.h"
-#include "Scene\LightSource\UniformSampledLightSource.h"
-#include "Scene\LightSource\QuadTreeLightSource.h"
-#include "EDT\pba2D.h"
+#include "Viewers/MyGLTextureViewer.h"
+#include "Viewers/MyGLGeometryViewer.h"
+#include "Viewers/shader.h"
+#include "Viewers/ShadowParams.h"
+#include "IO/SceneLoader.h"
+#include "Scene/Mesh.h"
+#include "Scene/LightSource/LightSource.h"
+#include "Scene/LightSource/UniformSampledLightSource.h"
+#include "Scene/LightSource/QuadTreeLightSource.h"
+#include "EDT/pba2D.h"
 #include "Image.h"
 #include "Filter.h"
+
+#ifdef _WIN32
+extern "C" {
+	__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+}
+#endif
 
 enum 
 {
@@ -127,6 +134,9 @@ bool temp = false;
 int windowWidth = 1280;
 int windowHeight = 720;
 
+const char *outputImagePath = NULL;
+int renderedFrames = 0;
+
 int shadowMapWidth = 512 * 2;
 int shadowMapHeight = 512 * 2;
 
@@ -165,9 +175,9 @@ GLuint FragmentShaderObject = 0;
 GLuint shaderVS, shaderFS, shaderProg[30];   // handles to objects
 GLint  linked;
 
-float translationVector[3] = {0.0, 0.0, 0.0};
-float lightTranslationVector[3] = {0.0, 0.0, 0.0};
-float rotationAngles[3] = {0.0, 0.0, 0.0};
+float translationVector[3] = {0.0f, 0.0f, 0.0f};
+float lightTranslationVector[3] = {0.0f, 0.0f, 0.0f};
+float rotationAngles[3] = {0.0f, 0.0f, 0.0f};
 
 bool translationOn = false;
 bool lightTranslationOn = false;
@@ -1116,6 +1126,40 @@ void deferredShading()
 
 }
 
+static void captureFramebufferAndExit()
+{
+	if (outputImagePath == NULL)
+		return;
+
+	renderedFrames++;
+	if (renderedFrames < 2)
+		return;
+
+	glFinish();
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	cv::Mat rgb(windowHeight, windowWidth, CV_8UC3);
+	glReadPixels(0, 0, windowWidth, windowHeight, GL_RGB, GL_UNSIGNED_BYTE, rgb.data);
+
+	cv::Mat flipped;
+	cv::flip(rgb, flipped, 0);
+
+	cv::Mat bgr;
+#if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
+	cv::cvtColor(flipped, bgr, CV_RGB2BGR);
+#else
+	cv::cvtColor(flipped, bgr, cv::COLOR_RGB2BGR);
+#endif
+
+	if (!cv::imwrite(outputImagePath, bgr)) {
+		fprintf(stderr, "ERROR: Failed to write output image to \"%s\"\n", outputImagePath);
+		exit(1);
+	}
+
+	printf("Saved rendered frame to %s (%dx%d)\n", outputImagePath, windowWidth, windowHeight);
+	fflush(stdout);
+	exit(0);
+}
+
 void display()
 {
 	
@@ -1130,6 +1174,7 @@ void display()
 
 	deferredShading();
 	
+	captureFramebufferAndExit();
 	glutSwapBuffers();
 	glutPostRedisplay();
 
@@ -1563,7 +1608,7 @@ void createMenu() {
 
 }
 
-void initGL(char *configurationFile) {
+void initGL(const char *configurationFile) {
 
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0);
 	glShadeModel(GL_SMOOTH);
@@ -1726,7 +1771,7 @@ void initGL(char *configurationFile) {
 	glDrawBuffers(2, CUDABufferTemp);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-	cudaGLSetGLDevice(0);
+	cudaSetDevice(0);
 	cudaGraphicsGLRegisterImage( &CUDAGraphicsResource[0], textures[CUDA_MAP_COLOR], GL_TEXTURE_2D, 0);
 	cudaGraphicsGLRegisterImage( &CUDAGraphicsResource[1], textures[CUDA_POSITION_MAP_COLOR], GL_TEXTURE_2D, 0);
 
@@ -1747,6 +1792,22 @@ void releaseGL() {
 
 int main(int argc, char **argv) {
 
+	if (argc < 2) {
+		fprintf(stderr, "Usage: %s <scene_config_file> [--output <image_path>]\nExample: %s Configs/Armadillo.txt\n", argv[0], argv[0]);
+		return 1;
+	}
+
+	const char *configFile = argv[1];
+	for (int i = 2; i < argc; i++) {
+		if (strcmp(argv[i], "--output") == 0 && i + 1 < argc) {
+			outputImagePath = argv[++i];
+		} else {
+			fprintf(stderr, "Unknown or incomplete option: %s\n", argv[i]);
+			fprintf(stderr, "Usage: %s <scene_config_file> [--output <image_path>]\n", argv[0]);
+			return 1;
+		}
+	}
+
 	glutInit(&argc, argv);
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_ALPHA);
 	glutInitWindowSize(windowWidth, windowHeight);
@@ -1759,7 +1820,7 @@ int main(int argc, char **argv) {
 	glutSpecialFunc(specialKeyboard);
 
 	glewInit();
-	initGL(argv[1]);
+	initGL(configFile);
 
 	initShader("Shaders/Scene", SCENE_SHADER);
 	initShader("Shaders/Image/Clear", CLEAR_IMAGE_SHADER);

@@ -34,3 +34,21 @@ Icon
 # Files that might appear on external disk
 .Spotlight-V100
 .Trashes
+
+# Build artifacts
+build/
+out/
+.vs/
+vcpkg_installed/
+CMakeUserPresets.json
+
+# Visual Studio
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.suo
+*.user
+x64/
+Debug/
+Release/

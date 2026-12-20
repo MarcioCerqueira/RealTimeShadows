@@ -4,13 +4,13 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
-#include "Scene\Mesh.h"
+#include "Scene/Mesh.h"
 
 class SceneLoader
 {
 
 public:
-	SceneLoader(char *filename, Mesh *mesh);
+	SceneLoader(const char *filename, Mesh *mesh);
 	void load();
 	float* getCameraPosition() { return cameraPosition; }
 	float* getCameraAt() { return cameraAt; }

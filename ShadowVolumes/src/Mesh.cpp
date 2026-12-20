@@ -245,7 +245,7 @@ void Mesh::computeCentroid(float *centroid)
 
 }
 
-void Mesh::loadOBJFile(char *filename)
+void Mesh::loadOBJFile(const char *filename)
 {
 
 	GLMmodel *model = glmReadOBJ(filename);
@@ -309,7 +309,7 @@ void Mesh::loadOBJFile(char *filename)
 
 }
 
-void Mesh::loadTexture(char *filename, int ID) {
+void Mesh::loadTexture(const char *filename, int ID) {
 
 	textures = (Image**)malloc(sizeof(Image));
 	textures[0] = new Image(filename);
@@ -321,7 +321,7 @@ void Mesh::loadTexture(char *filename, int ID) {
 	
 }
 
-void Mesh::loadColorFromOBJFile(char *filename) {
+void Mesh::loadColorFromOBJFile(const char *filename) {
 
 	FILE* file;
 	char buf[128];

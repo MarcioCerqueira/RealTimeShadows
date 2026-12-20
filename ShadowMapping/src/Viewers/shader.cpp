@@ -1,4 +1,4 @@
-#include "Viewers\shader.h"
+#include "Viewers/shader.h"
 
 // ***********************************************************************
 // ***********************************************************************
@@ -94,31 +94,68 @@ static void printProgramInfoLog(GLuint program) {
 //
 // ***********************************************************************
 
-static int shaderSize(char *fileName, EShaderType shaderType) {
+static void resolveShaderPath(const char *fileName, EShaderType shaderType, char *outPath, size_t outSize) {
 
-    int fd;
-    char name[100];
-    int count = -1;
+    const char *ext = NULL;
+    char candidate[1024];
+    FILE *probe = NULL;
 
-    strcpy(name, fileName);
-    
     switch (shaderType) {
         case EVertexShader:
-            strcat(name, ".vert");
+            ext = ".vert";
             break;
         case EFragmentShader:
-            strcat(name, ".frag");
+            ext = ".frag";
             break;
         default:
             printf("ERROR: unknown shader file type\n");
             exit(1);
             break;
-    	}
+    }
+
+    snprintf(candidate, sizeof(candidate), "%s%s", fileName, ext);
+    probe = fopen(candidate, "r");
+    if (probe) {
+        fclose(probe);
+        snprintf(outPath, outSize, "%s", candidate);
+        return;
+    }
+
+#ifdef RTS_APP_SUBDIR
+    snprintf(candidate, sizeof(candidate), "%s/%s%s", RTS_APP_SUBDIR, fileName, ext);
+    probe = fopen(candidate, "r");
+    if (probe) {
+        fclose(probe);
+        snprintf(outPath, outSize, "%s", candidate);
+        return;
+    }
+#endif
+
+#ifdef RTS_SHADER_BASE_DIR
+    snprintf(candidate, sizeof(candidate), "%s/%s%s", RTS_SHADER_BASE_DIR, fileName, ext);
+    probe = fopen(candidate, "r");
+    if (probe) {
+        fclose(probe);
+        snprintf(outPath, outSize, "%s", candidate);
+        return;
+    }
+#endif
+
+    snprintf(outPath, outSize, "%s%s", fileName, ext);
+}
+
+static int shaderSize(const char *fileName, EShaderType shaderType) {
+
+    int fd;
+    char name[1024];
+    int count = -1;
+
+    resolveShaderPath(fileName, shaderType, name, sizeof(name));
 
     //
     // Open the file, seek to the end to find its length
     //
-#ifdef WIN32 /*[*/
+#ifdef _WIN32 /*[*/
     fd = _open(name, _O_RDONLY);
     if (fd != -1)
     {
@@ -145,26 +182,13 @@ static int shaderSize(char *fileName, EShaderType shaderType) {
 // It is ok for it to be too big.
 //
 // ***********************************************************************
-static int readShader(char *fileName, EShaderType shaderType, char *shaderText, int size) {
+static int readShader(const char *fileName, EShaderType shaderType, char *shaderText, int size) {
 	
     FILE *fh;
-    char name[100];
+    char name[1024];
     int count;
 
-    strcpy(name, fileName);
-
-    switch (shaderType) {
-        case EVertexShader:
-            strcat(name, ".vert");
-            break;
-        case EFragmentShader:
-            strcat(name, ".frag");
-            break;
-        default:
-            printf("ERROR: unknown shader file type\n");
-            exit(1);
-            break;
-    	}
+    resolveShaderPath(fileName, shaderType, name, sizeof(name));
 
     //
     // Open the file
@@ -190,7 +214,7 @@ static int readShader(char *fileName, EShaderType shaderType, char *shaderText, 
 // ***********************************************************************
 // ***********************************************************************
 
-int readShaderSource(char *fileName, GLchar **vertexShader, GLchar **fragmentShader) {
+int readShaderSource(const char *fileName, GLchar **vertexShader, GLchar **fragmentShader) {
 	
     int vSize, gSize, fSize;
 
@@ -292,7 +316,7 @@ int installShaders(	const GLchar *shVertex,
 /// ** 
 /// ***********************************************************************
 
-int printOglError(char *file, int line) {
+int printOglError(const char *file, int line) {
 	
     //
     // Returns 1 if an OpenGL error occurred, 0 otherwise.
@@ -327,7 +351,7 @@ void getGlVersion( int *major, int *minor ) {
 /// ** 
 /// ***********************************************************************
 
-void initShader(char* shaderName, int id ) {
+void initShader(const char* shaderName, int id ) {
 	
 int success = 0;
 int gl_major, gl_minor;

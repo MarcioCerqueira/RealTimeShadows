@@ -1,6 +1,7 @@
 #ifndef SHADOW_PARAMS_H
 #define SHADOW_PARAMS_H
 
+#include <GL/glew.h>
 #include "glm/glm.hpp"
 
 typedef struct ShadowParams

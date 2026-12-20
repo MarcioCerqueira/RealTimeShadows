@@ -1,4 +1,4 @@
-#include "Viewers\MyGLGeometryViewer.h"
+#include "Viewers/MyGLGeometryViewer.h"
 
 MyGLGeometryViewer::MyGLGeometryViewer()
 {
@@ -27,12 +27,12 @@ void MyGLGeometryViewer::configureAmbient(int windowWidth, int windowHeight)
 
 void MyGLGeometryViewer::configureLight() {
 	
-	GLfloat ambient[4] = {0.1, 0.1, 0.1, 1.0};
-	GLfloat diffuse[4] = {0.9, 0.9, 0.9, 1.0};
-	GLfloat specular[4] = {1.0, 1.0, 1.0, 1.0};
-	GLfloat position[4] = {10.0, 40.0, 0.0, 1.0};
+	GLfloat ambient[4] = {0.1f, 0.1f, 0.1f, 1.0f};
+	GLfloat diffuse[4] = {0.9f, 0.9f, 0.9f, 1.0f};
+	GLfloat specular[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+	GLfloat position[4] = {10.0f, 40.0f, 0.0f, 1.0f};
 
-	GLfloat specularity[4] = {1.0, 1.0, 1.0, 1.0};
+	GLfloat specularity[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 	GLint shininess = 60;
 
 	glClearColor(0.0, 0, 0, 1);

@@ -194,7 +194,7 @@ glmDelete(GLMmodel* model);
  * filename - name of the file containing the Wavefront .OBJ format data.  
  */
 GLMmodel* 
-glmReadOBJ(char* filename);
+glmReadOBJ(const char* filename);
 
 /* glmWriteOBJ: Writes a model description in Wavefront .OBJ format to
  * a file.
@@ -209,7 +209,7 @@ glmReadOBJ(char* filename);
  *            GLM_FLAT and GLM_SMOOTH should not both be specified.
  */
 GLvoid
-glmWriteOBJ(GLMmodel* model, char* filename, GLuint mode);
+glmWriteOBJ(GLMmodel* model, const char* filename, GLuint mode);
 
 /* glmDraw: Renders the model to the current OpenGL context using the
  * mode specified.
@@ -279,4 +279,4 @@ glmWeld(GLMmodel* model, GLfloat epsilon);
  *
  */
 GLubyte* 
-glmReadPPM(char* filename, int* width, int* height);
+glmReadPPM(const char* filename, int* width, int* height);

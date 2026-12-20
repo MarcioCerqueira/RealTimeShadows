@@ -16,28 +16,35 @@
 //Reference book - E. Eisemann et al. Real-Time Shadows. 2011
 //Shadow Map Silhouette Revectorization - V. Boundarev. Shadow Map Silhouette Revectorization. 2014
 //Moment shadow mapping - C. Peters and R. Klein. Moment shadow mapping. 2015
-//Revectorization-based shadow mapping - M. Macedo and A. Apolin·rio. Revectorization-based shadow mapping. 2016
+//Revectorization-based shadow mapping - M. Macedo and A. Apolin√°rio. Revectorization-based shadow mapping. 2016
 //http://rastergrid.com/blog/2010/09/efficient-gaussian-blur-with-linear-sampling/ for gaussian mask weights
 //http://www.3drender.com/challenges/ (.obj, .mtl)
 //http://graphics.cs.williams.edu/data/meshes.xml (.obj, .mtl)
 //http://pt.slideshare.net/march1n0/probabilistic-approaches-to-shadow-maps-filtering-presentation for 32-bits ESM
 
 #include <stdlib.h>
+#include <string.h>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include <stdio.h>
+#include <opencv2/opencv.hpp>
 #include <cuda_gl_interop.h>
-#include <cuda.h>
 #include <cuda_runtime_api.h>
-#include "Viewers\MyGLTextureViewer.h"
-#include "Viewers\MyGLGeometryViewer.h"
-#include "Viewers\shader.h"
-#include "Viewers\ShadowParams.h"
-#include "IO\SceneLoader.h"
-#include "EDT\pba2D.h"
+#include "Viewers/MyGLTextureViewer.h"
+#include "Viewers/MyGLGeometryViewer.h"
+#include "Viewers/shader.h"
+#include "Viewers/ShadowParams.h"
+#include "IO/SceneLoader.h"
+#include "EDT/pba2D.h"
 #include "Mesh.h"
 #include "Filter.h"
 #include <time.h>
+
+#ifdef _WIN32
+extern "C" {
+	__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+}
+#endif
 
 enum 
 {
@@ -87,6 +94,9 @@ enum
 int windowWidth = 1024;
 int windowHeight = 1024;
 
+const char *outputImagePath = NULL;
+int renderedFrames = 0;
+
 int shadowMapWidth = 512 * 4;
 int shadowMapHeight = 512 * 4;
 
@@ -125,9 +135,9 @@ GLuint FragmentShaderObject = 0;
 GLuint shaderVS, shaderFS, shaderProg[15];
 GLint  linked;
 
-float translationVector[3] = {0.0, 0.0, 0.0};
-float lightTranslationVector[3] = {0.0, 0.0, 0.0};
-float rotationAngles[3] = {0.0, 0.0, 0.0};
+float translationVector[3] = {0.0f, 0.0f, 0.0f};
+float lightTranslationVector[3] = {0.0f, 0.0f, 0.0f};
+float rotationAngles[3] = {0.0f, 0.0f, 0.0f};
 
 bool translationOn = false;
 bool lightTranslationOn = false;
@@ -456,6 +466,40 @@ void shadeScene()
 
 }
 
+static void captureFramebufferAndExit()
+{
+	if (outputImagePath == NULL)
+		return;
+
+	renderedFrames++;
+	if (renderedFrames < 2)
+		return;
+
+	glFinish();
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	cv::Mat rgb(windowHeight, windowWidth, CV_8UC3);
+	glReadPixels(0, 0, windowWidth, windowHeight, GL_RGB, GL_UNSIGNED_BYTE, rgb.data);
+
+	cv::Mat flipped;
+	cv::flip(rgb, flipped, 0);
+
+	cv::Mat bgr;
+#if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
+	cv::cvtColor(flipped, bgr, CV_RGB2BGR);
+#else
+	cv::cvtColor(flipped, bgr, cv::COLOR_RGB2BGR);
+#endif
+
+	if (!cv::imwrite(outputImagePath, bgr)) {
+		fprintf(stderr, "ERROR: Failed to write output image to \"%s\"\n", outputImagePath);
+		exit(1);
+	}
+
+	printf("Saved rendered frame to %s (%dx%d)\n", outputImagePath, windowWidth, windowHeight);
+	fflush(stdout);
+	exit(0);
+}
+
 void display()
 {
 	
@@ -466,6 +510,7 @@ void display()
 	if(shadowParams.EDTSM) filterHardShadowsUsingEDT();
 	shadeScene();
 	
+	captureFramebufferAndExit();
 	glutSwapBuffers();
 	glutPostRedisplay();
 
@@ -836,7 +881,7 @@ void createMenu() {
 
 }
 
-void initGL(char *configurationFile) {
+void initGL(const char *configurationFile) {
 
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0);
 	glShadeModel(GL_SMOOTH);
@@ -943,16 +988,33 @@ void initGL(char *configurationFile) {
 	if(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
 		printf("FBO OK\n");
 
-	cudaGLSetGLDevice(0);
+	cudaSetDevice(0);
 	cudaGraphicsGLRegisterImage( &CUDAGraphicsResource[0], textures[HARD_SHADOW_COLOR], GL_TEXTURE_2D, 0);
 	cudaGraphicsGLRegisterImage( &CUDAGraphicsResource[1], textures[POSITION_MAP_COLOR], GL_TEXTURE_2D, 0);
 	cudaGraphicsGLRegisterImage( &CUDAGraphicsResource[2], textures[VERTEX_MAP_COLOR], GL_TEXTURE_2D, 0);
 
 	pba2DInitialization(windowWidth, windowHeight);
+	cudaMalloc((void**)&GPUNormalizedEDTImage, windowWidth * windowHeight * 4 * sizeof(float));
 	
 }
 
 int main(int argc, char **argv) {
+
+	if (argc < 2) {
+		fprintf(stderr, "Usage: %s <scene_config_file> [--output <image_path>]\nExample: %s Configs/Armadillo.txt\n", argv[0], argv[0]);
+		return 1;
+	}
+
+	const char *configFile = argv[1];
+	for (int i = 2; i < argc; i++) {
+		if (strcmp(argv[i], "--output") == 0 && i + 1 < argc) {
+			outputImagePath = argv[++i];
+		} else {
+			fprintf(stderr, "Unknown or incomplete option: %s\n", argv[i]);
+			fprintf(stderr, "Usage: %s <scene_config_file> [--output <image_path>]\n", argv[0]);
+			return 1;
+		}
+	}
 
 	glutInit(&argc, argv);
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_ALPHA);
@@ -966,7 +1028,7 @@ int main(int argc, char **argv) {
 	glutSpecialFunc(specialKeyboard);
 
 	glewInit();
-	initGL(argv[1]);
+	initGL(configFile);
 
 	initShader("Shaders/Scene", SCENE_SHADER);
 	initShader("Shaders/Shadow", SHADOW_MAPPING_SHADER);

@@ -1,4 +1,5 @@
-#include "Scene\LightSource\UniformSampledLightSource.h"
+#include <math.h>
+#include "Scene/LightSource/UniformSampledLightSource.h"
 
 UniformSampledLightSource::UniformSampledLightSource(LightSource *lightSource, int numberOfPointLights) {
 	

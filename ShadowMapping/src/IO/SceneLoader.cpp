@@ -1,6 +1,6 @@
-#include "IO\SceneLoader.h"
+#include "IO/SceneLoader.h"
 
-SceneLoader::SceneLoader(char *filename, Mesh *mesh) 
+SceneLoader::SceneLoader(const char *filename, Mesh *mesh) 
 {
 
 	this->file = std::fstream(filename);
@@ -29,12 +29,12 @@ void SceneLoader::load()
 		if(key[0] == 'o') {
 			split >> value;
 			temp = new Mesh();
-			temp->loadOBJFile((char*)value.c_str());
+			temp->loadOBJFile(value.c_str());
 			temp->computeNormals();
 		} else if(key[0] == 'm') {
 			split >> value;
 			numberOfTextures++;
-			temp->loadTexture((char*)value.c_str(), numberOfTextures);
+			temp->loadTexture(value.c_str(), numberOfTextures);
 		} else if(key[0] == 's') {
 			for(int axis = 0; axis < 3; axis++) {
 				split >> value;
@@ -73,7 +73,7 @@ void SceneLoader::load()
 			if(key[1] == 'f') {
 			
 				split >> value;
-				temp->loadColorFromOBJFile((char*)value.c_str());
+				temp->loadColorFromOBJFile(value.c_str());
 			
 			} else {
 			

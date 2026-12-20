@@ -42,9 +42,11 @@ DAMAGE.
 
 */
 
-#include <device_functions.h>
+#include <cuda_runtime.h>
+#include <math.h>
+#include <string.h>
 
-#include "EDT\pba2D.h"
+#include "EDT/pba2D.h"
 
 // Parameters for CUDA kernel executions
 #define BLOCKX		16
@@ -61,15 +63,54 @@ int pbaMemSize;             // Size (in bytes) of a texture
 int pbaTexWidth;             // Texture size (squared texture)
 int pbaTexHeight;             // Texture size (squared texture)
 
-texture<short2> pbaTexColor; 
-texture<short2> pbaTexLinks; 
-texture<float4, cudaTextureType2D, cudaReadModeElementType> pbaImage;
-texture<float4, cudaTextureType2D, cudaReadModeElementType> pbaGlobalPosition;
+cudaTextureObject_t pbaTexObj0 = 0;
+cudaTextureObject_t pbaTexObj1 = 0;
+cudaTextureObject_t pbaTexObjTransposed = 0;
+cudaTextureObject_t pbaTexImage = 0;
+cudaTextureObject_t pbaTexGlobalPosition = 0;
 cudaArray* arrayDevice[2];
 float* GPUNormalizedEDTImage;
 
+static cudaTextureObject_t createLinearTextureObject(short2 *devPtr, size_t sizeInBytes)
+{
+    cudaResourceDesc resDesc;
+    memset(&resDesc, 0, sizeof(resDesc));
+    resDesc.resType = cudaResourceTypeLinear;
+    resDesc.res.linear.devPtr = devPtr;
+    resDesc.res.linear.desc = cudaCreateChannelDesc<short2>();
+    resDesc.res.linear.sizeInBytes = sizeInBytes;
+
+    cudaTextureDesc texDesc;
+    memset(&texDesc, 0, sizeof(texDesc));
+    texDesc.readMode = cudaReadModeElementType;
+
+    cudaTextureObject_t texObj = 0;
+    cudaCreateTextureObject(&texObj, &resDesc, &texDesc, NULL);
+    return texObj;
+}
+
+static cudaTextureObject_t createArrayTextureObject(cudaArray_t array)
+{
+    cudaResourceDesc resDesc;
+    memset(&resDesc, 0, sizeof(resDesc));
+    resDesc.resType = cudaResourceTypeArray;
+    resDesc.res.array.array = array;
+
+    cudaTextureDesc texDesc;
+    memset(&texDesc, 0, sizeof(texDesc));
+    texDesc.addressMode[0] = cudaAddressModeClamp;
+    texDesc.addressMode[1] = cudaAddressModeClamp;
+    texDesc.filterMode = cudaFilterModePoint;
+    texDesc.readMode = cudaReadModeElementType;
+    texDesc.normalizedCoords = 0;
+
+    cudaTextureObject_t texObj = 0;
+    cudaCreateTextureObject(&texObj, &resDesc, &texDesc, NULL);
+    return texObj;
+}
+
 /********* Kernels ********/
-#include "EDT\pba2DKernel.h"
+#include "EDT/pba2DKernel.h"
 
 ///////////////////////////////////////////////////////////////////////////
 //
@@ -90,6 +131,10 @@ void pba2DInitialization(int textureWidth, int textureHeight)
     cudaMalloc((void **) &pbaTextures[1], pbaMemSize); 
 	cudaMalloc((void **) &pbaTransposed, pbaMemSize);
 	cudaMalloc(&GPUNormalizedEDTImage, pbaTexWidth * pbaTexHeight * 4 * sizeof(float));
+
+    pbaTexObj0 = createLinearTextureObject(pbaTextures[0], pbaMemSize);
+    pbaTexObj1 = createLinearTextureObject(pbaTextures[1], pbaMemSize);
+    pbaTexObjTransposed = createLinearTextureObject(pbaTransposed, pbaMemSize);
 	
 }
 
@@ -100,6 +145,9 @@ void pba2DInitialization(int textureWidth, int textureHeight)
 ///////////////////////////////////////////////////////////////////////////
 void pba2DDeinitialization()
 {
+    if (pbaTexObj0) { cudaDestroyTextureObject(pbaTexObj0); pbaTexObj0 = 0; }
+    if (pbaTexObj1) { cudaDestroyTextureObject(pbaTexObj1); pbaTexObj1 = 0; }
+    if (pbaTexObjTransposed) { cudaDestroyTextureObject(pbaTexObjTransposed); pbaTexObjTransposed = 0; }
     cudaFree(pbaTextures[0]); 
     cudaFree(pbaTextures[1]); 
 	cudaFree(pbaTransposed);
@@ -115,7 +163,7 @@ void pba2DInitializeInput(short *input)
 
 void pba2DInitializeInput(float siteValue)
 {
-	initializeInput<<<(int)ceilf((pbaTexWidth * pbaTexHeight)/512), 512>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth, siteValue);
+	initializeInput<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth, siteValue, pbaTexImage);
 }
 
 // In-place transpose a squared texture. 
@@ -139,21 +187,15 @@ void pba2DPhase1(int m1)
     dim3 grid = dim3(pbaTexWidth / block.x, m1); 
 
     // Flood vertically in their own bands
-    cudaBindTexture(0, pbaTexColor, pbaTextures[0]); 
-    kernelFloodDown<<< grid, block>>>(pbaTextures[1], pbaTexWidth, pbaTexHeight / m1); 
-    cudaUnbindTexture(pbaTexColor); 
+    kernelFloodDown<<< grid, block>>>(pbaTextures[1], pbaTexWidth, pbaTexHeight / m1, pbaTexObj0); 
 	   
-    cudaBindTexture(0, pbaTexColor, pbaTextures[1]); 
-    kernelFloodUp<<< grid, block>>>(pbaTextures[1], pbaTexWidth, pbaTexHeight / m1); 
+    kernelFloodUp<<< grid, block>>>(pbaTextures[1], pbaTexWidth, pbaTexHeight / m1, pbaTexObj1); 
 	 
     // Passing information between bands
     grid = dim3(pbaTexWidth / block.x, m1); 
-    kernelPropagateInterband<<< grid, block>>>(pbaTextures[0], pbaTexWidth, pbaTexHeight / m1); 
+    kernelPropagateInterband<<< grid, block>>>(pbaTextures[0], pbaTexWidth, pbaTexHeight / m1, pbaTexObj1); 
 
-    cudaBindTexture(0, pbaTexLinks, pbaTextures[0]); 
-    kernelUpdateVertical<<< grid, block>>>(pbaTextures[1], pbaTexWidth, m1, pbaTexHeight / m1); 
-    cudaUnbindTexture(pbaTexLinks); 
-    cudaUnbindTexture(pbaTexColor); 
+    kernelUpdateVertical<<< grid, block>>>(pbaTextures[1], pbaTexWidth, m1, pbaTexHeight / m1, pbaTexObj1, pbaTexObj0); 
 }
 
 // Phase 2 of PBA. m2 must divides texture size
@@ -162,26 +204,20 @@ void pba2DPhase2(int m2)
     // Compute proximate points locally in each band
     dim3 block = dim3(BLOCKSIZE);   
     dim3 grid = dim3(pbaTexHeight / block.x, m2); 
-    cudaBindTexture(0, pbaTexColor, pbaTransposed); 
-    //cudaBindTexture(0, pbaTexColor, pbaTextures[1]);
-	kernelProximatePoints<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / m2); 
+	kernelProximatePoints<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / m2, pbaTexObjTransposed); 
 	
-    cudaBindTexture(0, pbaTexLinks, pbaTextures[0]); 
-    kernelCreateForwardPointers<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / m2); 
+    kernelCreateForwardPointers<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / m2, pbaTexObj0); 
 	
     // Repeatly merging two bands into one
     for (int noBand = m2; noBand > 1; noBand /= 2) {
         grid = dim3(pbaTexHeight / block.x, noBand / 2); 
-        kernelMergeBands<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / noBand); 
+        kernelMergeBands<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexWidth / noBand, pbaTexObjTransposed, pbaTexObj0); 
     }
 	
     // Replace the forward link with the X coordinate of the seed to remove
     // the need of looking at the other texture. We need it for coloring.
     grid = dim3(pbaTexWidth / block.x, pbaTexWidth); 
-    kernelDoubleToSingleList<<< grid, block>>>(pbaTextures[0], pbaTexHeight); 
-	
-    cudaUnbindTexture(pbaTexLinks); 
-    cudaUnbindTexture(pbaTexColor); 
+    kernelDoubleToSingleList<<< grid, block>>>(pbaTextures[0], pbaTexHeight, pbaTexObjTransposed, pbaTexObj0); 
 	
 }
 
@@ -193,10 +229,8 @@ void pba2DPhase3(int m3)
     //dim3 block = dim3(BLOCKSIZE);   
     //dim3 grid = dim3(pbaTexHeight / block.x, m3); 
 
-	cudaBindTexture(0, pbaTexColor, pbaTextures[0]); 
-    kernelColor<<< grid, block>>>(pbaTransposed, pbaTexHeight, pbaTexWidth); 
+    kernelColor<<< grid, block>>>(pbaTransposed, pbaTexHeight, pbaTexWidth, pbaTexObj0); 
     //kernelColor<<< grid, block>>>(pbaTextures[1], pbaTexHeight);
-	cudaUnbindTexture(pbaTexColor); 
 }
 
 void pba2DCompute(int floodBand, int maurerBand, int colorBand)
@@ -218,15 +252,15 @@ void pba2DCompute(int floodBand, int maurerBand, int colorBand)
 
 void pba2DNormalizeEDT(float shadowIntensity) {
 
-	pbaNormalizeDistanceTransform<<<(int)ceilf(pbaTexWidth * pbaTexHeight/512), 512>>>(pbaTextures[1], GPUNormalizedEDTImage, pbaTexWidth, shadowIntensity);
-	cudaMemcpyToArray(arrayDevice[0], 0, 0, GPUNormalizedEDTImage, pbaTexWidth * pbaTexHeight * 4 * sizeof(float), cudaMemcpyDeviceToDevice);
+	pbaNormalizeDistanceTransform<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[1], GPUNormalizedEDTImage, pbaTexWidth, shadowIntensity, pbaTexImage, pbaTexGlobalPosition);
+	cudaMemcpy2DToArray(arrayDevice[0], 0, 0, GPUNormalizedEDTImage, pbaTexWidth * 4 * sizeof(float), pbaTexWidth * 4 * sizeof(float), pbaTexHeight, cudaMemcpyDeviceToDevice);
 
 }
 
 void pba2DEDT(float shadowIntensity) {
 
-	pba2DEDTKernel<<<(int)ceilf(pbaTexWidth * pbaTexHeight/512), 512>>>(pbaTextures[1], GPUNormalizedEDTImage, pbaTexWidth, shadowIntensity);
-	cudaMemcpyToArray(arrayDevice[0], 0, 0, GPUNormalizedEDTImage, pbaTexWidth * pbaTexHeight * 4 * sizeof(float), cudaMemcpyDeviceToDevice);
+	pba2DEDTKernel<<<(pbaTexWidth * pbaTexHeight + 511) / 512, 512>>>(pbaTextures[1], GPUNormalizedEDTImage, pbaTexWidth, shadowIntensity, pbaTexImage, pbaTexGlobalPosition);
+	cudaMemcpy2DToArray(arrayDevice[0], 0, 0, GPUNormalizedEDTImage, pbaTexWidth * 4 * sizeof(float), pbaTexWidth * 4 * sizeof(float), pbaTexHeight, cudaMemcpyDeviceToDevice);
 
 }
 
@@ -276,17 +310,17 @@ void pbaCudaBindTexture(cudaGraphicsResource_t *resource) {
 	cudaGraphicsMapResources(2, resource);
 
 	cudaGraphicsSubResourceGetMappedArray(&arrayDevice[0], resource[0], 0, 0);
-	cudaBindTextureToArray(pbaImage, arrayDevice[0] );
+	pbaTexImage = createArrayTextureObject(arrayDevice[0]);
 
 	cudaGraphicsSubResourceGetMappedArray(&arrayDevice[1], resource[1], 0, 0);
-	cudaBindTextureToArray(pbaGlobalPosition, arrayDevice[1] );
+	pbaTexGlobalPosition = createArrayTextureObject(arrayDevice[1]);
 
 }
 
 void pbaCudaUnbindTexture(cudaGraphicsResource_t *resource) {
 
-	cudaUnbindTexture(pbaImage);
-	cudaUnbindTexture(pbaGlobalPosition);
+	if (pbaTexImage) { cudaDestroyTextureObject(pbaTexImage); pbaTexImage = 0; }
+	if (pbaTexGlobalPosition) { cudaDestroyTextureObject(pbaTexGlobalPosition); pbaTexGlobalPosition = 0; }
 	cudaGraphicsUnmapResources(2, resource);
 
 }

@@ -10,7 +10,7 @@ class SceneLoader
 {
 
 public:
-	SceneLoader(char *filename, Mesh *mesh);
+	SceneLoader(const char *filename, Mesh *mesh);
 	void load();
 	float* getCameraPosition() { return cameraPosition; }
 	float* getCameraAt() { return cameraAt; }

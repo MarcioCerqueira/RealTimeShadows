@@ -6,15 +6,23 @@
 //http://graphics.cs.williams.edu/data/meshes.xml (.obj, .mtl)
 
 #include <stdlib.h>
+#include <string.h>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include <stdio.h>
-#include "Viewers\MyGLTextureViewer.h"
-#include "Viewers\MyGLGeometryViewer.h"
-#include "Viewers\shader.h"
-#include "IO\SceneLoader.h"
+#include <opencv2/opencv.hpp>
+#include "Viewers/MyGLTextureViewer.h"
+#include "Viewers/MyGLGeometryViewer.h"
+#include "Viewers/shader.h"
+#include "IO/SceneLoader.h"
 #include "Mesh.h"
 #include "ShadowVolume.h"
+
+#ifdef _WIN32
+extern "C" {
+	__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+}
+#endif
 
 enum
 {
@@ -26,6 +34,9 @@ bool temp = false;
 //Window size
 int windowWidth = 640;
 int windowHeight = 480;
+
+const char *outputImagePath = NULL;
+int renderedFrames = 0;
 
 //  The number of frames
 int frameCount = 0;
@@ -60,9 +71,9 @@ GLuint FragmentShaderObject = 0;
 GLuint shaderVS, shaderFS, shaderProg[15];   // handles to objects
 GLint  linked;
 
-float translationVector[3] = {0.0, 0.0, 0.0};
-float lightTranslationVector[3] = {0.0, 0.0, 0.0};
-float rotationAngles[3] = {0.0, 0.0, 0.0};
+float translationVector[3] = {0.0f, 0.0f, 0.0f};
+float lightTranslationVector[3] = {0.0f, 0.0f, 0.0f};
+float rotationAngles[3] = {0.0f, 0.0f, 0.0f};
 
 bool translationOn = false;
 bool lightTranslationOn = false;
@@ -115,6 +126,40 @@ void updateLight()
 	if(animationOn)
 		lightEye = glm::mat3(glm::rotate((float)animation/10, glm::vec3(0, 1, 0))) * lightEye;
 
+}
+
+static void captureFramebufferAndExit()
+{
+	if (outputImagePath == NULL)
+		return;
+
+	renderedFrames++;
+	if (renderedFrames < 2)
+		return;
+
+	glFinish();
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	cv::Mat rgb(windowHeight, windowWidth, CV_8UC3);
+	glReadPixels(0, 0, windowWidth, windowHeight, GL_RGB, GL_UNSIGNED_BYTE, rgb.data);
+
+	cv::Mat flipped;
+	cv::flip(rgb, flipped, 0);
+
+	cv::Mat bgr;
+#if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
+	cv::cvtColor(flipped, bgr, CV_RGB2BGR);
+#else
+	cv::cvtColor(flipped, bgr, cv::COLOR_RGB2BGR);
+#endif
+
+	if (!cv::imwrite(outputImagePath, bgr)) {
+		fprintf(stderr, "ERROR: Failed to write output image to \"%s\"\n", outputImagePath);
+		exit(1);
+	}
+
+	printf("Saved rendered frame to %s (%dx%d)\n", outputImagePath, windowWidth, windowHeight);
+	fflush(stdout);
+	exit(0);
 }
 
 void display()
@@ -200,6 +245,7 @@ void display()
 	
 	glUseProgram(0);
 	
+	captureFramebufferAndExit();
 	glutSwapBuffers();
 	glutPostRedisplay();
 	
@@ -437,7 +483,7 @@ void createMenu() {
 
 }
 
-void initGL(char *configurationFile) {
+void initGL(const char *configurationFile) {
 
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0);
 	glShadeModel(GL_SMOOTH);
@@ -482,6 +528,22 @@ void initGL(char *configurationFile) {
 
 int main(int argc, char **argv) {
 
+	if (argc < 2) {
+		fprintf(stderr, "Usage: %s <scene_config_file> [--output <image_path>]\nExample: %s Configs/Armadillo.txt\n", argv[0], argv[0]);
+		return 1;
+	}
+
+	const char *configFile = argv[1];
+	for (int i = 2; i < argc; i++) {
+		if (strcmp(argv[i], "--output") == 0 && i + 1 < argc) {
+			outputImagePath = argv[++i];
+		} else {
+			fprintf(stderr, "Unknown or incomplete option: %s\n", argv[i]);
+			fprintf(stderr, "Usage: %s <scene_config_file> [--output <image_path>]\n", argv[0]);
+			return 1;
+		}
+	}
+
 	glutInit(&argc, argv);
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_ALPHA | GLUT_STENCIL);
 	glutInitWindowSize(windowWidth, windowHeight);
@@ -494,7 +556,7 @@ int main(int argc, char **argv) {
 	glutSpecialFunc(specialKeyboard);
 
 	glewInit();
-	initGL(argv[1]);
+	initGL(configFile);
 
 	initShader("Shaders/Phong", PHONG_SHADER);
 	glUseProgram(0); 
