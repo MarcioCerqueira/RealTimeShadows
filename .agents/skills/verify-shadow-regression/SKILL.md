@@ -3,13 +3,13 @@ name: verify-shadow-regression
 description: >-
   Builds the affected targets, verifies what was built, and runs the existing
   CTest runtime rendering smoke tests to check for regressions without creating
-  new automated tests. Use whenever modifying files in ShadowMapping/,
-  ShadowVolumes/, SoftShadowMapping/, Configs/, OBJ/, tests/, or CMakeLists.txt.
+  new automated tests. Use whenever modifying files in src/, include/, Shaders/,
+  Configs/, OBJ/, tests/, or CMakeLists.txt.
 ---
 
 # Verify Shadow Regression
 
-Always rebuild, verify what you built, and run the **existing** CTest runtime rendering smoke tests after updating any application subfolder or shared build, test, or scene asset file to ensure no regression was introduced.
+Always rebuild, verify what you built, and run the **existing** CTest runtime rendering smoke tests after updating any source, header, shader, build, test, or scene asset file to ensure no regression was introduced.
 
 Do **not** create new automated tests unless the user explicitly asks for them â€” the user decides when new tests should be added.
 
@@ -17,9 +17,9 @@ Do **not** create new automated tests unless the user explicitly asks for them â
 
 Run this procedure before finishing any task that edits files inside any of the paths below. Verify the changes you built and run the existing tests to catch regressions; do not add new automated tests unless explicitly requested.
 
-- `ShadowMapping/`
-- `ShadowVolumes/`
-- `SoftShadowMapping/`
+- `src/`
+- `include/`
+- `Shaders/`
 - `Configs/`
 - `OBJ/`
 - `tests/`
@@ -29,16 +29,16 @@ Run this procedure before finishing any task that edits files inside any of the 
 
 | Modified Path | CTest Name | Rendered Output |
 | --- | --- | --- |
-| `ShadowMapping/` | `ShadowMapping_TraditionalSM` | `build/test_outputs/shadow_mapping_traditional.png` |
-| `ShadowVolumes/` | `ShadowVolumes_HardShadow` | `build/test_outputs/shadow_volumes_hard.png` |
-| `SoftShadowMapping/` | `SoftShadowMapping_PCSS` | `build/test_outputs/soft_shadow_mapping_pcss.png` |
-| `CMakeLists.txt`, `tests/`, `Configs/`, `OBJ/` | All built targets | All outputs above |
+| `src/Apps/ShadowMappingMain.cpp`, `Shaders/HardShadow/` | `ShadowMapping_TraditionalSM` | `build/test_outputs/shadow_mapping_traditional.png` |
+| `src/Apps/ShadowVolumesMain.cpp`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/` | `ShadowVolumes_HardShadow` | `build/test_outputs/shadow_volumes_hard.png` |
+| `src/Apps/SoftShadowMappingMain.cpp`, `Shaders/SoftShadow/` | `SoftShadowMapping_PCSS` | `build/test_outputs/soft_shadow_mapping_pcss.png` |
+| Shared files (`src/`, `include/`, `Shaders/Common/`, `CMakeLists.txt`, `tests/`, `Configs/`, `OBJ/`) | All built targets | All outputs above |
 
 ## Build & Test Procedure
 
 ### Windows (Visual Studio 2022 + built-in vcpkg)
 
-1. Configure `build/` first if it does not exist yet:
+1. Configure `build/` first if it does not exist yet (or after changing `CMakeLists.txt` source paths):
 
    ```powershell
    $cmake = "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
@@ -59,7 +59,7 @@ Run this procedure before finishing any task that edits files inside any of the 
    & $ctest --test-dir build -C Release --output-on-failure --verbose
    ```
 
-   To run only the test for one subfolder while iterating:
+   To run only the test for one app while iterating:
 
    ```powershell
    & $ctest --test-dir build -C Release -R ShadowVolumes_HardShadow --output-on-failure --verbose

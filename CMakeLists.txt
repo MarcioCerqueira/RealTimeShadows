@@ -49,96 +49,111 @@ endif()
 
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 
-function(rts_configure_common target subdir)
-    set_target_properties(${target} PROPERTIES
+# Shared C++/OpenGL library
+add_library(RealTimeShadowsCommon STATIC
+    src/Filter.cpp
+    src/Image.cpp
+    src/Apps/AppUtils.cpp
+    src/IO/OBJLoader.cpp
+    src/IO/SceneLoader.cpp
+    src/Scene/Mesh.cpp
+    src/Scene/LightSource/LightSource.cpp
+    src/Scene/LightSource/QuadTreeLightSource.cpp
+    src/Scene/LightSource/UniformSampledLightSource.cpp
+    src/Viewers/MyGLGeometryViewer.cpp
+    src/Viewers/MyGLTextureViewer.cpp
+    src/Viewers/shader.cpp
+)
+
+set_target_properties(RealTimeShadowsCommon PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+
+target_include_directories(RealTimeShadowsCommon PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    ${OpenCV_INCLUDE_DIRS}
+)
+
+target_compile_definitions(RealTimeShadowsCommon PUBLIC
+    $<$<COMPILE_LANGUAGE:CXX>:RTS_SHADER_BASE_DIR="${CMAKE_CURRENT_SOURCE_DIR}">
+    $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE NOMINMAX>
+    $<$<PLATFORM_ID:Darwin>:GL_SILENCE_DEPRECATION>
+)
+
+target_link_libraries(RealTimeShadowsCommon PUBLIC
+    OpenGL::GL
+    $<$<TARGET_EXISTS:OpenGL::GLU>:OpenGL::GLU>
+    GLEW::GLEW
+    ${RTS_GLUT_TARGET}
+    ${OpenCV_LIBS}
+)
+
+# Shared CUDA Euclidean Distance Transform library (used by ShadowMapping and SoftShadowMapping)
+if(RTS_HAS_CUDA)
+    add_library(RealTimeShadowsEDT STATIC
+        src/EDT/pba2DHost.cu
+    )
+    set_target_properties(RealTimeShadowsEDT PROPERTIES
+        CUDA_STANDARD 17
+        CUDA_STANDARD_REQUIRED ON
+    )
+    target_include_directories(RealTimeShadowsEDT PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    )
+    target_link_libraries(RealTimeShadowsEDT PUBLIC
+        CUDA::cudart
+    )
+endif()
+
+# ShadowVolumes (CPU/OpenGL only)
+if(BUILD_SHADOW_VOLUMES)
+    add_executable(ShadowVolumes
+        src/Apps/ShadowVolumesMain.cpp
+        src/ShadowVolume.cpp
+    )
+    set_target_properties(ShadowVolumes PROPERTIES
         CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF
         VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
-
-    target_include_directories(${target} PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/${subdir}/include"
-        ${OpenCV_INCLUDE_DIRS}
-    )
-
-    target_compile_definitions(${target} PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:RTS_APP_SUBDIR="${subdir}">
-        $<$<COMPILE_LANGUAGE:CXX>:RTS_SHADER_BASE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/${subdir}">
-        $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE NOMINMAX>
-        $<$<PLATFORM_ID:Darwin>:GL_SILENCE_DEPRECATION>
-    )
-
-    target_link_libraries(${target} PRIVATE
-        OpenGL::GL
-        $<$<TARGET_EXISTS:OpenGL::GLU>:OpenGL::GLU>
-        GLEW::GLEW
-        ${RTS_GLUT_TARGET}
-        ${OpenCV_LIBS}
-    )
-endfunction()
-
-# ShadowVolumes (CPU/OpenGL only; excludes duplicate ShadowVolumes/src/Viewers/OBJLoader.cpp)
-if(BUILD_SHADOW_VOLUMES)
-    add_executable(ShadowVolumes
-        ShadowVolumes/src/Image.cpp
-        ShadowVolumes/src/main.cpp
-        ShadowVolumes/src/Mesh.cpp
-        ShadowVolumes/src/ShadowVolume.cpp
-        ShadowVolumes/src/IO/OBJLoader.cpp
-        ShadowVolumes/src/IO/SceneLoader.cpp
-        ShadowVolumes/src/Viewers/MyGLGeometryViewer.cpp
-        ShadowVolumes/src/Viewers/MyGLTextureViewer.cpp
-        ShadowVolumes/src/Viewers/shader.cpp
-    )
-    rts_configure_common(ShadowVolumes "ShadowVolumes")
+    target_link_libraries(ShadowVolumes PRIVATE RealTimeShadowsCommon)
 endif()
 
 # ShadowMapping (OpenGL + CUDA EDT)
 if(BUILD_SHADOW_MAPPING AND RTS_HAS_CUDA)
     add_executable(ShadowMapping
-        ShadowMapping/src/Filter.cpp
-        ShadowMapping/src/Image.cpp
-        ShadowMapping/src/main.cpp
-        ShadowMapping/src/Mesh.cpp
-        ShadowMapping/src/EDT/pba2DHost.cu
-        ShadowMapping/src/IO/OBJLoader.cpp
-        ShadowMapping/src/IO/SceneLoader.cpp
-        ShadowMapping/src/Viewers/MyGLGeometryViewer.cpp
-        ShadowMapping/src/Viewers/MyGLTextureViewer.cpp
-        ShadowMapping/src/Viewers/shader.cpp
+        src/Apps/ShadowMappingMain.cpp
     )
-    rts_configure_common(ShadowMapping "ShadowMapping")
     set_target_properties(ShadowMapping PROPERTIES
-        CUDA_STANDARD 17
-        CUDA_STANDARD_REQUIRED ON
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
-    target_link_libraries(ShadowMapping PRIVATE CUDA::cudart)
+    target_link_libraries(ShadowMapping PRIVATE
+        RealTimeShadowsCommon
+        RealTimeShadowsEDT
+    )
 endif()
 
 # SoftShadowMapping (OpenGL + CUDA EDT)
 if(BUILD_SOFT_SHADOW_MAPPING AND RTS_HAS_CUDA)
     add_executable(SoftShadowMapping
-        SoftShadowMapping/src/Filter.cpp
-        SoftShadowMapping/src/Image.cpp
-        SoftShadowMapping/src/main.cpp
-        SoftShadowMapping/src/EDT/pba2DHost.cu
-        SoftShadowMapping/src/IO/OBJLoader.cpp
-        SoftShadowMapping/src/IO/SceneLoader.cpp
-        SoftShadowMapping/src/Scene/Mesh.cpp
-        SoftShadowMapping/src/Scene/LightSource/LightSource.cpp
-        SoftShadowMapping/src/Scene/LightSource/QuadTreeLightSource.cpp
-        SoftShadowMapping/src/Scene/LightSource/UniformSampledLightSource.cpp
-        SoftShadowMapping/src/Viewers/MyGLGeometryViewer.cpp
-        SoftShadowMapping/src/Viewers/MyGLTextureViewer.cpp
-        SoftShadowMapping/src/Viewers/shader.cpp
+        src/Apps/SoftShadowMappingMain.cpp
     )
-    rts_configure_common(SoftShadowMapping "SoftShadowMapping")
     set_target_properties(SoftShadowMapping PROPERTIES
-        CUDA_STANDARD 17
-        CUDA_STANDARD_REQUIRED ON
+        CXX_STANDARD 17
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
-    target_link_libraries(SoftShadowMapping PRIVATE CUDA::cudart)
+    target_link_libraries(SoftShadowMapping PRIVATE
+        RealTimeShadowsCommon
+        RealTimeShadowsEDT
+    )
 endif()
 
 # Runtime rendering smoke tests
