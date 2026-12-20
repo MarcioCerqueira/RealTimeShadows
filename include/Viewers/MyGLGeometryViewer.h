@@ -33,14 +33,14 @@ public:
 	glm::mat4 getPSRMatrix() { return psr; }
 	float* getMVMatrix();
 	void loadVBOs(GLuint *VBOs, Mesh *scene);
-	void setEye(glm::vec3 eye) { this->eye = eye; }
-	void setLook(glm::vec3 look) { this->look = look; }
-	void setUp(glm::vec3 up) { this->up = up; }
+	void setEye(const glm::vec3 &eye) { this->eye = eye; }
+	void setLook(const glm::vec3 &look) { this->look = look; }
+	void setUp(const glm::vec3 &up) { this->up = up; }
 	void setShaderProg(GLuint shaderProg) { this->shaderProg = shaderProg; }
-	void setProjectionMatrix(glm::mat4 projection) { this->projection = projection; }
-	void setViewMatrix(glm::mat4 view) { this->view = view; }
-	void setModelMatrix(glm::mat4 model) { this->model = model; }
-	void setPSRMatrix(glm::mat4 psr) { this->psr = psr; }
+	void setProjectionMatrix(const glm::mat4 &projection) { this->projection = projection; }
+	void setViewMatrix(const glm::mat4 &view) { this->view = view; }
+	void setModelMatrix(const glm::mat4 &model) { this->model = model; }
+	void setPSRMatrix(const glm::mat4 &psr) { this->psr = psr; }
 	void setIsCameraViewpoint(bool isCameraViewpoint) { this->isCameraViewpoint = isCameraViewpoint; }
 
 	glm::mat4 projection;

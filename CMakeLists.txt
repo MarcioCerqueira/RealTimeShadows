@@ -6,9 +6,41 @@ endif()
 
 project(RealTimeShadows LANGUAGES CXX)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 option(BUILD_SHADOW_VOLUMES "Build the ShadowVolumes application (no CUDA required)" ON)
 option(BUILD_SHADOW_MAPPING "Build the ShadowMapping application (requires CUDA Toolkit)" ON)
 option(BUILD_SOFT_SHADOW_MAPPING "Build the SoftShadowMapping application (requires CUDA Toolkit)" ON)
+option(RTS_ENABLE_CLANG_TIDY "Enable clang-tidy static analysis during C++ builds" OFF)
+
+function(rts_configure_static_analysis target_name)
+    if(NOT RTS_ENABLE_CLANG_TIDY)
+        return()
+    endif()
+
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        set_target_properties(${target_name} PROPERTIES
+            VS_GLOBAL_RunCodeAnalysis true
+            VS_GLOBAL_EnableClangTidyCodeAnalysis true
+            VS_GLOBAL_EnableMicrosoftCodeAnalysis false
+        )
+    else()
+        find_program(RTS_CLANG_TIDY_EXE
+            NAMES clang-tidy
+            HINTS
+                "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/Llvm/x64/bin"
+                "C:/Program Files/LLVM/bin"
+        )
+        if(RTS_CLANG_TIDY_EXE)
+            set_target_properties(${target_name} PROPERTIES
+                CXX_CLANG_TIDY "${RTS_CLANG_TIDY_EXE}"
+            )
+        elseif(NOT _RTS_CLANG_TIDY_WARNING_SHOWN)
+            message(WARNING "RTS_ENABLE_CLANG_TIDY is ON, but clang-tidy was not found.")
+            set(_RTS_CLANG_TIDY_WARNING_SHOWN TRUE PARENT_SCOPE)
+        endif()
+    endif()
+endfunction()
 
 # Detect CUDA Toolkit optionally so ShadowVolumes can still build without nvcc
 set(RTS_HAS_CUDA OFF)
@@ -70,6 +102,7 @@ set_target_properties(RealTimeShadowsCommon PROPERTIES
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )
+rts_configure_static_analysis(RealTimeShadowsCommon)
 
 target_include_directories(RealTimeShadowsCommon PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -119,6 +152,7 @@ if(BUILD_SHADOW_VOLUMES)
         CXX_EXTENSIONS OFF
         VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
+    rts_configure_static_analysis(ShadowVolumes)
     target_link_libraries(ShadowVolumes PRIVATE RealTimeShadowsCommon)
 endif()
 
@@ -133,6 +167,7 @@ if(BUILD_SHADOW_MAPPING AND RTS_HAS_CUDA)
         CXX_EXTENSIONS OFF
         VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
+    rts_configure_static_analysis(ShadowMapping)
     target_link_libraries(ShadowMapping PRIVATE
         RealTimeShadowsCommon
         RealTimeShadowsEDT
@@ -150,6 +185,7 @@ if(BUILD_SOFT_SHADOW_MAPPING AND RTS_HAS_CUDA)
         CXX_EXTENSIONS OFF
         VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
+    rts_configure_static_analysis(SoftShadowMapping)
     target_link_libraries(SoftShadowMapping PRIVATE
         RealTimeShadowsCommon
         RealTimeShadowsEDT

@@ -506,6 +506,7 @@ bool upsertMetricsRow(const std::filesystem::path& metricsPath,
 }  // namespace
 
 int main(int argc, char** argv) {
+  try {
     TestOptions opts;
     if (!parseArgs(argc, argv, opts)) {
         return 1;
@@ -708,4 +709,11 @@ int main(int argc, char** argv) {
     }
 
     return 0;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: Unhandled exception: %s\n", e.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "FAIL: Unknown unhandled exception\n");
+    return 1;
+  }
 }

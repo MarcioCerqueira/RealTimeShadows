@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <stdlib.h>
 #include <string.h>
 #include <GL/glew.h>
@@ -18,7 +19,7 @@ extern "C" {
 }
 #endif
 
-enum
+enum : std::uint8_t
 {
 	PHONG_SHADER = 0,
 };
@@ -228,6 +229,8 @@ void keyboard(unsigned char key, int x, int y)
 	case 27:
 		exit(0);
 		break;
+	default:
+		break;
 	}
 
 }
@@ -359,6 +362,8 @@ void specialKeyboard(int key, int x, int y)
 		if(lightTranslationOn)
 			lightTranslationVector[2] -= 5 * vel;
 		break;
+	default:
+		break;
 	}
 
 }
@@ -382,6 +387,8 @@ void transformationMenu(int id) {
 		case 3:
 			cameraOn = !cameraOn;
 			break;
+		default:
+			break;
 	}
 
 }
@@ -394,7 +401,7 @@ void otherFunctionsMenu(int id) {
 				
 			if(animationOn) {
 				stop = true;
-				std::cout << animation << std::endl;
+				std::cout << animation << '\n';
 			} else
 				animationOn = !animationOn;
 			/*
@@ -409,6 +416,8 @@ void otherFunctionsMenu(int id) {
 			printf("CameraAt: %f %f %f\n", cameraAt[0], cameraAt[1], cameraAt[2]);
 			printf("Global Translation: %f %f %f\n", translationVector[0], translationVector[1], translationVector[2]);
 			printf("Global Rotation: %f %f %f\n", rotationAngles[0], rotationAngles[1], rotationAngles[2]);
+			break;
+		default:
 			break;
 	}
 
@@ -457,7 +466,7 @@ void initGL(const char *configurationFile) {
 	scene = new Mesh();
 	sceneLoader = new SceneLoader(configurationFile, scene);
 	sceneLoader->load();
-	std::cout << scene->getNumberOfTriangles() << " triangles" << std::endl;
+	std::cout << scene->getNumberOfTriangles() << " triangles" << '\n';
 
 	float centroid[3];
 	scene->computeCentroid(centroid);
@@ -492,7 +501,7 @@ static bool selectTechnique(const char *name) {
 }
 
 int main(int argc, char **argv) {
-
+	try {
 	if (!parseAppArguments(argc, argv, appOptions)) {
 		return 1;
 	}
@@ -549,5 +558,11 @@ int main(int argc, char **argv) {
 	delete shadowVolume;
 
 	return offscreenExitCode;
-
+	} catch (const std::exception &e) {
+		fprintf(stderr, "ERROR: Unhandled exception: %s\n", e.what());
+		return 1;
+	} catch (...) {
+		fprintf(stderr, "ERROR: Unknown unhandled exception\n");
+		return 1;
+	}
 }

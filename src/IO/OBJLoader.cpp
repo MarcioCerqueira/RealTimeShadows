@@ -257,9 +257,9 @@ glmReadMTL(GLMmodel* model, const char* name)
     GLuint nummaterials, i;
     
     dir = glmDirName(model->pathname);
-    filename = (char*)malloc(sizeof(char) * (strlen(dir) + strlen(name) + 1));
-    strcpy(filename, dir);
-    strcat(filename, name);
+    size_t filenameLen = strlen(dir) + strlen(name) + 1;
+    filename = (char*)malloc(sizeof(char) * filenameLen);
+    snprintf(filename, filenameLen, "%s%s", dir, name);
     free(dir);
     
     file = fopen(filename, "r");
@@ -277,24 +277,34 @@ glmReadMTL(GLMmodel* model, const char* name)
 	
 	if(fileExists) 
 	{
-		while(fscanf(file, "%s", buf) != EOF) {
+		bool done = false;
+		while(!done && fscanf(file, "%127s", buf) == 1) {
 			switch(buf[0]) {
 			case '#':               /* comment */
 				/* eat up rest of line */
-				fgets(buf, sizeof(buf), file);
+				if (!fgets(buf, sizeof(buf), file))
+					done = true;
 				break;
 			case 'n':               /* newmtl */
-				fgets(buf, sizeof(buf), file);
+				if (!fgets(buf, sizeof(buf), file)) {
+					done = true;
+					break;
+				}
 				nummaterials++;
 				sscanf(buf, "%s %s", buf, buf);
 				break;
 			default:
 				/* eat up rest of line */
-				fgets(buf, sizeof(buf), file);
+				if (!fgets(buf, sizeof(buf), file))
+					done = true;
 				break;
 			}
 		}
-		rewind(file);
+		if (fseek(file, 0, SEEK_SET) != 0) {
+			fclose(file);
+			file = NULL;
+			fileExists = false;
+		}
 	}
     
 	model->materials = (GLMmaterial*)malloc(sizeof(GLMmaterial) * nummaterials);
@@ -323,20 +333,28 @@ glmReadMTL(GLMmodel* model, const char* name)
     nummaterials = 0;
 	if(fileExists)
 	{
-		while(fscanf(file, "%s", buf) != EOF && file) {
+		bool done = false;
+		while(!done && fscanf(file, "%127s", buf) == 1) {
 			switch(buf[0]) {
 			case '#':               /* comment */
 				/* eat up rest of line */
-				fgets(buf, sizeof(buf), file);
+				if (!fgets(buf, sizeof(buf), file))
+					done = true;
 				break;
 			case 'n':               /* newmtl */
-				fgets(buf, sizeof(buf), file);
+				if (!fgets(buf, sizeof(buf), file)) {
+					done = true;
+					break;
+				}
 				sscanf(buf, "%s %s", buf, buf);
 				nummaterials++;
 				model->materials[nummaterials].name = strdup(buf);
 				break;
 			case 'N':
-				fscanf(file, "%f", &model->materials[nummaterials].shininess);
+				if (fscanf(file, "%f", &model->materials[nummaterials].shininess) != 1) {
+					done = true;
+					break;
+				}
 				/* wavefront shininess is from [0, 1000], so scale for OpenGL */
 				model->materials[nummaterials].shininess /= 1000.0;
 				model->materials[nummaterials].shininess *= 128.0;
@@ -344,35 +362,43 @@ glmReadMTL(GLMmodel* model, const char* name)
 			case 'K':
 				switch(buf[1]) {
 				case 'd':
-					fscanf(file, "%f %f %f",
+					if (fscanf(file, "%f %f %f",
 						&model->materials[nummaterials].diffuse[0],
 						&model->materials[nummaterials].diffuse[1],
-						&model->materials[nummaterials].diffuse[2]);
+						&model->materials[nummaterials].diffuse[2]) != 3)
+						done = true;
 					break;
 				case 's':
-					fscanf(file, "%f %f %f",
+					if (fscanf(file, "%f %f %f",
 						&model->materials[nummaterials].specular[0],
 						&model->materials[nummaterials].specular[1],
-						&model->materials[nummaterials].specular[2]);
+						&model->materials[nummaterials].specular[2]) != 3)
+						done = true;
 					break;
 				case 'a':
-					fscanf(file, "%f %f %f",
+					if (fscanf(file, "%f %f %f",
 						&model->materials[nummaterials].ambient[0],
 						&model->materials[nummaterials].ambient[1],
-						&model->materials[nummaterials].ambient[2]);
+						&model->materials[nummaterials].ambient[2]) != 3)
+						done = true;
 					break;
 				default:
 					/* eat up rest of line */
-					fgets(buf, sizeof(buf), file);
+					if (!fgets(buf, sizeof(buf), file))
+						done = true;
 					break;
 				}
 				break;
 				default:
 					/* eat up rest of line */
-					fgets(buf, sizeof(buf), file);
+					if (!fgets(buf, sizeof(buf), file))
+						done = true;
 					break;
 			}
 		}
+	}
+	if (file) {
+		fclose(file);
 	}
 }
 
@@ -392,9 +418,9 @@ glmWriteMTL(GLMmodel* model, const char* modelpath, const char* mtllibname)
     GLuint i;
     
     dir = glmDirName(modelpath);
-    filename = (char*)malloc(sizeof(char) * (strlen(dir)+strlen(mtllibname)));
-    strcpy(filename, dir);
-    strcat(filename, mtllibname);
+    size_t filenameLen = strlen(dir) + strlen(mtllibname) + 1;
+    filename = (char*)malloc(sizeof(char) * filenameLen);
+    snprintf(filename, filenameLen, "%s%s", dir, mtllibname);
     free(dir);
     
     /* open the file */
@@ -416,18 +442,21 @@ glmWriteMTL(GLMmodel* model, const char* modelpath, const char* mtllibname)
     fprintf(file, "#  http://www.pobox.com/~ndr\n");
     fprintf(file, "#  \n\n");
     
-    for (i = 0; i < model->nummaterials; i++) {
-        material = &model->materials[i];
-        fprintf(file, "newmtl %s\n", material->name);
-        fprintf(file, "Ka %f %f %f\n", 
-            material->ambient[0], material->ambient[1], material->ambient[2]);
-        fprintf(file, "Kd %f %f %f\n", 
-            material->diffuse[0], material->diffuse[1], material->diffuse[2]);
-        fprintf(file, "Ks %f %f %f\n", 
-            material->specular[0],material->specular[1],material->specular[2]);
-        fprintf(file, "Ns %f\n", material->shininess / 128.0 * 1000.0);
-        fprintf(file, "\n");
+    if (model->materials != NULL) {
+        for (i = 0; i < model->nummaterials; i++) {
+            material = &model->materials[i];
+            fprintf(file, "newmtl %s\n", material->name);
+            fprintf(file, "Ka %f %f %f\n", 
+                material->ambient[0], material->ambient[1], material->ambient[2]);
+            fprintf(file, "Kd %f %f %f\n", 
+                material->diffuse[0], material->diffuse[1], material->diffuse[2]);
+            fprintf(file, "Ks %f %f %f\n", 
+                material->specular[0],material->specular[1],material->specular[2]);
+            fprintf(file, "Ns %f\n", material->shininess / 128.0 * 1000.0);
+            fprintf(file, "\n");
+        }
     }
+    fclose(file);
 }
 
 
@@ -452,27 +481,40 @@ glmFirstPass(GLMmodel* model, FILE* file)
     group = glmAddGroup(model, "default");
     
     numvertices = numnormals = numtexcoords = numtriangles = 0;
-    while(fscanf(file, "%s", buf) != EOF) {
+    bool done = false;
+    bool hasPending = false;
+    while(!done && (hasPending || fscanf(file, "%127s", buf) == 1)) {
+        hasPending = false;
         switch(buf[0]) {
         case '#':               /* comment */
             /* eat up rest of line */
-            fgets(buf, sizeof(buf), file);
+            if (!fgets(buf, sizeof(buf), file))
+                done = true;
             break;
         case 'v':               /* v, vn, vt */
             switch(buf[1]) {
             case '\0':          /* vertex */
                 /* eat up rest of line */
-                fgets(buf, sizeof(buf), file);
+                if (!fgets(buf, sizeof(buf), file)) {
+                    done = true;
+                    break;
+                }
                 numvertices++;
                 break;
             case 'n':           /* normal */
                 /* eat up rest of line */
-                fgets(buf, sizeof(buf), file);
+                if (!fgets(buf, sizeof(buf), file)) {
+                    done = true;
+                    break;
+                }
                 numnormals++;
                 break;
             case 't':           /* texcoord */
                 /* eat up rest of line */
-                fgets(buf, sizeof(buf), file);
+                if (!fgets(buf, sizeof(buf), file)) {
+                    done = true;
+                    break;
+                }
                 numtexcoords++;
                 break;
             default:
@@ -482,18 +524,25 @@ glmFirstPass(GLMmodel* model, FILE* file)
             }
             break;
             case 'm':
-                fgets(buf, sizeof(buf), file);
+                if (!fgets(buf, sizeof(buf), file)) {
+                    done = true;
+                    break;
+                }
                 sscanf(buf, "%s %s", buf, buf);
                 model->mtllibname = strdup(buf);
                 glmReadMTL(model, buf);
                 break;
             case 'u':
                 /* eat up rest of line */
-                fgets(buf, sizeof(buf), file);
+                if (!fgets(buf, sizeof(buf), file))
+                    done = true;
                 break;
             case 'g':               /* group */
                 /* eat up rest of line */
-                fgets(buf, sizeof(buf), file);
+                if (!fgets(buf, sizeof(buf), file)) {
+                    done = true;
+                    break;
+                }
 #if SINGLE_STRING_GROUP_NAMES
                 sscanf(buf, "%s", buf);
 #else
@@ -503,55 +552,111 @@ glmFirstPass(GLMmodel* model, FILE* file)
                 break;
             case 'f':               /* face */
                 v = n = t = 0;
-                fscanf(file, "%s", buf);
+                if (fscanf(file, "%127s", buf) != 1) {
+                    done = true;
+                    break;
+                }
                 /* can be one of %d, %d//%d, %d/%d, %d/%d/%d %d//%d */
                 if (strstr(buf, "//")) {
                     /* v//n */
                     sscanf(buf, "%d//%d", &v, &n);
-                    fscanf(file, "%d//%d", &v, &n);
-                    fscanf(file, "%d//%d", &v, &n);
+                    if (fscanf(file, "%d//%d", &v, &n) != 2) {
+                        done = true;
+                        break;
+                    }
+                    if (fscanf(file, "%d//%d", &v, &n) != 2) {
+                        done = true;
+                        break;
+                    }
                     numtriangles++;
                     group->numtriangles++;
-                    while(fscanf(file, "%d//%d", &v, &n) > 0) {
-                        numtriangles++;
-                        group->numtriangles++;
+                    while(fscanf(file, "%127s", buf) == 1) {
+                        if (sscanf(buf, "%d//%d", &v, &n) == 2) {
+                            numtriangles++;
+                            group->numtriangles++;
+                        } else {
+                            hasPending = true;
+                            break;
+                        }
                     }
+                    if (!hasPending)
+                        done = true;
                 } else if (sscanf(buf, "%d/%d/%d", &v, &t, &n) == 3) {
                     /* v/t/n */
-                    fscanf(file, "%d/%d/%d", &v, &t, &n);
-                    fscanf(file, "%d/%d/%d", &v, &t, &n);
+                    if (fscanf(file, "%d/%d/%d", &v, &t, &n) != 3) {
+                        done = true;
+                        break;
+                    }
+                    if (fscanf(file, "%d/%d/%d", &v, &t, &n) != 3) {
+                        done = true;
+                        break;
+                    }
                     numtriangles++;
                     group->numtriangles++;
-                    while(fscanf(file, "%d/%d/%d", &v, &t, &n) > 0) {
-                        numtriangles++;
-                        group->numtriangles++;
+                    while(fscanf(file, "%127s", buf) == 1) {
+                        if (sscanf(buf, "%d/%d/%d", &v, &t, &n) == 3) {
+                            numtriangles++;
+                            group->numtriangles++;
+                        } else {
+                            hasPending = true;
+                            break;
+                        }
                     }
+                    if (!hasPending)
+                        done = true;
                 } else if (sscanf(buf, "%d/%d", &v, &t) == 2) {
                     /* v/t */
-                    fscanf(file, "%d/%d", &v, &t);
-                    fscanf(file, "%d/%d", &v, &t);
+                    if (fscanf(file, "%d/%d", &v, &t) != 2) {
+                        done = true;
+                        break;
+                    }
+                    if (fscanf(file, "%d/%d", &v, &t) != 2) {
+                        done = true;
+                        break;
+                    }
                     numtriangles++;
                     group->numtriangles++;
-                    while(fscanf(file, "%d/%d", &v, &t) > 0) {
-                        numtriangles++;
-                        group->numtriangles++;
+                    while(fscanf(file, "%127s", buf) == 1) {
+                        if (sscanf(buf, "%d/%d", &v, &t) == 2) {
+                            numtriangles++;
+                            group->numtriangles++;
+                        } else {
+                            hasPending = true;
+                            break;
+                        }
                     }
+                    if (!hasPending)
+                        done = true;
                 } else {
                     /* v */
-                    fscanf(file, "%d", &v);
-                    fscanf(file, "%d", &v);
+                    if (fscanf(file, "%d", &v) != 1) {
+                        done = true;
+                        break;
+                    }
+                    if (fscanf(file, "%d", &v) != 1) {
+                        done = true;
+                        break;
+                    }
                     numtriangles++;
                     group->numtriangles++;
-                    while(fscanf(file, "%d", &v) > 0) {
-                        numtriangles++;
-                        group->numtriangles++;
+                    while(fscanf(file, "%127s", buf) == 1) {
+                        if (sscanf(buf, "%d", &v) == 1) {
+                            numtriangles++;
+                            group->numtriangles++;
+                        } else {
+                            hasPending = true;
+                            break;
+                        }
                     }
+                    if (!hasPending)
+                        done = true;
                 }
                 break;
                 
             default:
                 /* eat up rest of line */
-                fgets(buf, sizeof(buf), file);
+                if (!fgets(buf, sizeof(buf), file))
+                    done = true;
                 break;
         }
   }
@@ -565,7 +670,7 @@ glmFirstPass(GLMmodel* model, FILE* file)
   /* allocate memory for the triangles in each group */
   group = model->groups;
   while(group) {
-      group->triangles = (GLuint*)malloc(sizeof(GLuint) * group->numtriangles);
+      group->triangles = group->numtriangles > 0 ? (GLuint*)malloc(sizeof(GLuint) * group->numtriangles) : NULL;
       group->numtriangles = 0;
       group = group->next;
   }
@@ -630,6 +735,8 @@ glmSecondPass(GLMmodel* model, FILE* file)
                     &texcoords[2 * numtexcoords + 0],
                     &texcoords[2 * numtexcoords + 1]);
                 numtexcoords++;
+                break;
+            default:
                 break;
             }
             break;
@@ -1133,7 +1240,7 @@ glmVertexNormals(GLMmodel* model, GLfloat angle)
             free(tail);
         }
     }
-    free(members);
+    free(static_cast<void*>(members));
     
     /* pack the normals array (we previously allocated the maximum
     number of normals that could possibly be created (numtriangles *
@@ -1348,8 +1455,9 @@ glmReadOBJ(const char* filename)
     /* allocate memory */
     model->vertices = (GLfloat*)malloc(sizeof(GLfloat) *
         3 * (model->numvertices + 1));
-    model->triangles = (GLMtriangle*)malloc(sizeof(GLMtriangle) *
-        model->numtriangles);
+    model->triangles = model->numtriangles > 0
+        ? (GLMtriangle*)malloc(sizeof(GLMtriangle) * model->numtriangles)
+        : NULL;
     if (model->numnormals) {
         model->normals = (GLfloat*)malloc(sizeof(GLfloat) *
             3 * (model->numnormals + 1));
@@ -1360,7 +1468,12 @@ glmReadOBJ(const char* filename)
     }
     
     /* rewind to beginning of file and read in the data this pass */
-    rewind(file);
+    if (fseek(file, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "glmReadOBJ() failed: can't rewind file \"%s\".\n", filename);
+        fclose(file);
+        glmDelete(model);
+        exit(1);
+    }
     
     glmSecondPass(model, file);
     
@@ -1505,7 +1618,7 @@ glmWriteOBJ(GLMmodel* model, const char* filename, GLuint mode)
     group = model->groups;
     while(group) {
         fprintf(file, "g %s\n", group->name);
-        if (mode & GLM_MATERIAL)
+        if ((mode & GLM_MATERIAL) && model->materials != NULL)
             fprintf(file, "usemtl %s\n", model->materials[group->material].name);
         for (i = 0; i < group->numtriangles; i++) {
             if (mode & GLM_SMOOTH && mode & GLM_TEXTURE) {
@@ -1638,7 +1751,7 @@ glmDraw(GLMmodel* model, GLuint mode)
     
     group = model->groups;
     while (group) {
-        if (mode & GLM_MATERIAL) {
+        if ((mode & GLM_MATERIAL) && model->materials != NULL) {
             material = &model->materials[group->material];
             glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, material->ambient);
             glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, material->diffuse);
@@ -1646,7 +1759,8 @@ glmDraw(GLMmodel* model, GLuint mode)
             glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, material->shininess);
         }
         
-        if (mode & GLM_COLOR) {
+        if ((mode & GLM_COLOR) && model->materials != NULL) {
+            material = &model->materials[group->material];
             glColor3fv(material->diffuse);
         }
         
@@ -1791,7 +1905,7 @@ GLubyte*
 glmReadPPM(const char* filename, int* width, int* height)
 {
     FILE* fp;
-    int i, w, h, d;
+    int i, w = 0, h = 0, d = 0;
     unsigned char* image;
     char head[70];          /* max line <= 70 in PPM (per spec). */
     
@@ -1803,16 +1917,23 @@ glmReadPPM(const char* filename, int* width, int* height)
     
     /* grab first two chars of the file and make sure that it has the
        correct magic cookie for a raw PPM file. */
-    fgets(head, 70, fp);
-    if (strncmp(head, "P6", 2)) {
+    if (!fgets(head, sizeof(head), fp)) {
+        fclose(fp);
+        return NULL;
+    }
+    if (strncmp(head, "P6", 2) != 0) {
         fprintf(stderr, "%s: Not a raw PPM file\n", filename);
+        fclose(fp);
         return NULL;
     }
     
     /* grab the three elements in the header (width, height, maxval). */
     i = 0;
     while(i < 3) {
-        fgets(head, 70, fp);
+        if (!fgets(head, sizeof(head), fp)) {
+            fclose(fp);
+            return NULL;
+        }
         if (head[0] == '#')     /* skip comments. */
             continue;
         if (i == 0)
@@ -1823,9 +1944,24 @@ glmReadPPM(const char* filename, int* width, int* height)
             i += sscanf(head, "%d", &d);
     }
     
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+        fprintf(stderr, "%s: Invalid PPM dimensions (%dx%d)\n", filename, w, h);
+        fclose(fp);
+        return NULL;
+    }
+
     /* grab all the image data in one fell swoop. */
-    image = (unsigned char*)malloc(sizeof(unsigned char)*w*h*3);
-    fread(image, sizeof(unsigned char), w*h*3, fp);
+    const size_t expectedBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 3;
+    image = (unsigned char*)malloc(sizeof(unsigned char) * expectedBytes); // NOLINT(clang-analyzer-optin.taint.TaintedAlloc)
+    if (!image) {
+        fclose(fp);
+        return NULL;
+    }
+    if (fread(image, sizeof(unsigned char), expectedBytes, fp) != expectedBytes) {
+        free(image);
+        fclose(fp);
+        return NULL;
+    }
     fclose(fp);
     
     *width = w;

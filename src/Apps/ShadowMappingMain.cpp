@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <stdlib.h>
 #include <string.h>
 #include <GL/glew.h>
@@ -23,7 +24,7 @@ extern "C" {
 }
 #endif
 
-enum 
+enum : std::uint8_t
 {
 	SHADOW_MAP_DEPTH = 0,
 	SHADOW_MAP_COLOR = 1,
@@ -40,7 +41,7 @@ enum
 	POSITION_MAP_COLOR = 12
 };
 
-enum
+enum : std::uint8_t
 {
 	SCENE_SHADER = 0,
 	SHADOW_MAPPING_SHADER = 1,
@@ -58,7 +59,7 @@ enum
 	PHONG_SHADING_SHADER = 13
 };
 
-enum
+enum : std::uint8_t
 {
 	SHADOW_FRAMEBUFFER = 0,
 	FILTER_X_FRAMEBUFFER = 1,
@@ -491,6 +492,8 @@ void keyboard(unsigned char key, int x, int y)
 	case 27:
 		exit(0);
 		break;
+	default:
+		break;
 	}
 
 }
@@ -638,6 +641,8 @@ void specialKeyboard(int key, int x, int y)
 		if(lightTranslationOn)
 			lightTranslationVector[2] -= 5 * vel;
 		break;
+	default:
+		break;
 	}
 
 }
@@ -669,6 +674,8 @@ void shadowFilteringMenu(int id) {
 		case 5:
 			resetShadowParams();
 			shadowParams.MSM = true;
+			break;
+		default:
 			break;
 	}
 
@@ -704,6 +711,8 @@ void shadowRevectorizationBasedFilteringMenu(int id) {
 			resetShadowParams();
 			shadowParams.EDTSM = true;
 			break;
+		default:
+			break;
 	}
 }
 
@@ -726,6 +735,8 @@ void transformationMenu(int id) {
 		case 3:
 			cameraOn = !cameraOn;
 			break;
+		default:
+			break;
 	}
 
 }
@@ -737,7 +748,7 @@ void otherFunctionsMenu(int id) {
 		case 0:
 			if(animationOn) {
 				stop = true;
-				std::cout << animation << std::endl;
+				std::cout << animation << '\n';
 			} else
 				animationOn = !animationOn;
 			break;
@@ -758,6 +769,8 @@ void otherFunctionsMenu(int id) {
 			printf("Global Translation: %f %f %f\n", translationVector[0], translationVector[1], translationVector[2]);
 			printf("Global Rotation: %f %f %f\n", rotationAngles[0], rotationAngles[1], rotationAngles[2]);
 			break;
+		default:
+			break;
 	}
 
 }
@@ -770,6 +783,8 @@ void mainMenu(int id) {
 			resetShadowParams();
 			shadowParams.naive = true;
 		break;
+		default:
+			break;
 	}
 
 }

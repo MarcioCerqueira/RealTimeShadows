@@ -5,11 +5,12 @@ set_target_properties(ValidateRenderTest PROPERTIES
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )
+rts_configure_static_analysis(ValidateRenderTest)
 
 target_include_directories(ValidateRenderTest PRIVATE ${OpenCV_INCLUDE_DIRS})
 
 target_compile_definitions(ValidateRenderTest PRIVATE
-    $<$<CXX_COMPILER_ID:MSVC>:NOMINMAX>
+    $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS NOMINMAX>
 )
 
 target_link_libraries(ValidateRenderTest PRIVATE ${OpenCV_LIBS})

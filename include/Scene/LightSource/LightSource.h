@@ -14,9 +14,9 @@ public:
 	glm::vec3 getAt() { return at; }
 	int getSize() { return size; }
 	
-	void setEye(glm::vec3 eye) { this->eye = eye; }
-	void setAt(glm::vec3 at) { this->at = at; }
-	void setUp(glm::vec3 up) { this->up = up; }
+	void setEye(const glm::vec3 &eye) { this->eye = eye; }
+	void setAt(const glm::vec3 &at) { this->at = at; }
+	void setUp(const glm::vec3 &up) { this->up = up; }
 	void setSize(int size) { this->size = size; }
 
 private:

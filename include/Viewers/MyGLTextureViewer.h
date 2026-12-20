@@ -34,7 +34,6 @@ public:
 
 private:
 	GLfloat lightModelView[16];
-	GLfloat lightProjection[16];
 	GLuint shaderProg;
 	GLuint vbo_cube_texcoords;
 	GLuint ibo_cube_elements;

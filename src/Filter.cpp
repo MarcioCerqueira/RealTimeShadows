@@ -2,9 +2,11 @@
 
 Filter::Filter() {
 
+	order = 0;
 	kernel = 0;
 	sigmaSpace = 0;
 	sigmaColor = 0;
+	iterations = 0;
 
 }
 
@@ -20,8 +22,8 @@ void Filter::buildGaussianKernel(int order) {
 		delete [] kernel;
 
 	this->order = order;
-	kernel = (float*)malloc(order * sizeof(float));
-	int *gaussianWeights = (int*)malloc(order * sizeof(int));
+	kernel = new float[order];
+	int *gaussianWeights = new int[order];
 	float norm = powf(2, order - 1);
 	int coef;
 	
@@ -49,11 +51,11 @@ void Filter::buildBilateralKernel(int order) {
 		delete [] kernel;
 
 	this->order = order;
-	kernel = (float*)malloc(order * sizeof(float));
+	kernel = new float[order];
 	int kernelCenter = order/2;
 
 	for(int i = 0; i <= kernelCenter; i++) {
-		kernel[kernelCenter - i] = kernel[kernelCenter + i] = 0.39894f * exp((-0.5f * i * i)/(sigmaSpace * sigmaSpace)) / sigmaSpace;
+		kernel[kernelCenter - i] = kernel[kernelCenter + i] = 0.39894f * expf((-0.5f * i * i)/(sigmaSpace * sigmaSpace)) / sigmaSpace;
 	}
 
 }

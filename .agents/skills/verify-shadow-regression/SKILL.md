@@ -1,20 +1,16 @@
 ---
 name: verify-shadow-regression
 description: >-
-  Builds the affected targets and runs only the existing CTest runtime
-  rendering tests impacted by the current changes, checking both visual quality
-  and permissive performance budgets without creating new automated tests. Use
-  whenever modifying files in src/, include/, Shaders/, Configs/, OBJ/, tests/,
-  or CMakeLists.txt.
+  Builds the affected targets, runs clang-tidy static analysis on impacted C++
+  targets, and runs only the existing CTest runtime rendering tests impacted by
+  the current changes, checking both visual quality and permissive performance
+  budgets without creating new automated tests. Use whenever modifying files in
+  src/, include/, Shaders/, Configs/, OBJ/, tests/, or CMakeLists.txt.
 ---
 
 # Verify Shadow Regression
 
-Always rebuild and run the **existing** CTest runtime rendering tests that could be impacted by your changes before finishing.
-
 **Do NOT run the entire 29-test suite on every change.** Use CTest `-R <regex>` or `-L <label>` filters to execute only the tests affected by the files modified in the branch (e.g., editing a PCSS shader only requires running `SoftShadowMapping_PCSS`). Reserve the full suite for broad changes to shared plumbing (`Viewers/`, `Shaders/Common/`, `Scene/`, `IO/`, `CMakeLists.txt`, or `tests/`).
-
-Do **not** create new automated tests unless the user explicitly asks for them — the user decides when new tests should be added.
 
 ## Visual & Performance Evaluation
 
@@ -70,6 +66,8 @@ Available CTest labels: `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `
    & $cmake --build build --config Release --parallel
    ```
 
+   *(When modifying shared headers in `include/`, perform a clean rebuild with `/t:Rebuild` or `--clean-first` so stale `.obj` files cannot cause ABI mismatches.)*
+
 3. Run **only the impacted tests** using `-R` or `-L`:
 
    ```powershell
@@ -97,10 +95,46 @@ ctest --test-dir build -R SoftShadowMapping_PCSS --output-on-failure --verbose
 
 *(On headless Linux environments without a display server, prefix `ctest` with `xvfb-run -a`.)*
 
+## Static Analysis (`clang-tidy`)
+
+After modifying C++ files in `src/`, `include/`, `tests/`, or `CMakeLists.txt`, run `clang-tidy` on the affected target(s)/file(s) to capture and fix defects (memory/lifetime bugs, null dereferences, uninitialized reads, unused code, performance issues, etc.). Configuration lives in `.clang-tidy` at the repository root and automatically excludes bundled `include/glm/` as well as system, vcpkg, and CUDA headers. CUDA `.cu` files (`src/EDT/`) are skipped.
+
+### Source-to-Target Mapping
+
+| Modified Path | Visual Studio Target (`.vcxproj`) |
+| --- | --- |
+| `src/Apps/ShadowVolumesMain.cpp`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h` | `build\ShadowVolumes.vcxproj` |
+| `src/Apps/ShadowMappingMain.cpp` | `build\ShadowMapping.vcxproj` |
+| `src/Apps/SoftShadowMappingMain.cpp` | `build\SoftShadowMapping.vcxproj` |
+| `tests/ValidateRenderTest.cpp` | `build\tests\ValidateRenderTest.vcxproj` |
+| Any other file in `src/` or `include/` (excluding `include/glm/` and `src/EDT/`) | `build\RealTimeShadowsCommon.vcxproj` *(plus affected app `.vcxproj` if a shared header changed)* |
+
+### Windows (Visual Studio 2022)
+
+Run `clang-tidy` on demand against an impacted target without reconfiguring:
+
+```powershell
+$msbuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
+& $msbuild build\ShadowVolumes.vcxproj /p:Configuration=Release /p:Platform=x64 "/t:SetBuildDefaultEnvironmentVariables;ClangTidy" /p:EnableClangTidyCodeAnalysis=true /nologo /v:minimal
+```
+
+*(Note the quotes around `"/t:SetBuildDefaultEnvironmentVariables;ClangTidy"` so PowerShell passes the semicolon to MSBuild and initializes the VC/SDK include environment. You can also pass `-DRTS_ENABLE_CLANG_TIDY=ON` during CMake configure to run `clang-tidy` automatically during builds.)*
+
+### Linux / macOS / Ninja
+
+Configure with `-DRTS_ENABLE_CLANG_TIDY=ON` and build the affected target, or run `clang-tidy` directly using the generated `build/compile_commands.json`:
+
+```bash
+clang-tidy -p build src/ShadowVolume.cpp
+```
+
+Fix all warnings introduced in modified code and any relevant high-signal findings in touched files, then re-run `clang-tidy` and the impacted CTest tests.
+
 ## Verification Checklist
 
 1. Verify the build exits with code `0` and all executed impacted CTest tests report `0 tests failed`.
-2. Confirm `ValidateRenderTest` prints both `PASS: Valid non-blank shadow render confirmed.` and `PASS: Performance within budget (...)` for every executed test.
-3. If shaders, lighting, or rendering logic changed, visually inspect the updated PNG(s) in `build/test_outputs/`.
-4. If `nvcc` (NVIDIA CUDA Toolkit) is not installed on the current machine, explicitly report that `ShadowMapping_*` and `SoftShadowMapping_*` tests were skipped instead of claiming all tests passed.
-5. Do not add new automated tests unless the user explicitly asks for them.
+2. If C++ files (`src/`, `include/`, `tests/`, or `CMakeLists.txt`) changed, confirm `clang-tidy` was run on the impacted C++ target(s)/file(s) and any newly introduced warnings were fixed.
+3. Confirm `ValidateRenderTest` prints both `PASS: Valid non-blank shadow render confirmed.` and `PASS: Performance within budget (...)` for every executed test.
+4. If shaders, lighting, or rendering logic changed, visually inspect the updated PNG(s) in `build/test_outputs/`.
+5. If `nvcc` (NVIDIA CUDA Toolkit) is not installed on the current machine, explicitly report that `ShadowMapping_*` and `SoftShadowMapping_*` tests were skipped instead of claiming all tests passed.
+6. Do not add new automated tests unless the user explicitly asks for them.

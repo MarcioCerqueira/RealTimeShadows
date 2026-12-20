@@ -9,7 +9,7 @@ class QuadTreeLightSource : public LightSource
 {
 public:
 	
-	QuadTreeLightSource(QuadTreeLightSource *lightSource, glm::vec3 referenceSampleEye, glm::vec3 referenceSampleAt);
+	QuadTreeLightSource(QuadTreeLightSource *lightSource, const glm::vec3 &referenceSampleEye, const glm::vec3 &referenceSampleAt);
 	QuadTreeLightSource(LightSource *lightSource);
 	~QuadTreeLightSource();
 	void buildFirstLevel();
@@ -22,7 +22,7 @@ public:
 	float getWeight() { return weight; }
 	bool hasAnyChildren() { return hasChildren; }
 	void subdivide();
-	void updateReferenceSamples(glm::vec3 referenceSampleEye, glm::vec3 referenceSampleAt);
+	void updateReferenceSamples(const glm::vec3 &referenceSampleEye, const glm::vec3 &referenceSampleAt);
 	
 private:
 

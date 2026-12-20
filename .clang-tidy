@@ -1,0 +1,29 @@
+---
+Checks: >
+  -*,
+  clang-diagnostic-*,
+  clang-analyzer-*,
+  -clang-analyzer-osx.*,
+  -clang-analyzer-fuchsia.*,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-reserved-identifier,
+  performance-*,
+  -performance-no-int-to-ptr,
+  misc-definitions-in-headers,
+  misc-redundant-expression,
+  misc-unconventional-assign-operator,
+  misc-uniqueptr-reset-release,
+  misc-unused-using-decls,
+  readability-duplicate-include,
+  readability-misleading-indentation
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*[/\\](include|src|tests)[/\\].*'
+ExcludeHeaderFilterRegex: '.*([/\\](glm|vcpkg_installed|build)[/\\]|Microsoft Visual Studio|Windows Kits|NVIDIA GPU Computing Toolkit|^/usr/|^/opt/|^/Library/).*'
+SystemHeaders: false
+FormatStyle: none
+...

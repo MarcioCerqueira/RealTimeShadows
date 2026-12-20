@@ -16,13 +16,16 @@ Mesh::Mesh()
 Mesh::Mesh(int numberOfPoints, int numberOfTriangles) 
 {
 	
-	pointCloud = (float*)malloc(numberOfPoints * 3 * sizeof(float));
-	normalVector = (float*)malloc(numberOfPoints * 3 * sizeof(float));
-	colors = (float*)malloc(numberOfPoints * 3 * sizeof(float));
-	indices = (int*)malloc(numberOfTriangles * 3 * sizeof(int));
+	pointCloud = new float[numberOfPoints * 3];
+	normalVector = new float[numberOfPoints * 3];
+	colors = new float[numberOfPoints * 3];
+	indices = new int[numberOfTriangles * 3];
+	textureCoords = NULL;
+	textures = NULL;
 	
 	pointCloudSize = numberOfPoints * 3;
 	indicesSize = numberOfTriangles * 3;
+	textureCoordsSize = 0;
 	colorsSize = numberOfPoints * 3;
 
 	isTextureFromImage = false;
@@ -55,12 +58,12 @@ void Mesh::addObject(Mesh *mesh)
 		numberOfTextures = mesh->getNumberOfTextures();
 		colorsSize = mesh->getColorsSize();
 
-		pointCloud = (float*)malloc(pointCloudSize * sizeof(float));
-		normalVector = (float*)malloc(pointCloudSize * sizeof(float));
-		textureCoords = (float*)malloc(textureCoordsSize * sizeof(float));
-		colors = (float*)malloc(colorsSize * sizeof(float));
-		indices = (int*)malloc(indicesSize * sizeof(int));
-		textures = (Image**)malloc(numberOfTextures * sizeof(Image));
+		pointCloud = new float[pointCloudSize];
+		normalVector = new float[pointCloudSize];
+		textureCoords = new float[textureCoordsSize];
+		colors = new float[colorsSize];
+		indices = new int[indicesSize];
+		textures = new Image*[numberOfTextures];
 
 		for(int point = 0; point < pointCloudSize; point++)
 			pointCloud[point] = mesh->getPointCloud()[point];
@@ -92,12 +95,12 @@ void Mesh::addObject(Mesh *mesh)
 		int prevIndicesSize = indicesSize;
 		int prevNumberOfTextures = numberOfTextures;
 
-		float *prevPointCloud = (float*)malloc(pointCloudSize * sizeof(float));
-		float *prevNormalVector = (float*)malloc(pointCloudSize * sizeof(float));
-		float *prevTextureCoords = (float*)malloc(textureCoordsSize * sizeof(float));
-		float *prevColors = (float*)malloc(colorsSize * sizeof(float));
-		int *prevIndices = (int*)malloc(indicesSize * sizeof(int));
-		Image **prevTextures = (Image**)malloc(numberOfTextures * sizeof(Image));
+		float *prevPointCloud = new float[pointCloudSize];
+		float *prevNormalVector = new float[pointCloudSize];
+		float *prevTextureCoords = new float[textureCoordsSize];
+		float *prevColors = new float[colorsSize];
+		int *prevIndices = new int[indicesSize];
+		Image **prevTextures = new Image*[numberOfTextures];
 
 		for(int point = 0; point < pointCloudSize; point++)
 			prevPointCloud[point] = pointCloud[point];
@@ -124,6 +127,8 @@ void Mesh::addObject(Mesh *mesh)
 		delete [] textureCoords;
 		delete [] colors;
 		delete [] indices;
+		for(int tex = 0; tex < prevNumberOfTextures; tex++)
+			delete textures[tex];
 		delete [] textures;
 
 		pointCloudSize = prevPointCloudSize + mesh->getPointCloudSize();
@@ -132,12 +137,12 @@ void Mesh::addObject(Mesh *mesh)
 		indicesSize = prevIndicesSize + mesh->getIndicesSize();
 		numberOfTextures = prevNumberOfTextures + mesh->getNumberOfTextures();
 
-		pointCloud = (float*)malloc(pointCloudSize * sizeof(float));
-		normalVector = (float*)malloc(pointCloudSize * sizeof(float));
-		textureCoords = (float*)malloc(textureCoordsSize * sizeof(float));
-		colors = (float*)malloc(colorsSize * sizeof(float));
-		indices = (int*)malloc(indicesSize * sizeof(int));
-		textures = (Image**)malloc(numberOfTextures * sizeof(Image));
+		pointCloud = new float[pointCloudSize];
+		normalVector = new float[pointCloudSize];
+		textureCoords = new float[textureCoordsSize];
+		colors = new float[colorsSize];
+		indices = new int[indicesSize];
+		textures = new Image*[numberOfTextures];
 
 		for(int point = 0; point < prevPointCloudSize; point++)
 			pointCloud[point] = prevPointCloud[point];
@@ -186,6 +191,8 @@ void Mesh::addObject(Mesh *mesh)
 		delete [] prevIndices;
 		delete [] prevTextureCoords;
 		delete [] prevColors;
+		for(int tex = 0; tex < prevNumberOfTextures; tex++)
+			delete prevTextures[tex];
 		delete [] prevTextures;
 
 	}
@@ -196,7 +203,7 @@ void Mesh::computeNormals()
 {
 
 	if(normalVector == NULL)
-		normalVector = (float*)malloc(pointCloudSize * sizeof(float));
+		normalVector = new float[pointCloudSize];
 
 	std::vector <int> nb_seen;
 	nb_seen.resize(pointCloudSize/3);
@@ -243,8 +250,11 @@ void Mesh::computeCentroid(float *centroid)
 		for(int axis = 0; axis < 3; axis++)
 			centroid[axis] += pointCloud[point * 3 + axis];
 
-	for(int axis = 0; axis < 3; axis++)
-		centroid[axis] /= pointCloudSize/3;
+	const int numPoints = pointCloudSize / 3;
+	if(numPoints > 0) {
+		for(int axis = 0; axis < 3; axis++)
+			centroid[axis] /= static_cast<float>(numPoints);
+	}
 
 }
 
@@ -257,10 +267,10 @@ void Mesh::loadOBJFile(const char *filename)
 	indicesSize = model->numtriangles * 3;
 	textureCoordsSize = model->numvertices * 3; //we use the last coordinate to select the proper texture for rendering
 	
-	pointCloud = (float*)malloc(pointCloudSize * sizeof(float));
-	if(model->numnormals > 0) normalVector = (float*)malloc(pointCloudSize * sizeof(float));
-	indices = (int*)malloc(indicesSize * sizeof(int));
-	textureCoords = (float*)malloc(textureCoordsSize * sizeof(float));
+	pointCloud = new float[pointCloudSize];
+	if(model->numnormals > 0) normalVector = new float[pointCloudSize];
+	indices = new int[indicesSize];
+	textureCoords = new float[textureCoordsSize];
 
 	for(int point = 0; point < pointCloudSize/3; point++) {
 		
@@ -308,13 +318,13 @@ void Mesh::loadOBJFile(const char *filename)
 
 	}
 
-	delete model;
+	glmDelete(model);
 
 }
 
 void Mesh::loadTexture(const char *filename, int ID) {
 
-	textures = (Image**)malloc(sizeof(Image));
+	textures = new Image*[1];
 	textures[0] = new Image(filename);
 	numberOfTextures++;
 	isTextureFromImage = true;
@@ -341,20 +351,27 @@ void Mesh::loadColorFromOBJFile(const char *filename) {
 
 	//Reading the OBJ file
 	colorsSize = pointCloudSize;
-	colors = (float*)malloc(colorsSize * sizeof(float));
+	colors = new float[colorsSize];
 	int numvertices = 0;
 
-	while(fscanf(file, "%s", buf) != EOF) {
+	while(fscanf(file, "%127s", buf) == 1) {
 		switch(buf[0]) {
 			case 'v': 
 				switch(buf[1]) {
 					case '\0':   
-						fscanf(file, "%f %f %f %f %f %f", &temp[0], &temp[1], &temp[2], 
-						&colors[numvertices * 3 + 0], &colors[numvertices * 3 + 1], &colors[numvertices * 3 + 2]);
-					numvertices++;
-					break;
+						if(fscanf(file, "%f %f %f %f %f %f", &temp[0], &temp[1], &temp[2], 
+						&colors[numvertices * 3 + 0], &colors[numvertices * 3 + 1], &colors[numvertices * 3 + 2]) != 6) {
+							fclose(file);
+							return;
+						}
+						numvertices++;
+						break;
+					default:
+						break;
 				}
-			break;
+				break;
+			default:
+				break;
 		}
 	}
 
@@ -365,7 +382,7 @@ void Mesh::loadColorFromOBJFile(const char *filename) {
 void Mesh::setBaseColor(float r, float g, float b) {
 
 	colorsSize = pointCloudSize;
-	colors = (float*)malloc(colorsSize * sizeof(float));
+	colors = new float[colorsSize];
 
 	for(int color = 0; color < colorsSize/3; color++) {
 		colors[color * 3 + 0] = r;

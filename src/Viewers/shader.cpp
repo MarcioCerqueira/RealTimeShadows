@@ -3,24 +3,6 @@
 // ***********************************************************************
 // ***********************************************************************
 //
-// Get the location of a uniform variable
-//
-static GLint getUniLoc(GLuint program, const GLchar *name) {
-	
-    GLint loc;
-
-    loc = glGetUniformLocation(program, name);
-
-    if (loc == -1)
-        printf("No such uniform named \"%s\"\n", name);
-
-    printOpenGLError();  // Check for OpenGL errors
-    return loc;
-}
-
-// ***********************************************************************
-// ***********************************************************************
-//
 // Print out the information log for a shader object
 //
 static void printShaderInfoLog(GLuint shader) {
@@ -206,7 +188,7 @@ static int readShader(const char *fileName, EShaderType shaderType, char *shader
 
 int readShaderSource(const char *fileName, GLchar **vertexShader, GLchar **fragmentShader) {
 	
-    int vSize, gSize, fSize;
+    int vSize, fSize;
 
     //
     // Allocate memory to hold the source of our shaders.

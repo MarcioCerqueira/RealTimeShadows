@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include "Scene/LightSource/QuadTreeLightSource.h"
 
-QuadTreeLightSource::QuadTreeLightSource(QuadTreeLightSource *lightSource, glm::vec3 referenceSampleEye, glm::vec3 referenceSampleAt) {
+QuadTreeLightSource::QuadTreeLightSource(QuadTreeLightSource *lightSource, const glm::vec3 &referenceSampleEye, const glm::vec3 &referenceSampleAt) {
 
 	LightSource::setUp(((LightSource*)lightSource)->getUp());
 	LightSource::setSize(((LightSource*)lightSource)->getSize());
@@ -114,7 +114,7 @@ glm::vec3 QuadTreeLightSource::computeReferenceSamples(glm::vec3 sample, int sam
 
 }
 
-void QuadTreeLightSource::updateReferenceSamples(glm::vec3 referenceSampleEye, glm::vec3 referenceSampleAt) {
+void QuadTreeLightSource::updateReferenceSamples(const glm::vec3 &referenceSampleEye, const glm::vec3 &referenceSampleAt) {
 
 	this->referenceSampleEye = referenceSampleEye;
 	this->referenceSampleAt = referenceSampleAt;

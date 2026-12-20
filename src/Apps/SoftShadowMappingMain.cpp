@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +29,7 @@ extern "C" {
 }
 #endif
 
-enum 
+enum : std::uint8_t
 {
 	SHADOW_MAP_DEPTH = 0,
 	SHADOW_MAP_COLOR = 1,
@@ -58,7 +59,7 @@ enum
 	CUDA_POSITION_MAP_COLOR = 25
 };
 
-enum
+enum : std::uint8_t
 {
 	SCENE_SHADER = 0,
 	CLEAR_IMAGE_SHADER = 1,
@@ -90,7 +91,7 @@ enum
 	REVECTORIZATION_BASED_ACCURATE_SOFT_SHADOW_SHADER = 27
 };
 
-enum
+enum : std::uint8_t
 {
 	SHADOW_FRAMEBUFFER = 0,
 	TEMP_SHADOW_FRAMEBUFFER = 1,
@@ -1173,13 +1174,15 @@ void keyboard(unsigned char key, int x, int y)
 		shadowParams.SAT = !shadowParams.SAT;
 		break;
 	case 'k':
-		std::cout << shadowParams.kernelSize << std::endl;
+		std::cout << shadowParams.kernelSize << '\n';
 		break;
 	case 'b':
-		std::cout << shadowParams.blockerSearchSize << std::endl;
+		std::cout << shadowParams.blockerSearchSize << '\n';
 		break;
 	case 'q':
-		std::cout << quadTreeShadowMapSamples << std::endl;
+		std::cout << quadTreeShadowMapSamples << '\n';
+		break;
+	default:
 		break;
 	}
 
@@ -1324,6 +1327,8 @@ void specialKeyboard(int key, int x, int y)
 		if(lightTranslationOn)
 			lightTranslationVector[2] -= 5 * vel;
 		break;
+	default:
+		break;
 	}
 
 }
@@ -1373,6 +1378,8 @@ void transformationMenu(int id) {
 		case 3:
 			cameraOn = !cameraOn;
 			break;
+		default:
+			break;
 	}
 
 }
@@ -1403,6 +1410,8 @@ void otherFunctionsMenu(int id) {
 			printf("Global Translation: %f %f %f\n", translationVector[0], translationVector[1], translationVector[2]);
 			printf("Global Rotation: %f %f %f\n", rotationAngles[0], rotationAngles[1], rotationAngles[2]);
 			break;
+		default:
+			break;
 	}
 
 }
@@ -1429,6 +1438,8 @@ void accurateSoftShadowMenu(int id) {
 		break;
 	case 3:
 		shadowParams.adaptiveSamplingLowerAccuracy = true;
+		break;
+	default:
 		break;
 	}
 
@@ -1472,6 +1483,8 @@ void plausibleSoftShadowMenu(int id) {
 		shadowParams.useHierarchicalShadowMap = false;
 		shadowParams.kernelSize = 15;
 		break;
+	default:
+		break;
 	}
 }
 
@@ -1501,6 +1514,8 @@ void screenSpaceSoftShadowMenu(int id) {
 		resetShadowParameters();
 		shadowParams.SSEDTSSM = true;
 		break;
+	default:
+		break;
 	}
 }
 
@@ -1512,6 +1527,8 @@ void softShadowParametersMenu(int id) {
 		break;
 	case 1:
 		changeBlockerSearchSizeOn = !changeBlockerSearchSizeOn;
+		break;
+	default:
 		break;
 	}
 		

@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,10 +19,10 @@
 //
 // Shader types
 //
-typedef enum {
+enum EShaderType : std::uint8_t {
     EVertexShader,
-    EFragmentShader,
-} EShaderType;
+    EFragmentShader
+};
 
 
 int printOglError(const char *file, int line);

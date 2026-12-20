@@ -1,6 +1,8 @@
 #ifndef APP_UTILS_H
 #define APP_UTILS_H
 
+#include <cstdint>
+
 struct AppOptions {
 	const char *configFile = nullptr;
 	const char *outputImagePath = nullptr;
@@ -19,7 +21,7 @@ struct OffscreenTarget {
 	int height = 0;
 };
 
-enum class FrameCaptureResult {
+enum class FrameCaptureResult : std::uint8_t {
 	Continue,
 	Captured,
 	Failed
