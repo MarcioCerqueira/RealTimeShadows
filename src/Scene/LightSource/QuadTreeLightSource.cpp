@@ -1,13 +1,27 @@
 #include "Scene/LightSource/QuadTreeLightSource.h"
 
-#include <cmath>
+namespace {
+
+constexpr int powerOfTwo(int exponent) noexcept {
+    if (exponent <= 0) {
+        return 1;
+    }
+    return 1 << exponent;
+}
+
+constexpr float computeLevelWeight(int level) noexcept {
+    const float side = static_cast<float>(powerOfTwo(level)) + 1.0f;
+    return 1.0f / (side * side);
+}
+
+} // namespace
 
 QuadTreeLightSource::QuadTreeLightSource(const QuadTreeLightSource &parent, const glm::vec3 &referenceSampleEye,
                                          const glm::vec3 &referenceSampleAt)
     : referenceSampleEye(referenceSampleEye), referenceSampleAt(referenceSampleAt), level(parent.getLevel() + 1) {
     setUp(parent.getUp());
     setSize(parent.getSize());
-    weight = 1.0f / std::pow(std::pow(2.0f, static_cast<float>(level)) + 1.0f, 2.0f);
+    weight = computeLevelWeight(level);
     configureLeafNodes();
 }
 
@@ -44,7 +58,7 @@ void QuadTreeLightSource::subdivide() {
     for (size_t node = 0; node < nodes.size(); node++) {
         const glm::vec3 childNodeEye = computeReferenceSamples(referenceSampleEye, static_cast<int>(node));
         const glm::vec3 childNodeAt = computeReferenceSamples(referenceSampleAt, static_cast<int>(node));
-        nodes[node].reset(new QuadTreeLightSource(*this, childNodeEye, childNodeAt));
+        nodes[node] = std::make_unique<QuadTreeLightSource>(*this, childNodeEye, childNodeAt);
     }
 
     hasChildren = true;
@@ -59,7 +73,7 @@ glm::vec3 QuadTreeLightSource::getAt(int sampleIndex) const {
 }
 
 glm::vec3 QuadTreeLightSource::computeUniformSamples(glm::vec3 sample, int sampleIndex) const {
-    const int div = static_cast<int>(std::pow(2.0f, static_cast<float>(level + 1)));
+    const int div = powerOfTwo(level + 1);
     const float step = static_cast<float>(getSize()) / static_cast<float>(div);
     const int col = sampleIndex % 2;
     const int row = sampleIndex / 2;
@@ -71,7 +85,7 @@ glm::vec3 QuadTreeLightSource::computeUniformSamples(glm::vec3 sample, int sampl
 }
 
 glm::vec3 QuadTreeLightSource::computeReferenceSamples(glm::vec3 sample, int sampleIndex) const {
-    const int div = static_cast<int>(std::pow(2.0f, static_cast<float>(level + 2)));
+    const int div = powerOfTwo(level + 2);
     const float step = static_cast<float>(getSize()) / static_cast<float>(div);
     const int col = sampleIndex % 2;
     const int row = sampleIndex / 2;

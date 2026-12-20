@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 #include "glm/gtc/matrix_transform.hpp"
@@ -20,18 +21,19 @@ void Mesh::addObject(const Mesh &mesh) {
     }
 
     const int vertexOffset = static_cast<int>(pointCloud.size() / 3);
+    auto appendAll = [](auto &dst, const auto &src) { dst.insert(dst.end(), std::cbegin(src), std::cend(src)); };
 
-    pointCloud.insert(pointCloud.end(), mesh.pointCloud.begin(), mesh.pointCloud.end());
-    normalVector.insert(normalVector.end(), mesh.normalVector.begin(), mesh.normalVector.end());
-    textureCoords.insert(textureCoords.end(), mesh.textureCoords.begin(), mesh.textureCoords.end());
-    colors.insert(colors.end(), mesh.colors.begin(), mesh.colors.end());
+    appendAll(pointCloud, mesh.pointCloud);
+    appendAll(normalVector, mesh.normalVector);
+    appendAll(textureCoords, mesh.textureCoords);
+    appendAll(colors, mesh.colors);
 
     indices.reserve(indices.size() + mesh.indices.size());
     for (int idx : mesh.indices) {
         indices.push_back(idx + vertexOffset);
     }
 
-    textures.insert(textures.end(), mesh.textures.begin(), mesh.textures.end());
+    appendAll(textures, mesh.textures);
 }
 
 void Mesh::computeNormals() {
@@ -102,7 +104,7 @@ void Mesh::loadOBJFile(const std::string &filename) {
     normalVector.assign(pointCloud.size(), 0.0f);
     if (!model.normals.empty()) {
         const size_t copyCount = std::min(pointCloud.size(), model.normals.size());
-        std::copy_n(model.normals.begin(), copyCount, normalVector.begin());
+        std::copy_n(std::cbegin(model.normals), copyCount, std::begin(normalVector));
     }
 
     indices.resize(numTriangles * 3);
@@ -208,21 +210,18 @@ void Mesh::rotate(float x, float y, float z) {
     glm::mat4 rotationMatrix = glm::rotate(x, glm::vec3(1.0f, 0.0f, 0.0f));
     rotationMatrix *= glm::rotate(y, glm::vec3(0.0f, 1.0f, 0.0f));
     rotationMatrix *= glm::rotate(z, glm::vec3(0.0f, 0.0f, 1.0f));
-    const glm::mat3 rot(rotationMatrix);
+    auto rotateTuple = [rot = glm::mat3(rotationMatrix)](std::vector<float> &buffer, size_t offset) {
+        const glm::vec3 v = rot * glm::vec3(buffer[offset + 0], buffer[offset + 1], buffer[offset + 2]);
+        buffer[offset + 0] = v.x;
+        buffer[offset + 1] = v.y;
+        buffer[offset + 2] = v.z;
+    };
 
     const bool hasNormals = normalVector.size() >= pointCloud.size();
     for (size_t point = 0; point + 2 < pointCloud.size(); point += 3) {
-        const glm::vec3 p = rot * glm::vec3(pointCloud[point + 0], pointCloud[point + 1], pointCloud[point + 2]);
-        pointCloud[point + 0] = p.x;
-        pointCloud[point + 1] = p.y;
-        pointCloud[point + 2] = p.z;
-
+        rotateTuple(pointCloud, point);
         if (hasNormals) {
-            const glm::vec3 n =
-                rot * glm::vec3(normalVector[point + 0], normalVector[point + 1], normalVector[point + 2]);
-            normalVector[point + 0] = n.x;
-            normalVector[point + 1] = n.y;
-            normalVector[point + 2] = n.z;
+            rotateTuple(normalVector, point);
         }
     }
 }

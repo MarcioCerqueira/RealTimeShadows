@@ -1,6 +1,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -74,6 +75,14 @@ void activateSoftShadow(SoftShadowTechnique technique) {
     g_activeCategory = ShadowCategory::SoftShadowMapping;
 }
 
+template <typename Technique> struct TechniqueEntry {
+    const char *name = nullptr;
+    Technique technique{};
+    bool requiresCuda = false;
+};
+
+enum class TechniqueLookupResult : std::uint8_t { NotFound, Activated, Unavailable };
+
 bool selectTechniqueByName(const std::string &name) {
     if (name.empty()) {
         activateHardShadow(HardShadowTechnique::TraditionalSM);
@@ -86,83 +95,69 @@ bool selectTechniqueByName(const std::string &name) {
         return true;
     }
 
-    // Hard shadow mapping
-    struct HardEntry {
-        const char *name;
-        HardShadowTechnique technique;
-        bool requiresCuda;
+    const auto tryActivateFromTable = [&](const auto &table, const auto &activate) -> TechniqueLookupResult {
+        for (const auto &entry : table) {
+            if (equalsIgnoreCase(name, entry.name)) {
+                if (entry.requiresCuda) {
+#ifdef RTS_HAS_CUDA
+                    activate(entry.technique);
+                    return TechniqueLookupResult::Activated;
+#else
+                    std::cerr << "ERROR: Technique " << std::quoted(name)
+                              << " requires CUDA Toolkit (build with nvcc enabled).\n";
+                    return TechniqueLookupResult::Unavailable;
+#endif
+                }
+                activate(entry.technique);
+                return TechniqueLookupResult::Activated;
+            }
+        }
+        return TechniqueLookupResult::NotFound;
     };
-    const std::array<HardEntry, 13> hardTechniques = {{
-        {"TraditionalSM", HardShadowTechnique::TraditionalSM, false},
-        {"BilinearPCF", HardShadowTechnique::BilinearPCF, false},
-        {"TricubicPCF", HardShadowTechnique::TricubicPCF, false},
-        {"VSM", HardShadowTechnique::VSM, false},
-        {"ESM", HardShadowTechnique::ESM, false},
-        {"EVSM", HardShadowTechnique::EVSM, false},
-        {"MSM", HardShadowTechnique::MSM, false},
-        {"ConservativeSMSR", HardShadowTechnique::ConservativeSMSR, false},
-        {"NonConservativeSMSR", HardShadowTechnique::NonConservativeSMSR, false},
-        {"RSMSS", HardShadowTechnique::RSMSS, false},
-        {"RPCFPlusSMSR", HardShadowTechnique::RPCFPlusSMSR, false},
-        {"RPCFPlusRSMSS", HardShadowTechnique::RPCFPlusRSMSS, false},
+
+    constexpr std::array<TechniqueEntry<HardShadowTechnique>, 13> hardTechniques = {{
+        {"TraditionalSM", HardShadowTechnique::TraditionalSM},
+        {"BilinearPCF", HardShadowTechnique::BilinearPCF},
+        {"TricubicPCF", HardShadowTechnique::TricubicPCF},
+        {"VSM", HardShadowTechnique::VSM},
+        {"ESM", HardShadowTechnique::ESM},
+        {"EVSM", HardShadowTechnique::EVSM},
+        {"MSM", HardShadowTechnique::MSM},
+        {"ConservativeSMSR", HardShadowTechnique::ConservativeSMSR},
+        {"NonConservativeSMSR", HardShadowTechnique::NonConservativeSMSR},
+        {"RSMSS", HardShadowTechnique::RSMSS},
+        {"RPCFPlusSMSR", HardShadowTechnique::RPCFPlusSMSR},
+        {"RPCFPlusRSMSS", HardShadowTechnique::RPCFPlusRSMSS},
         {"EDTSM", HardShadowTechnique::EDTSM, true},
     }};
-    for (const auto &entry : hardTechniques) {
-        if (equalsIgnoreCase(name, entry.name)) {
-            if (entry.requiresCuda) {
-#ifdef RTS_HAS_CUDA
-                activateHardShadow(entry.technique);
-                return true;
-#else
-                std::cerr << "ERROR: Technique \"" << name << "\" requires CUDA Toolkit (build with nvcc enabled).\n";
-                return false;
-#endif
-            }
-            activateHardShadow(entry.technique);
-            return true;
-        }
+    const TechniqueLookupResult hardResult = tryActivateFromTable(hardTechniques, activateHardShadow);
+    if (hardResult != TechniqueLookupResult::NotFound) {
+        return hardResult == TechniqueLookupResult::Activated;
     }
 
-    // Soft shadow mapping
-    struct SoftEntry {
-        const char *name;
-        SoftShadowTechnique technique;
-        bool requiresCuda;
-    };
-    const std::array<SoftEntry, 15> softTechniques = {{
-        {"PCSS", SoftShadowTechnique::PCSS, false},
-        {"SAVSM", SoftShadowTechnique::SAVSM, false},
-        {"VSSM", SoftShadowTechnique::VSSM, false},
-        {"ESSM", SoftShadowTechnique::ESSM, false},
-        {"MSSM", SoftShadowTechnique::MSSM, false},
-        {"RBSSM", SoftShadowTechnique::RBSSM, false},
+    constexpr std::array<TechniqueEntry<SoftShadowTechnique>, 15> softTechniques = {{
+        {"PCSS", SoftShadowTechnique::PCSS},
+        {"SAVSM", SoftShadowTechnique::SAVSM},
+        {"VSSM", SoftShadowTechnique::VSSM},
+        {"ESSM", SoftShadowTechnique::ESSM},
+        {"MSSM", SoftShadowTechnique::MSSM},
+        {"RBSSM", SoftShadowTechnique::RBSSM},
         {"EDTSSM", SoftShadowTechnique::EDTSSM, true},
-        {"SSPCSS", SoftShadowTechnique::SSPCSS, false},
-        {"SSABSS", SoftShadowTechnique::SSABSS, false},
-        {"SSSM", SoftShadowTechnique::SSSM, false},
-        {"SSRBSSM", SoftShadowTechnique::SSRBSSM, false},
+        {"SSPCSS", SoftShadowTechnique::SSPCSS},
+        {"SSABSS", SoftShadowTechnique::SSABSS},
+        {"SSSM", SoftShadowTechnique::SSSM},
+        {"SSRBSSM", SoftShadowTechnique::SSRBSSM},
         {"SSEDTSSM", SoftShadowTechnique::SSEDTSSM, true},
-        {"MonteCarlo", SoftShadowTechnique::MonteCarlo, false},
-        {"AdaptiveSampling", SoftShadowTechnique::AdaptiveSampling, false},
-        {"RBAdaptiveSampling", SoftShadowTechnique::RBAdaptiveSampling, false},
+        {"MonteCarlo", SoftShadowTechnique::MonteCarlo},
+        {"AdaptiveSampling", SoftShadowTechnique::AdaptiveSampling},
+        {"RBAdaptiveSampling", SoftShadowTechnique::RBAdaptiveSampling},
     }};
-    for (const auto &entry : softTechniques) {
-        if (equalsIgnoreCase(name, entry.name)) {
-            if (entry.requiresCuda) {
-#ifdef RTS_HAS_CUDA
-                activateSoftShadow(entry.technique);
-                return true;
-#else
-                std::cerr << "ERROR: Technique \"" << name << "\" requires CUDA Toolkit (build with nvcc enabled).\n";
-                return false;
-#endif
-            }
-            activateSoftShadow(entry.technique);
-            return true;
-        }
+    const TechniqueLookupResult softResult = tryActivateFromTable(softTechniques, activateSoftShadow);
+    if (softResult != TechniqueLookupResult::NotFound) {
+        return softResult == TechniqueLookupResult::Activated;
     }
 
-    std::cerr << "ERROR: Unknown technique \"" << name << "\".\n";
+    std::cerr << "ERROR: Unknown technique " << std::quoted(name) << ".\n";
     printValidTechniques();
     return false;
 }
@@ -252,7 +247,15 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
 
 void specialKeyboard(int key, int /*x*/, int /*y*/) {
     const float vel = static_cast<float>(g_ctx.vel);
-    float savedZ = 0.0f;
+    auto rotateCamera = [vel](float sign, const glm::vec3 &axis, bool preserveZ) {
+        const float savedZ = g_ctx.cameraAt[2];
+        const glm::mat3 rot(glm::rotate(sign * 5.0f * vel, axis));
+        g_ctx.cameraAt = rot * g_ctx.cameraAt;
+        if (preserveZ) {
+            g_ctx.cameraAt[2] = savedZ;
+        }
+        g_ctx.cameraUp = rot * glm::vec3(0.0f, 1.0f, 0.0f);
+    };
     switch (key) {
     case GLUT_KEY_UP:
         if (g_cameraOn) {
@@ -261,11 +264,7 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
                 g_ctx.cameraAt[1] += vel;
             }
             if (g_rotationOn) {
-                savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * g_ctx.cameraAt;
-                g_ctx.cameraAt[2] = savedZ;
-                g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                rotateCamera(1.0f, glm::vec3(1.0f, 0.0f, 0.0f), true);
             }
         } else {
             if (g_translationOn) {
@@ -302,11 +301,7 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
                 g_ctx.cameraAt[1] -= vel;
             }
             if (g_rotationOn) {
-                savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt = glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * g_ctx.cameraAt;
-                g_ctx.cameraAt[2] = savedZ;
-                g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(1.0f, 0.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                rotateCamera(-1.0f, glm::vec3(1.0f, 0.0f, 0.0f), true);
             }
         } else {
             if (g_translationOn) {
@@ -343,11 +338,7 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
                 g_ctx.cameraAt[0] -= vel;
             }
             if (g_rotationOn) {
-                savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt = glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * g_ctx.cameraAt;
-                g_ctx.cameraAt[2] = savedZ;
-                g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                rotateCamera(-1.0f, glm::vec3(0.0f, 1.0f, 0.0f), true);
             }
         } else {
             if (g_translationOn) {
@@ -368,11 +359,7 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
                 g_ctx.cameraAt[0] += vel;
             }
             if (g_rotationOn) {
-                savedZ = g_ctx.cameraAt[2];
-                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * g_ctx.cameraAt;
-                g_ctx.cameraAt[2] = savedZ;
-                g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 1.0f, 0.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                rotateCamera(1.0f, glm::vec3(0.0f, 1.0f, 0.0f), true);
             }
         } else {
             if (g_translationOn) {
@@ -393,9 +380,7 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
                 g_ctx.cameraAt[2] += vel;
             }
             if (g_rotationOn) {
-                g_ctx.cameraAt = glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * g_ctx.cameraAt;
-                g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                rotateCamera(1.0f, glm::vec3(0.0f, 0.0f, 1.0f), false);
             }
         } else {
             if (g_translationOn) {
@@ -416,9 +401,7 @@ void specialKeyboard(int key, int /*x*/, int /*y*/) {
                 g_ctx.cameraAt[2] -= vel;
             }
             if (g_rotationOn) {
-                g_ctx.cameraAt = glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * g_ctx.cameraAt;
-                g_ctx.cameraUp =
-                    glm::mat3(glm::rotate(-5.0f * vel, glm::vec3(0.0f, 0.0f, 1.0f))) * glm::vec3(0.0f, 1.0f, 0.0f);
+                rotateCamera(-1.0f, glm::vec3(0.0f, 0.0f, 1.0f), false);
             }
         } else {
             if (g_translationOn) {

@@ -1,5 +1,6 @@
 #include "Apps/ShadowVolumesRenderer.h"
 
+#include <utility>
 #include "Viewers/shader.h"
 
 void ShadowVolumesRenderer::ensureInitialized(AppContext &ctx) {
@@ -8,7 +9,7 @@ void ShadowVolumesRenderer::ensureInitialized(AppContext &ctx) {
     }
 
     glGenBuffers(static_cast<GLsizei>(shadowVolumeVBO.size()), shadowVolumeVBO.data());
-    shadowVolume.reset(new ShadowVolume(100));
+    shadowVolume = std::make_unique<ShadowVolume>(100);
     shadowVolume->build(*ctx.scene, ctx.computeLightPosition());
     phongShader = loadShaderProgram("Shaders/ShadowVolumes/Phong");
     initialized = true;
@@ -96,16 +97,12 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
 }
 
 void ShadowVolumesRenderer::cleanup() {
-    if (initialized) {
-        if (phongShader != 0) {
-            glDeleteProgram(phongShader);
-            phongShader = 0;
-        }
+    if (std::exchange(initialized, false)) {
+        deleteShaderProgram(phongShader);
         if (shadowVolumeVBO[0] != 0) {
             glDeleteBuffers(static_cast<GLsizei>(shadowVolumeVBO.size()), shadowVolumeVBO.data());
             shadowVolumeVBO.fill(0);
         }
         shadowVolume.reset();
-        initialized = false;
     }
 }

@@ -46,6 +46,8 @@ DAMAGE.
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
+#include <utility>
 
 #include "EDT/pba2D.h"
 
@@ -140,25 +142,16 @@ void pba2DInitialization(int textureWidth, int textureHeight) {
 //
 ///////////////////////////////////////////////////////////////////////////
 void pba2DDeinitialization() {
-    if (pbaTexObj0) {
-        cudaDestroyTextureObject(pbaTexObj0);
-        pbaTexObj0 = 0;
-    }
-    if (pbaTexObj1) {
-        cudaDestroyTextureObject(pbaTexObj1);
-        pbaTexObj1 = 0;
-    }
-    if (pbaTexObjTransposed) {
-        cudaDestroyTextureObject(pbaTexObjTransposed);
-        pbaTexObjTransposed = 0;
+    for (cudaTextureObject_t *texObj : {&pbaTexObj0, &pbaTexObj1, &pbaTexObjTransposed}) {
+        if (*texObj) {
+            cudaDestroyTextureObject(std::exchange(*texObj, 0));
+        }
     }
     cudaFree(pbaTextures[0]);
     cudaFree(pbaTextures[1]);
     pbaTextures.fill(nullptr);
-    cudaFree(pbaTransposed);
-    pbaTransposed = nullptr;
-    cudaFree(GPUNormalizedEDTImage);
-    GPUNormalizedEDTImage = nullptr;
+    cudaFree(std::exchange(pbaTransposed, nullptr));
+    cudaFree(std::exchange(GPUNormalizedEDTImage, nullptr));
 }
 
 // Copy input to GPU
@@ -288,13 +281,10 @@ void pbaCudaBindTexture(cudaGraphicsResource_t *resource) {
 }
 
 void pbaCudaUnbindTexture(cudaGraphicsResource_t *resource) {
-    if (pbaTexImage) {
-        cudaDestroyTextureObject(pbaTexImage);
-        pbaTexImage = 0;
-    }
-    if (pbaTexGlobalPosition) {
-        cudaDestroyTextureObject(pbaTexGlobalPosition);
-        pbaTexGlobalPosition = 0;
+    for (cudaTextureObject_t *texObj : {&pbaTexImage, &pbaTexGlobalPosition}) {
+        if (*texObj) {
+            cudaDestroyTextureObject(std::exchange(*texObj, 0));
+        }
     }
     cudaGraphicsUnmapResources(2, resource);
 }

@@ -6,9 +6,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 #include <GL/glew.h>
 #include <GL/glut.h>
@@ -45,17 +48,15 @@ bool parsePositiveInt(const std::string &text, int &outValue) {
 } // namespace
 
 bool equalsIgnoreCase(const std::string &a, const std::string &b) {
-    if (a.size() != b.size()) {
-        return false;
-    }
-    return std::equal(a.begin(), a.end(), b.begin(), [](char ca, char cb) {
+    return std::equal(std::cbegin(a), std::cend(a), std::cbegin(b), std::cend(b), [](char ca, char cb) {
         return std::tolower(static_cast<unsigned char>(ca)) == std::tolower(static_cast<unsigned char>(cb));
     });
 }
 
 bool parseAppArguments(int argc, char **argv, AppOptions &options) {
+    using namespace std::string_literals;
     if (argc < 2) {
-        printUsage(argc > 0 ? std::string(argv[0]) : std::string("RealTimeShadows"));
+        printUsage(argc > 0 ? std::string(argv[0]) : "RealTimeShadows"s);
         return false;
     }
 
@@ -63,29 +64,30 @@ bool parseAppArguments(int argc, char **argv, AppOptions &options) {
     options.configFile = argv[1];
     for (int i = 2; i < argc; i++) {
         const std::string arg = argv[i];
+        const auto parseIntOption = [&](const char *flag, int &target) {
+            const std::string val = argv[++i];
+            if (!parsePositiveInt(val, target)) {
+                std::cerr << "ERROR: " << flag << " must be a positive integer (got " << std::quoted(val) << ")\n";
+                printUsage(progName);
+                return false;
+            }
+            return true;
+        };
+
         if (arg == "--output" && i + 1 < argc) {
             options.outputImagePath = argv[++i];
         } else if (arg == "--technique" && i + 1 < argc) {
             options.technique = argv[++i];
         } else if (arg == "--frames" && i + 1 < argc) {
-            const std::string val = argv[++i];
-            if (!parsePositiveInt(val, options.benchmarkFrames)) {
-                std::cerr << "ERROR: --frames must be a positive integer (got \"" << val << "\")\n";
-                printUsage(progName);
+            if (!parseIntOption("--frames", options.benchmarkFrames)) {
                 return false;
             }
         } else if (arg == "--width" && i + 1 < argc) {
-            const std::string val = argv[++i];
-            if (!parsePositiveInt(val, options.width)) {
-                std::cerr << "ERROR: --width must be a positive integer (got \"" << val << "\")\n";
-                printUsage(progName);
+            if (!parseIntOption("--width", options.width)) {
                 return false;
             }
         } else if (arg == "--height" && i + 1 < argc) {
-            const std::string val = argv[++i];
-            if (!parsePositiveInt(val, options.height)) {
-                std::cerr << "ERROR: --height must be a positive integer (got \"" << val << "\")\n";
-                printUsage(progName);
+            if (!parseIntOption("--height", options.height)) {
                 return false;
             }
         } else if (arg == "--offscreen") {
@@ -141,11 +143,7 @@ bool createOffscreenTarget(int width, int height, OffscreenTarget &target) {
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    target.fbo = fbo;
-    target.colorTexture = colorTex;
-    target.depthStencilRbo = depthStencilRbo;
-    target.width = width;
-    target.height = height;
+    target = OffscreenTarget{fbo, colorTex, depthStencilRbo, width, height};
 
     if (status != GL_FRAMEBUFFER_COMPLETE) {
         std::cerr << "ERROR: Offscreen framebuffer incomplete (status=0x" << std::hex << status << std::dec << ") for "
@@ -158,23 +156,16 @@ bool createOffscreenTarget(int width, int height, OffscreenTarget &target) {
 }
 
 void destroyOffscreenTarget(OffscreenTarget &target) {
-    if (target.fbo != 0) {
-        GLuint fbo = target.fbo;
-        glDeleteFramebuffers(1, &fbo);
-        target.fbo = 0;
+    const OffscreenTarget released = std::exchange(target, OffscreenTarget{});
+    if (released.fbo != 0) {
+        glDeleteFramebuffers(1, &released.fbo);
     }
-    if (target.colorTexture != 0) {
-        GLuint tex = target.colorTexture;
-        glDeleteTextures(1, &tex);
-        target.colorTexture = 0;
+    if (released.colorTexture != 0) {
+        glDeleteTextures(1, &released.colorTexture);
     }
-    if (target.depthStencilRbo != 0) {
-        GLuint rbo = target.depthStencilRbo;
-        glDeleteRenderbuffers(1, &rbo);
-        target.depthStencilRbo = 0;
+    if (released.depthStencilRbo != 0) {
+        glDeleteRenderbuffers(1, &released.depthStencilRbo);
     }
-    target.width = 0;
-    target.height = 0;
 }
 
 void beginFrameTiming(const AppOptions &options) {
@@ -204,11 +195,10 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
         return FrameCaptureResult::Continue;
     }
 
-    if (g_timingActive) {
+    if (std::exchange(g_timingActive, false)) {
         const auto frameEndTime = std::chrono::steady_clock::now();
         const double elapsedMs = std::chrono::duration<double, std::milli>(frameEndTime - g_frameStartTime).count();
         g_frameTimesMs.push_back(elapsedMs);
-        g_timingActive = false;
     }
 
     g_renderedFrames++;
@@ -220,7 +210,7 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
     std::sort(sorted.begin(), sorted.end());
     const size_t n = sorted.size();
     const double medianFrameMs = (n % 2 == 1) ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
-    const double sumMs = std::accumulate(sorted.begin(), sorted.end(), 0.0);
+    const double sumMs = std::accumulate(std::cbegin(sorted), std::cend(sorted), 0.0);
     const double avgFrameMs = sumMs / static_cast<double>(n);
     const double minFrameMs = sorted.front();
     const double maxFrameMs = sorted.back();
@@ -267,15 +257,16 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
 }
 
 void calculateFPS(int &frameCount, int &currentTime, int &previousTime, float &fps) {
+    using namespace std::chrono_literals;
+
     frameCount++;
     currentTime = glutGet(GLUT_ELAPSED_TIME);
 
-    const int timeInterval = currentTime - previousTime;
+    const auto elapsed = std::chrono::milliseconds(currentTime - previousTime);
 
-    if (timeInterval > 1000) {
-        fps = static_cast<float>(frameCount) / (static_cast<float>(timeInterval) / 1000.0f);
+    if (elapsed > 1s) {
+        fps = static_cast<float>(std::exchange(frameCount, 0)) / std::chrono::duration<float>(elapsed).count();
         previousTime = currentTime;
-        frameCount = 0;
 
         std::cout << "FPS: " << fps << '\n';
     }

@@ -1,6 +1,7 @@
 #include "Apps/HardShadowRenderer.h"
 
 #include <iostream>
+#include <utility>
 #include "Viewers/shader.h"
 #ifdef RTS_HAS_CUDA
 #include "EDT/pba2D.h"
@@ -42,7 +43,7 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
     glGenTextures(static_cast<GLsizei>(textures.size()), textures.data());
     glGenFramebuffers(static_cast<GLsizei>(frameBuffer.size()), frameBuffer.data());
 
-    gaussianFilter.reset(new Filter());
+    gaussianFilter = std::make_unique<Filter>();
     gaussianFilter->buildGaussianKernel(7);
 
     const float *nullFloat = nullptr;
@@ -464,41 +465,34 @@ int HardShadowRenderer::getGaussianKernelOrder() const {
 
 void HardShadowRenderer::cleanup() {
 #ifdef RTS_HAS_CUDA
-    if (cudaInitialized) {
+    if (std::exchange(cudaInitialized, false)) {
         for (cudaGraphicsResource_t &res : cudaResources) {
             if (res != nullptr) {
-                cudaGraphicsUnregisterResource(res);
-                res = nullptr;
+                cudaGraphicsUnregisterResource(std::exchange(res, nullptr));
             }
         }
         if (gpuNormalizedEDTImage != nullptr) {
-            cudaFree(gpuNormalizedEDTImage);
-            gpuNormalizedEDTImage = nullptr;
+            cudaFree(std::exchange(gpuNormalizedEDTImage, nullptr));
         }
-        cudaInitialized = false;
     }
 #endif
 
-    if (initialized) {
+    if (std::exchange(initialized, false)) {
         const std::array<GLuint *, 11> shaders = {
             {&shadowMappingShader, &momentsShader, &exponentialShader, &exponentialMomentShader, &gaussianFilterShader,
              &logGaussianFilterShader, &meanFilterShader, &morphologyFilterShader, &conservativeRbsmShader,
              &nonConservativeRbsmShader, &filteredRbsmShader}};
         for (GLuint *shader : shaders) {
-            if (*shader != 0) {
-                glDeleteProgram(*shader);
-                *shader = 0;
+            deleteShaderProgram(*shader);
+        }
+        auto deleteHandles = [](auto &handles, auto deleter) {
+            if (handles[0] != 0) {
+                deleter(static_cast<GLsizei>(handles.size()), handles.data());
+                handles.fill(0);
             }
-        }
-        if (textures[0] != 0) {
-            glDeleteTextures(static_cast<GLsizei>(textures.size()), textures.data());
-            textures.fill(0);
-        }
-        if (frameBuffer[0] != 0) {
-            glDeleteFramebuffers(static_cast<GLsizei>(frameBuffer.size()), frameBuffer.data());
-            frameBuffer.fill(0);
-        }
+        };
+        deleteHandles(textures, glDeleteTextures);
+        deleteHandles(frameBuffer, glDeleteFramebuffers);
         gaussianFilter.reset();
-        initialized = false;
     }
 }

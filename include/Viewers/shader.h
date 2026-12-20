@@ -23,5 +23,6 @@ int printOglError(const char *file, int line);
 bool readShaderSource(const std::string &fileName, std::string &vertexShader, std::string &fragmentShader);
 void getGlVersion(int &major, int &minor);
 GLuint loadShaderProgram(const std::string &shaderName);
+void deleteShaderProgram(GLuint &program);
 
 #endif

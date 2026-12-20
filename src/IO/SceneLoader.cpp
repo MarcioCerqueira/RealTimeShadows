@@ -25,10 +25,19 @@ void SceneLoader::load() {
             continue;
         }
 
+        const auto readVec3AndApply = [&](const auto &action) {
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            if (temp && (split >> x >> y >> z)) {
+                action(*temp, x, y, z);
+            }
+        };
+
         if (key == "o") {
             std::string path;
             if (split >> path) {
-                temp.reset(new Mesh());
+                temp = std::make_unique<Mesh>();
                 temp->loadOBJFile(path);
                 temp->computeNormals();
             }
@@ -39,26 +48,11 @@ void SceneLoader::load() {
                 temp->loadTexture(path, numberOfTextures);
             }
         } else if (key == "s") {
-            float x = 0.0f;
-            float y = 0.0f;
-            float z = 0.0f;
-            if (temp && (split >> x >> y >> z)) {
-                temp->scale(x, y, z);
-            }
+            readVec3AndApply([](Mesh &target, float x, float y, float z) { target.scale(x, y, z); });
         } else if (key == "t") {
-            float x = 0.0f;
-            float y = 0.0f;
-            float z = 0.0f;
-            if (temp && (split >> x >> y >> z)) {
-                temp->translate(x, y, z);
-            }
+            readVec3AndApply([](Mesh &target, float x, float y, float z) { target.translate(x, y, z); });
         } else if (key == "r") {
-            float x = 0.0f;
-            float y = 0.0f;
-            float z = 0.0f;
-            if (temp && (split >> x >> y >> z)) {
-                temp->rotate(x, y, z);
-            }
+            readVec3AndApply([](Mesh &target, float x, float y, float z) { target.rotate(x, y, z); });
         } else if (key == "+") {
             if (temp) {
                 mesh.addObject(*temp);
@@ -78,12 +72,7 @@ void SceneLoader::load() {
                 temp->loadColorFromOBJFile(path);
             }
         } else if (key == "c") {
-            float r = 0.0f;
-            float g = 0.0f;
-            float b = 0.0f;
-            if (temp && (split >> r >> g >> b)) {
-                temp->setBaseColor(r, g, b);
-            }
+            readVec3AndApply([](Mesh &target, float r, float g, float b) { target.setBaseColor(r, g, b); });
         } else if (key == "d") {
             split >> depthThreshold;
         } else if (key == "ha") {

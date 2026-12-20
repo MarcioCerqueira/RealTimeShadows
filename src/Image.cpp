@@ -40,47 +40,45 @@ void Image::computeBoundingBoxFromOpenGLImage() {
                static_cast<int>(data[base + 2]) == 0;
     };
 
-    bool doBreak = false;
-    for (int y = 0; !doBreak && y < height; y++) {
+    const auto rowHasRedPixel = [&](int y) {
         for (int x = 0; x < width; x++) {
             if (isRedPixel(x, y)) {
-                ymin = y;
-                doBreak = true;
-                break;
+                return true;
             }
         }
-    }
-
-    doBreak = false;
-    for (int y = height - 1; !doBreak && y > 0; y--) {
-        for (int x = 0; x < width; x++) {
-            if (isRedPixel(x, y)) {
-                ymax = y;
-                doBreak = true;
-                break;
-            }
-        }
-    }
-
-    doBreak = false;
-    for (int x = 0; !doBreak && x < width; x++) {
+        return false;
+    };
+    const auto columnHasRedPixel = [&](int x) {
         for (int y = 0; y < height; y++) {
             if (isRedPixel(x, y)) {
-                xmin = x;
-                doBreak = true;
-                break;
+                return true;
             }
         }
-    }
+        return false;
+    };
 
-    doBreak = false;
-    for (int x = width - 1; !doBreak && x > 0; x--) {
-        for (int y = 0; y < height; y++) {
-            if (isRedPixel(x, y)) {
-                xmax = x;
-                doBreak = true;
-                break;
-            }
+    for (int y = 0; y < height; y++) {
+        if (rowHasRedPixel(y)) {
+            ymin = y;
+            break;
+        }
+    }
+    for (int y = height - 1; y > 0; y--) {
+        if (rowHasRedPixel(y)) {
+            ymax = y;
+            break;
+        }
+    }
+    for (int x = 0; x < width; x++) {
+        if (columnHasRedPixel(x)) {
+            xmin = x;
+            break;
+        }
+    }
+    for (int x = width - 1; x > 0; x--) {
+        if (columnHasRedPixel(x)) {
+            xmax = x;
+            break;
         }
     }
 }

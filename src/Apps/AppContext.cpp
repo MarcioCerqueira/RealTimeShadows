@@ -1,6 +1,8 @@
 #include "Apps/AppContext.h"
 
+#include <algorithm>
 #include <iostream>
+#include <utility>
 #include "Viewers/shader.h"
 #ifdef RTS_HAS_CUDA
 #include <cuda_runtime_api.h>
@@ -19,8 +21,8 @@ void AppContext::initCommonResources(const std::string &configurationFile) {
         glGenTextures(static_cast<GLsizei>(sceneTextures.size()), sceneTextures.data());
     }
 
-    scene.reset(new Mesh());
-    sceneLoader.reset(new SceneLoader(configurationFile, *scene));
+    scene = std::make_unique<Mesh>();
+    sceneLoader = std::make_unique<SceneLoader>(configurationFile, *scene);
     sceneLoader->load();
     std::cout << scene->getNumberOfTriangles() << " triangles" << '\n';
 
@@ -34,7 +36,7 @@ void AppContext::initCommonResources(const std::string &configurationFile) {
 
     if (scene->textureFromImage()) {
         const auto &sceneImages = scene->getTextures();
-        const size_t texCount = sceneImages.size() < sceneTextures.size() ? sceneImages.size() : sceneTextures.size();
+        const size_t texCount = std::min(sceneImages.size(), sceneTextures.size());
         for (size_t num = 0; num < texCount; num++) {
             textureViewer.loadRGBTexture(sceneImages[num].getData(), sceneTextures[num], sceneImages[num].getWidth(),
                                          sceneImages[num].getHeight());
@@ -143,34 +145,24 @@ void AppContext::ensureCudaPbaInitialized() {
 
 void AppContext::cleanup() {
 #ifdef RTS_HAS_CUDA
-    if (cudaPbaInitialized) {
+    if (std::exchange(cudaPbaInitialized, false)) {
         pba2DDeinitialization();
-        cudaPbaInitialized = false;
     }
 #endif
 
     textureViewer.cleanup();
 
-    if (commonSceneShader != 0) {
-        glDeleteProgram(commonSceneShader);
-        commonSceneShader = 0;
-    }
-    if (commonGBufferShader != 0) {
-        glDeleteProgram(commonGBufferShader);
-        commonGBufferShader = 0;
-    }
-    if (commonPhongShadingShader != 0) {
-        glDeleteProgram(commonPhongShadingShader);
-        commonPhongShadingShader = 0;
-    }
-    if (sceneVBO[0] != 0) {
-        glDeleteBuffers(static_cast<GLsizei>(sceneVBO.size()), sceneVBO.data());
-        sceneVBO.fill(0);
-    }
-    if (sceneTextures[0] != 0) {
-        glDeleteTextures(static_cast<GLsizei>(sceneTextures.size()), sceneTextures.data());
-        sceneTextures.fill(0);
-    }
+    deleteShaderProgram(commonSceneShader);
+    deleteShaderProgram(commonGBufferShader);
+    deleteShaderProgram(commonPhongShadingShader);
+    auto deleteHandles = [](auto &handles, auto deleter) {
+        if (handles[0] != 0) {
+            deleter(static_cast<GLsizei>(handles.size()), handles.data());
+            handles.fill(0);
+        }
+    };
+    deleteHandles(sceneVBO, glDeleteBuffers);
+    deleteHandles(sceneTextures, glDeleteTextures);
 
     scene.reset();
     sceneLoader.reset();

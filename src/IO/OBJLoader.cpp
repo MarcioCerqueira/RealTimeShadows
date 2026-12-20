@@ -45,7 +45,7 @@ inline bool parseInt(const char *&p, int &out) {
     return true;
 }
 
-inline int resolveIndex(int rawIndex, std::size_t count) {
+constexpr int resolveIndex(int rawIndex, std::size_t count) noexcept {
     if (rawIndex > 0) {
         return rawIndex - 1;
     }
@@ -67,9 +67,7 @@ bool parseFaceCorner(const char *&p, std::size_t numVertices, std::size_t numTex
         return false;
     }
 
-    corner.v = resolveIndex(rawV, numVertices);
-    corner.t = -1;
-    corner.n = -1;
+    corner = FaceCorner{resolveIndex(rawV, numVertices)};
 
     if (*p == '/') {
         ++p;
@@ -172,11 +170,9 @@ OBJModel loadOBJ(const std::string &filename) {
 
             if (corners.size() >= 3) {
                 for (std::size_t i = 2; i < corners.size(); i++) {
-                    OBJTriangle tri;
-                    tri.vIndices = {{corners[0].v, corners[i - 1].v, corners[i].v}};
-                    tri.tIndices = {{corners[0].t, corners[i - 1].t, corners[i].t}};
-                    tri.nIndices = {{corners[0].n, corners[i - 1].n, corners[i].n}};
-                    model.triangles.push_back(tri);
+                    model.triangles.push_back(OBJTriangle{{{corners[0].v, corners[i - 1].v, corners[i].v}},
+                                                          {{corners[0].t, corners[i - 1].t, corners[i].t}},
+                                                          {{corners[0].n, corners[i - 1].n, corners[i].n}}});
                 }
             }
         }

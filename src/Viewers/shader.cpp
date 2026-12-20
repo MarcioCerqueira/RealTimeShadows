@@ -4,51 +4,39 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
-void printShaderInfoLog(GLuint shader) {
+template <typename GetIvFn, typename GetLogFn>
+void printInfoLog(GLuint handle, const char *label, GetIvFn getIv, GetLogFn getLog) {
     GLint infologLength = 0;
     GLsizei charsWritten = 0;
 
     printOpenGLError();
-    glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &infologLength);
+    getIv(handle, GL_INFO_LOG_LENGTH, &infologLength);
     printOpenGLError();
 
     if (infologLength > 0) {
         std::string infoLog(static_cast<size_t>(infologLength), '\0');
-        glGetShaderInfoLog(shader, infologLength, &charsWritten, &infoLog[0]);
-        std::cout << "Shader InfoLog:\n" << infoLog.c_str() << "\n\n";
+        getLog(handle, infologLength, &charsWritten, &infoLog[0]);
+        std::cout << label << " InfoLog:\n" << infoLog.c_str() << "\n\n";
     }
     printOpenGLError();
 }
 
-void printProgramInfoLog(GLuint program) {
-    GLint infologLength = 0;
-    GLsizei charsWritten = 0;
-
-    printOpenGLError();
-    glGetProgramiv(program, GL_INFO_LOG_LENGTH, &infologLength);
-    printOpenGLError();
-
-    if (infologLength > 0) {
-        std::string infoLog(static_cast<size_t>(infologLength), '\0');
-        glGetProgramInfoLog(program, infologLength, &charsWritten, &infoLog[0]);
-        std::cout << "Program InfoLog:\n" << infoLog.c_str() << "\n\n";
+constexpr const char *shaderExtension(ShaderType shaderType) noexcept {
+    switch (shaderType) {
+    case ShaderType::Vertex:
+        return ".vert";
+    case ShaderType::Fragment:
+        return ".frag";
     }
-    printOpenGLError();
+    return "";
 }
 
 std::string resolveShaderPath(const std::string &fileName, ShaderType shaderType) {
-    std::string ext;
-    switch (shaderType) {
-    case ShaderType::Vertex:
-        ext = ".vert";
-        break;
-    case ShaderType::Fragment:
-        ext = ".frag";
-        break;
-    }
+    const std::string ext = shaderExtension(shaderType);
 
     std::string localCandidate = fileName + ext;
     {
@@ -104,12 +92,12 @@ GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shF
     glCompileShader(vertexShader);
     printOpenGLError();
     glGetShaderiv(vertexShader, GL_COMPILE_STATUS, &vertCompiled);
-    printShaderInfoLog(vertexShader);
+    printInfoLog(vertexShader, "Shader", glGetShaderiv, glGetShaderInfoLog);
 
     glCompileShader(fragmentShader);
     printOpenGLError();
     glGetShaderiv(fragmentShader, GL_COMPILE_STATUS, &fragCompiled);
-    printShaderInfoLog(fragmentShader);
+    printInfoLog(fragmentShader, "Shader", glGetShaderiv, glGetShaderInfoLog);
 
     if (vertCompiled == 0 || fragCompiled == 0) {
         glDeleteShader(vertexShader);
@@ -124,7 +112,7 @@ GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shF
     glLinkProgram(program);
     printOpenGLError();
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
-    printProgramInfoLog(program);
+    printInfoLog(program, "Program", glGetProgramiv, glGetProgramInfoLog);
 
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);
@@ -212,4 +200,10 @@ GLuint loadShaderProgram(const std::string &shaderName) {
 
     glUseProgram(0);
     return program;
+}
+
+void deleteShaderProgram(GLuint &program) {
+    if (program != 0) {
+        glDeleteProgram(std::exchange(program, 0u));
+    }
 }

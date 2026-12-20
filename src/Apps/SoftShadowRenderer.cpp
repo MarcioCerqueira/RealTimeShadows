@@ -1,6 +1,6 @@
 #include "Apps/SoftShadowRenderer.h"
 
-#include <cmath>
+#include <utility>
 #include "Viewers/shader.h"
 #ifdef RTS_HAS_CUDA
 #include "EDT/pba2D.h"
@@ -51,6 +51,35 @@ enum SoftFramebufferSlot : std::uint8_t {
     CUDA_FRAMEBUFFER = 10
 };
 
+constexpr int powerOfTwo(int exponent) noexcept {
+    if (exponent <= 0) {
+        return 1;
+    }
+    return 1 << exponent;
+}
+
+constexpr int floorLog2(int value) noexcept {
+    int result = 0;
+    while (value > 1) {
+        value >>= 1;
+        ++result;
+    }
+    return result;
+}
+
+constexpr int computeEvaluationDivisor(int level, bool revectorized, bool rpcf, bool lowerAccuracy) noexcept {
+    if (revectorized) {
+        if (level <= 1) {
+            return 1;
+        }
+        if (level <= 3) {
+            return rpcf ? 3 : 2;
+        }
+        return rpcf ? 6 : 4;
+    }
+    return lowerAccuracy ? 4 : 1;
+}
+
 } // namespace
 
 void SoftShadowRenderer::ensureLightSourcesCreated(AppContext &ctx) {
@@ -58,13 +87,13 @@ void SoftShadowRenderer::ensureLightSourcesCreated(AppContext &ctx) {
         return;
     }
 
-    lightSource.reset(new LightSource());
+    lightSource = std::make_unique<LightSource>();
     lightSource->setAt(ctx.sceneLoader->getLightAt());
     lightSource->setUp(glm::vec3(0.0f, 0.0f, 1.0f));
     lightSource->setSize(16);
 
-    uniformSampledLightSource.reset(new UniformSampledLightSource(*lightSource, 289));
-    quadTreeLightSource.reset(new QuadTreeLightSource(*lightSource));
+    uniformSampledLightSource = std::make_unique<UniformSampledLightSource>(*lightSource, 289);
+    quadTreeLightSource = std::make_unique<QuadTreeLightSource>(*lightSource);
 }
 
 void SoftShadowRenderer::ensureInitialized(AppContext &ctx) {
@@ -79,7 +108,7 @@ void SoftShadowRenderer::ensureInitialized(AppContext &ctx) {
     glGenFramebuffers(static_cast<GLsizei>(frameBuffer.size()), frameBuffer.data());
     glGenQueries(1, &queryObject);
 
-    bilateralFilter.reset(new Filter());
+    bilateralFilter = std::make_unique<Filter>();
     bilateralFilter->setSigmaColor(1.0f);
     bilateralFilter->setSigmaSpace(0.001f);
     bilateralFilter->buildBilateralKernel(ctx.shadowParams.kernelSize > 0 ? ctx.shadowParams.kernelSize : 15);
@@ -492,19 +521,19 @@ void SoftShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, GLuint shader)
 }
 
 std::array<int, 4> SoftShadowRenderer::computeChildIndices(int level, int nodeIndex) const {
-    const int div = static_cast<int>(std::pow(2.0f, static_cast<float>(level)));
+    const int div = powerOfTwo(level);
     const int x = nodeIndex % div;
     const int y = nodeIndex / div;
-    const int baseIndex = 2 * x + static_cast<int>(std::pow(2.0f, static_cast<float>(level + 2))) * y;
-    const int rowStride = static_cast<int>(std::pow(2.0f, static_cast<float>(level + 1)));
+    const int baseIndex = 2 * x + powerOfTwo(level + 2) * y;
+    const int rowStride = powerOfTwo(level + 1);
     return {{baseIndex, baseIndex + 1, baseIndex + rowStride, baseIndex + rowStride + 1}};
 }
 
 bool SoftShadowRenderer::evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex) {
     ShadowParams &params = ctx.shadowParams;
     const int level = quadTree.getLevel();
-    const int childFactor = static_cast<int>(16.0f / std::pow(2.0f, static_cast<float>(level)));
-    const int parentFactor = static_cast<int>(std::pow(2.0f, static_cast<float>(level)));
+    const int childFactor = 16 / powerOfTwo(level);
+    const int parentFactor = powerOfTwo(level);
 
     for (int index = 0; index < 4; index++) {
         const int ix = (index % 2) * childFactor + (nodeIndex % parentFactor) * childFactor;
@@ -541,8 +570,7 @@ bool SoftShadowRenderer::evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLig
 
             params.currentShadowMapSample = quadTreeShadowMapSamples;
             params.revectorizationBasedQuadTreeEvaluation = false;
-            const bool prevQuadTreeEvaluation = params.quadTreeEvaluation;
-            params.quadTreeEvaluation = false;
+            const bool prevQuadTreeEvaluation = std::exchange(params.quadTreeEvaluation, false);
 
             glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -589,28 +617,8 @@ bool SoftShadowRenderer::evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLig
         params.revectorizationBasedQuadTreeEvaluation = false;
     }
 
-    int div = 1;
-    if (params.revectorizationBasedAdaptiveSampling) {
-        if (params.RPCF) {
-            if (level == 0 || level == 1) {
-                div = 1;
-            } else if (level == 2 || level == 3) {
-                div = 3;
-            } else {
-                div = 6;
-            }
-        } else {
-            if (level == 0 || level == 1) {
-                div = 1;
-            } else if (level == 2 || level == 3) {
-                div = 2;
-            } else {
-                div = 4;
-            }
-        }
-    } else if (params.adaptiveSamplingLowerAccuracy) {
-        div = 4;
-    }
+    const int div = computeEvaluationDivisor(level, params.revectorizationBasedAdaptiveSampling, params.RPCF,
+                                             params.adaptiveSamplingLowerAccuracy);
 
     glBindFramebuffer(GL_FRAMEBUFFER, ctx.outputFBO);
     glBeginQuery(GL_SAMPLES_PASSED, queryObject);
@@ -670,8 +678,8 @@ void SoftShadowRenderer::evaluateAreaLightSource(AppContext &ctx, QuadTreeLightS
 void SoftShadowRenderer::renderSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex) {
     ShadowParams &params = ctx.shadowParams;
     const int level = quadTree.getLevel();
-    const int childFactor = static_cast<int>(16.0f / std::pow(2.0f, static_cast<float>(level)));
-    const int parentFactor = static_cast<int>(std::pow(2.0f, static_cast<float>(level)));
+    const int childFactor = 16 / powerOfTwo(level);
+    const int parentFactor = powerOfTwo(level);
 
     for (int sample = 0; sample < 4; sample++) {
         const int ix = (sample % 2) * childFactor + (nodeIndex % parentFactor) * childFactor;
@@ -732,9 +740,9 @@ void SoftShadowRenderer::renderHSM(AppContext &ctx) {
     ctx.textureViewer.drawTextureOnShader(textures[SHADOW_MAP_DEPTH], shadowMapWidth, shadowMapHeight);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    const int m = static_cast<int>(std::log(static_cast<float>(shadowMapWidth)) / std::log(2.0f));
+    const int m = floorLog2(shadowMapWidth);
     for (int iteration = 1; iteration < m; iteration++) {
-        const int factor = static_cast<int>(std::pow(2.0f, static_cast<float>(iteration)));
+        const int factor = powerOfTwo(iteration);
 
         glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[TEMP_SHADOW_FRAMEBUFFER]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[TEMP_SHADOW_MAP_DEPTH], 0);
@@ -903,7 +911,7 @@ void SoftShadowRenderer::renderAdaptiveLightSourceSampling(AppContext &ctx) {
     }
 
     if (!(params.revectorizationBasedAdaptiveSampling && temporalCoherency)) {
-        quadTreeLightSource.reset(new QuadTreeLightSource(*lightSource));
+        quadTreeLightSource = std::make_unique<QuadTreeLightSource>(*lightSource);
     }
 }
 
@@ -959,7 +967,7 @@ void SoftShadowRenderer::renderSoftShadows(AppContext &ctx) {
     glGenerateMipmap(GL_TEXTURE_2D);
 
     if (params.SAT) {
-        const int m = static_cast<int>(std::log(static_cast<float>(shadowMapWidth)) / std::log(2.0f));
+        const int m = floorLog2(shadowMapWidth);
         for (int iteration = 0; iteration < m; iteration++) {
             glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[TEMP_SHADOW_FRAMEBUFFER]);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1181,18 +1189,16 @@ glm::vec3 SoftShadowRenderer::getLightAt(const AppContext &ctx) const {
 
 void SoftShadowRenderer::cleanup() {
 #ifdef RTS_HAS_CUDA
-    if (cudaInitialized) {
+    if (std::exchange(cudaInitialized, false)) {
         for (cudaGraphicsResource_t &res : cudaResources) {
             if (res != nullptr) {
-                cudaGraphicsUnregisterResource(res);
-                res = nullptr;
+                cudaGraphicsUnregisterResource(std::exchange(res, nullptr));
             }
         }
-        cudaInitialized = false;
     }
 #endif
 
-    if (initialized) {
+    if (std::exchange(initialized, false)) {
         const std::array<GLuint *, 25> shaders = {{&clearImageShader,
                                                    &copyImageShader,
                                                    &hardShadowShader,
@@ -1219,29 +1225,22 @@ void SoftShadowRenderer::cleanup() {
                                                    &accurateSoftShadowShader,
                                                    &revectorizationBasedAccurateSoftShadowShader}};
         for (GLuint *shader : shaders) {
-            if (*shader != 0) {
-                glDeleteProgram(*shader);
-                *shader = 0;
+            deleteShaderProgram(*shader);
+        }
+        auto deleteHandles = [](auto &handles, auto deleter) {
+            if (handles[0] != 0) {
+                deleter(static_cast<GLsizei>(handles.size()), handles.data());
+                handles.fill(0);
             }
-        }
-        if (textureArray[0] != 0) {
-            glDeleteTextures(static_cast<GLsizei>(textureArray.size()), textureArray.data());
-            textureArray.fill(0);
-        }
-        if (textures[0] != 0) {
-            glDeleteTextures(static_cast<GLsizei>(textures.size()), textures.data());
-            textures.fill(0);
-        }
-        if (frameBuffer[0] != 0) {
-            glDeleteFramebuffers(static_cast<GLsizei>(frameBuffer.size()), frameBuffer.data());
-            frameBuffer.fill(0);
-        }
+        };
+        deleteHandles(textureArray, glDeleteTextures);
+        deleteHandles(textures, glDeleteTextures);
+        deleteHandles(frameBuffer, glDeleteFramebuffers);
         if (queryObject != 0) {
-            glDeleteQueries(1, &queryObject);
-            queryObject = 0;
+            const GLuint released = std::exchange(queryObject, 0u);
+            glDeleteQueries(1, &released);
         }
         bilateralFilter.reset();
-        initialized = false;
     }
 
     quadTreeLightSource.reset();

@@ -6,8 +6,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <string>
@@ -99,34 +101,38 @@ bool parseArgs(int argc, char **argv, TestOptions &opts) {
     opts.outputPath = argv[3];
 
     for (int i = 4; i < argc; i++) {
+        const auto parseOption = [&](const char *flag, auto parseFn, auto &target, auto minValue) {
+            const char *rawValue = argv[++i];
+            if (!parseFn(rawValue, target) || target < minValue) {
+                std::cerr << "FAIL: Invalid " << flag << " value: " << rawValue << "\n";
+                return false;
+            }
+            return true;
+        };
+
         if (std::strcmp(argv[i], "--technique") == 0 && i + 1 < argc) {
             opts.technique = argv[++i];
         } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            if (!parseIntArg(argv[++i], opts.frames) || opts.frames < 1) {
-                std::cerr << "FAIL: Invalid --frames value: " << argv[i] << "\n";
+            if (!parseOption("--frames", parseIntArg, opts.frames, 1)) {
                 return false;
             }
         } else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
-            if (!parseIntArg(argv[++i], opts.expectedWidth) || opts.expectedWidth < 1) {
-                std::cerr << "FAIL: Invalid --width value: " << argv[i] << "\n";
+            if (!parseOption("--width", parseIntArg, opts.expectedWidth, 1)) {
                 return false;
             }
         } else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
-            if (!parseIntArg(argv[++i], opts.expectedHeight) || opts.expectedHeight < 1) {
-                std::cerr << "FAIL: Invalid --height value: " << argv[i] << "\n";
+            if (!parseOption("--height", parseIntArg, opts.expectedHeight, 1)) {
                 return false;
             }
         } else if (std::strcmp(argv[i], "--offscreen") == 0) {
             opts.offscreen = true;
         } else if (std::strcmp(argv[i], "--max-frame-ms") == 0 && i + 1 < argc) {
-            if (!parseDoubleArg(argv[++i], opts.maxFrameMs) || opts.maxFrameMs < 0.0) {
-                std::cerr << "FAIL: Invalid --max-frame-ms value: " << argv[i] << "\n";
+            if (!parseOption("--max-frame-ms", parseDoubleArg, opts.maxFrameMs, 0.0)) {
                 return false;
             }
             opts.hasMaxFrameMs = true;
         } else if (std::strcmp(argv[i], "--perf-scale") == 0 && i + 1 < argc) {
-            if (!parseDoubleArg(argv[++i], opts.perfScale) || opts.perfScale < 0.0) {
-                std::cerr << "FAIL: Invalid --perf-scale value: " << argv[i] << "\n";
+            if (!parseOption("--perf-scale", parseDoubleArg, opts.perfScale, 0.0)) {
                 return false;
             }
         } else if (std::strcmp(argv[i], "--test-name") == 0 && i + 1 < argc) {
@@ -196,7 +202,7 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
 
-    std::vector<char> mutableCmd(cmdLine.begin(), cmdLine.end());
+    std::vector<char> mutableCmd(std::cbegin(cmdLine), std::cend(cmdLine));
     mutableCmd.push_back('\0');
 
     if (!CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
@@ -209,7 +215,7 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
     // Close write end in parent immediately so ReadFile terminates with EOF when child exits.
     CloseHandle(writePipe);
 
-    char buffer[4096];
+    char buffer[4'096];
     DWORD bytesRead = 0;
     while (ReadFile(readPipe, buffer, sizeof(buffer), &bytesRead, nullptr) && bytesRead > 0) {
         capturedOutput.append(buffer, bytesRead);
@@ -283,7 +289,7 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
     }
 
     close(fds[1]);
-    char buffer[4096];
+    char buffer[4'096];
     ssize_t bytesRead = 0;
     while ((bytesRead = read(fds[0], buffer, sizeof(buffer))) > 0) {
         capturedOutput.append(buffer, static_cast<size_t>(bytesRead));
@@ -326,7 +332,7 @@ std::string buildUpdatedMetricsCsv(const std::string &existingContent, const std
     static const char *kHeader = "test_name,technique,width,height,frames,median_frame_ms,avg_frame_ms,min_frame_ms,"
                                  "max_frame_ms,fps,budget_ms,status,output_image";
 
-    std::map<std::string, std::string> rows;
+    std::map<std::string, std::string, std::less<>> rows;
     std::istringstream iss(existingContent);
     std::string line;
     while (std::getline(iss, line)) {
@@ -385,7 +391,7 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, const std::strin
     }
 
     std::string existing;
-    char buffer[4096];
+    char buffer[4'096];
     DWORD bytesRead = 0;
     bool readOk = true;
     while (true) {
@@ -410,7 +416,7 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, const std::strin
             writeOk = true;
             size_t totalWritten = 0;
             while (totalWritten < updated.size()) {
-                const DWORD chunkSize = static_cast<DWORD>(std::min<size_t>(updated.size() - totalWritten, 65536));
+                const DWORD chunkSize = static_cast<DWORD>(std::min<size_t>(updated.size() - totalWritten, 65'536));
                 DWORD bytesWritten = 0;
                 if (!WriteFile(fileHandle, updated.data() + totalWritten, chunkSize, &bytesWritten, nullptr) ||
                     bytesWritten == 0) {
@@ -445,7 +451,7 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, const std::strin
     }
 
     std::string existing;
-    char buffer[4096];
+    char buffer[4'096];
     ssize_t bytesRead = 0;
     bool readOk = true;
     while ((bytesRead = read(fd, buffer, sizeof(buffer))) > 0) {

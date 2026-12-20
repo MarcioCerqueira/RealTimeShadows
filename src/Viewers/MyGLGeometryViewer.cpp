@@ -2,11 +2,12 @@
 
 #include <algorithm>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
 
-glm::mat4 makeBiasMatrix() {
+auto makeBiasMatrix() {
     glm::mat4 bias(0.0f);
     bias[0][0] = 0.5f;
     bias[1][1] = 0.5f;
@@ -16,6 +17,38 @@ glm::mat4 makeBiasMatrix() {
     bias[3][2] = 0.5f;
     bias[3][3] = 1.0f;
     return bias;
+}
+
+void setUniformValue(GLint location, int value) {
+    glUniform1i(location, value);
+}
+
+void setUniformValue(GLint location, bool value) {
+    glUniform1i(location, value ? 1 : 0);
+}
+
+void setUniformValue(GLint location, float value) {
+    glUniform1f(location, value);
+}
+
+void setUniformValue(GLint location, const glm::vec2 &value) {
+    glUniform2f(location, value.x, value.y);
+}
+
+void setUniformValue(GLint location, const glm::vec3 &value) {
+    glUniform3f(location, value.x, value.y, value.z);
+}
+
+void setUniformValue(GLint location, const glm::vec4 &value) {
+    glUniform4f(location, value.x, value.y, value.z, value.w);
+}
+
+void setUniformValue(GLint location, const glm::mat3 &value) {
+    glUniformMatrix3fv(location, 1, GL_FALSE, &value[0][0]);
+}
+
+void setUniformValue(GLint location, const glm::mat4 &value) {
+    glUniformMatrix4fv(location, 1, GL_FALSE, &value[0][0]);
 }
 
 } // namespace
@@ -33,18 +66,17 @@ void MyGLGeometryViewer::configureAmbient(int windowWidth, int windowHeight) {
 }
 
 void MyGLGeometryViewer::configureGBuffer(const ShadowParams &shadowParams) {
-    const GLint vertexMap = glGetUniformLocation(shaderProg, "vertexMap");
-    glUniform1i(vertexMap, 8);
-    const GLint normalMap = glGetUniformLocation(shaderProg, "normalMap");
-    glUniform1i(normalMap, 9);
-    const GLint colorMap = glGetUniformLocation(shaderProg, "colorMap");
-    glUniform1i(colorMap, 10);
+    const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
+        setUniformValue(glGetUniformLocation(prog, name), value);
+    };
+
+    setUniform("vertexMap", 8);
+    setUniform("normalMap", 9);
+    setUniform("colorMap", 10);
 
     if (shadowParams.useHardShadowMap) {
-        const GLint hardShadowMap = glGetUniformLocation(shaderProg, "hardShadowMap");
-        glUniform1i(hardShadowMap, 11);
-        const GLint shadowIntensityMap = glGetUniformLocation(shaderProg, "shadowIntensityMap");
-        glUniform1i(shadowIntensityMap, 11);
+        setUniform("hardShadowMap", 11);
+        setUniform("shadowIntensityMap", 11);
     }
 
     glActiveTexture(GL_TEXTURE8);
@@ -106,15 +138,20 @@ void MyGLGeometryViewer::configureLight() {
 }
 
 void MyGLGeometryViewer::configureLinearization() {
-    const GLint zNearID = glGetUniformLocation(shaderProg, "zNear");
-    glUniform1i(zNearID, static_cast<GLint>(zNear));
-    const GLint zFarID = glGetUniformLocation(shaderProg, "zFar");
-    glUniform1i(zFarID, static_cast<GLint>(zFar));
-    const GLint fovID = glGetUniformLocation(shaderProg, "fov");
-    glUniform1f(fovID, fov);
+    const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
+        setUniformValue(glGetUniformLocation(prog, name), value);
+    };
+
+    setUniform("zNear", static_cast<GLint>(zNear));
+    setUniform("zFar", static_cast<GLint>(zFar));
+    setUniform("fov", fov);
 }
 
 void MyGLGeometryViewer::configureMoments(const ShadowParams &shadowParams) {
+    const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
+        setUniformValue(glGetUniformLocation(prog, name), value);
+    };
+
     glm::mat4 mQuantization;
 
     mQuantization[0][0] = -2.07224649f;
@@ -137,38 +174,31 @@ void MyGLGeometryViewer::configureMoments(const ShadowParams &shadowParams) {
     mQuantization = glm::transpose(mQuantization);
     const glm::mat4 mQuantizationInverse = glm::inverse(mQuantization);
 
-    const GLint shadowMapVSMID = glGetUniformLocation(shaderProg, "VSM");
-    glUniform1i(shadowMapVSMID, shadowParams.VSM ? 1 : 0);
-    const GLint shadowMapMSMID = glGetUniformLocation(shaderProg, "MSM");
-    glUniform1i(shadowMapMSMID, shadowParams.MSM ? 1 : 0);
+    setUniform("VSM", shadowParams.VSM);
+    setUniform("MSM", shadowParams.MSM);
 
-    const GLint shadowMapSAVSMID = glGetUniformLocation(shaderProg, "SAVSM");
-    glUniform1i(shadowMapSAVSMID, shadowParams.SAVSM ? 1 : 0);
-    const GLint shadowMapVSSMID = glGetUniformLocation(shaderProg, "VSSM");
-    glUniform1i(shadowMapVSSMID, shadowParams.VSSM ? 1 : 0);
-    const GLint shadowMapMSSMID = glGetUniformLocation(shaderProg, "MSSM");
-    glUniform1i(shadowMapMSSMID, shadowParams.MSSM ? 1 : 0);
+    setUniform("SAVSM", shadowParams.SAVSM);
+    setUniform("VSSM", shadowParams.VSSM);
+    setUniform("MSSM", shadowParams.MSSM);
 
     if (shadowParams.MSM) {
-        const GLint tQuantizationID = glGetUniformLocation(shaderProg, "tQuantization");
-        glUniform4f(tQuantizationID, 0.0359558848f, 0.0f, 0.0f, 0.0f);
-        const GLint mQuantizationID = glGetUniformLocation(shaderProg, "mQuantization");
-        glUniformMatrix4fv(mQuantizationID, 1, GL_FALSE, &mQuantization[0][0]);
-        const GLint mQuantizationInverseID = glGetUniformLocation(shaderProg, "mQuantizationInverse");
-        glUniformMatrix4fv(mQuantizationInverseID, 1, GL_FALSE, &mQuantizationInverse[0][0]);
+        setUniform("tQuantization", glm::vec4(0.0359558848f, 0.0f, 0.0f, 0.0f));
+        setUniform("mQuantization", mQuantization);
+        setUniform("mQuantizationInverse", mQuantizationInverse);
     }
 
     if (shadowParams.MSSM) {
-        const GLint tQuantizationID = glGetUniformLocation(shaderProg, "momentTranslationVector");
-        glUniform4f(tQuantizationID, 0.0359558848f, 0.0f, 0.0f, 0.0f);
-        const GLint mQuantizationID = glGetUniformLocation(shaderProg, "momentRotationMatrix");
-        glUniformMatrix4fv(mQuantizationID, 1, GL_FALSE, &mQuantization[0][0]);
-        const GLint mQuantizationInverseID = glGetUniformLocation(shaderProg, "momentInverseRotationMatrix");
-        glUniformMatrix4fv(mQuantizationInverseID, 1, GL_FALSE, &mQuantizationInverse[0][0]);
+        setUniform("momentTranslationVector", glm::vec4(0.0359558848f, 0.0f, 0.0f, 0.0f));
+        setUniform("momentRotationMatrix", mQuantization);
+        setUniform("momentInverseRotationMatrix", mQuantizationInverse);
     }
 }
 
 void MyGLGeometryViewer::configurePhong(const glm::vec3 &lightPosition, const glm::vec3 &cameraPosition) {
+    const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
+        setUniformValue(glGetUniformLocation(prog, name), value);
+    };
+
     const glm::mat4 mvp = projection * view * model;
     const glm::mat4 mv = view * model;
 
@@ -177,40 +207,31 @@ void MyGLGeometryViewer::configurePhong(const glm::vec3 &lightPosition, const gl
         hasNormalMatrixBeenSet = true;
     }
 
-    const GLint fovID = glGetUniformLocation(shaderProg, "fov");
-    glUniform1f(fovID, fov);
-    const GLint mvpId = glGetUniformLocation(shaderProg, "MVP");
-    glUniformMatrix4fv(mvpId, 1, GL_FALSE, &mvp[0][0]);
-    const glm::mat4 invMvp = glm::inverse(mvp);
-    const GLint inverseMVPID = glGetUniformLocation(shaderProg, "inverseMVP");
-    glUniformMatrix4fv(inverseMVPID, 1, GL_FALSE, &invMvp[0][0]);
-    const GLint mvId = glGetUniformLocation(shaderProg, "MV");
-    glUniformMatrix4fv(mvId, 1, GL_FALSE, &mv[0][0]);
-    const GLint nMId = glGetUniformLocation(shaderProg, "normalMatrix");
-    glUniformMatrix3fv(nMId, 1, GL_FALSE, &normalMatrix[0][0]);
-    const GLint lightId = glGetUniformLocation(shaderProg, "lightPosition");
-    glUniform3f(lightId, lightPosition[0], lightPosition[1], lightPosition[2]);
-    const GLint cameraLightId = glGetUniformLocation(shaderProg, "cameraPosition");
-    glUniform3f(cameraLightId, cameraPosition[0], cameraPosition[1], cameraPosition[2]);
+    setUniform("fov", fov);
+    setUniform("MVP", mvp);
+    setUniform("inverseMVP", glm::inverse(mvp));
+    setUniform("MV", mv);
+    setUniform("normalMatrix", normalMatrix);
+    setUniform("lightPosition", lightPosition);
+    setUniform("cameraPosition", cameraPosition);
 }
 
 void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams) {
+    const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
+        setUniformValue(glGetUniformLocation(prog, name), value);
+    };
+
     const bool screenSpace = shadowParams.SSPCSS || shadowParams.SSABSS || shadowParams.SSSM || shadowParams.SSRBSSM ||
                              shadowParams.SSEDTSSM;
 
     const glm::mat4 bias = makeBiasMatrix();
     const glm::mat4 biasedLightMVP = bias * shadowParams.lightMVP;
-    const GLint lightMVPID = glGetUniformLocation(shaderProg, "lightMVP");
-    glUniformMatrix4fv(lightMVPID, 1, GL_FALSE, &biasedLightMVP[0][0]);
-    const GLint lightMVID = glGetUniformLocation(shaderProg, "lightMV");
-    glUniformMatrix4fv(lightMVID, 1, GL_FALSE, &shadowParams.lightMV[0][0]);
-    const GLint lightPID = glGetUniformLocation(shaderProg, "lightP");
-    glUniformMatrix4fv(lightPID, 1, GL_FALSE, &shadowParams.lightP[0][0]);
+    setUniform("lightMVP", biasedLightMVP);
+    setUniform("lightMV", shadowParams.lightMV);
+    setUniform("lightP", shadowParams.lightP);
     const glm::mat4 invLightMVP = glm::inverse(biasedLightMVP);
-    const GLint lightMVPInvID = glGetUniformLocation(shaderProg, "lightMVPInv");
-    glUniformMatrix4fv(lightMVPInvID, 1, GL_FALSE, &invLightMVP[0][0]);
-    const GLint inverseMVPID = glGetUniformLocation(shaderProg, "inverseLightMVP");
-    glUniformMatrix4fv(inverseMVPID, 1, GL_FALSE, &invLightMVP[0][0]);
+    setUniform("lightMVPInv", invLightMVP);
+    setUniform("inverseLightMVP", invLightMVP);
 
     if (shadowParams.adaptiveSampling && shadowParams.quadTreeEvaluation) {
         const GLint indexID = glGetUniformLocation(shaderProg, "shadowMapIndices");
@@ -235,134 +256,87 @@ void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams) {
                 const glm::mat4 sampleMVP = bias * shadowParams.lightMVPs[index];
                 lightTrans[index] = glm::vec4(sampleMVP[3][0], sampleMVP[3][1], sampleMVP[3][2], sampleMVP[3][3]);
                 if (shadowParams.adaptiveSampling) {
-                    lightTrans[index][3] += shadowParams.accFactor[index] * 10000.0f;
+                    lightTrans[index][3] += shadowParams.accFactor[index] * 10'000.0f;
                 }
             }
             glUniform4fv(lightMVPTransID, sampleCount, &lightTrans[0][0]);
         }
     }
 
-    const GLint shadowMapWidthID = glGetUniformLocation(shaderProg, "shadowMapWidth");
-    glUniform1i(shadowMapWidthID, shadowParams.shadowMapWidth);
-    const GLint shadowMapHeightID = glGetUniformLocation(shaderProg, "shadowMapHeight");
-    glUniform1i(shadowMapHeightID, shadowParams.shadowMapHeight);
-    const GLint windowWidthID = glGetUniformLocation(shaderProg, "windowWidth");
-    glUniform1i(windowWidthID, shadowParams.windowWidth);
-    const GLint windowHeightID = glGetUniformLocation(shaderProg, "windowHeight");
-    glUniform1i(windowHeightID, shadowParams.windowHeight);
-    const GLint shadowIntensityID = glGetUniformLocation(shaderProg, "shadowIntensity");
-    glUniform1f(shadowIntensityID, shadowParams.shadowIntensity);
+    setUniform("shadowMapWidth", shadowParams.shadowMapWidth);
+    setUniform("shadowMapHeight", shadowParams.shadowMapHeight);
+    setUniform("windowWidth", shadowParams.windowWidth);
+    setUniform("windowHeight", shadowParams.windowHeight);
+    setUniform("shadowIntensity", shadowParams.shadowIntensity);
 
     // Hard shadow mapping uniforms
-    const GLint shadowMapBilinearID = glGetUniformLocation(shaderProg, "bilinearPCF");
-    glUniform1i(shadowMapBilinearID, shadowParams.bilinearPCF ? 1 : 0);
-    const GLint shadowMapTriCubicID = glGetUniformLocation(shaderProg, "tricubicPCF");
-    glUniform1i(shadowMapTriCubicID, shadowParams.tricubicPCF ? 1 : 0);
-    const GLint shadowMapESMID = glGetUniformLocation(shaderProg, "ESM");
-    glUniform1i(shadowMapESMID, shadowParams.ESM ? 1 : 0);
-    const GLint shadowMapEVSMID = glGetUniformLocation(shaderProg, "EVSM");
-    glUniform1i(shadowMapEVSMID, shadowParams.EVSM ? 1 : 0);
-    const GLint shadowMapNaiveID = glGetUniformLocation(shaderProg, "naive");
-    glUniform1i(shadowMapNaiveID, shadowParams.naive ? 1 : 0);
-    const GLint kernelOrderID = glGetUniformLocation(shaderProg, "kernelOrder");
-    glUniform1i(kernelOrderID, shadowParams.kernelOrder);
-    const GLint penumbraSizeID = glGetUniformLocation(shaderProg, "penumbraSize");
-    glUniform1i(penumbraSizeID, shadowParams.penumbraSize);
+    setUniform("bilinearPCF", shadowParams.bilinearPCF);
+    setUniform("tricubicPCF", shadowParams.tricubicPCF);
+    setUniform("ESM", shadowParams.ESM);
+    setUniform("EVSM", shadowParams.EVSM);
+    setUniform("naive", shadowParams.naive);
+    setUniform("kernelOrder", shadowParams.kernelOrder);
+    setUniform("penumbraSize", shadowParams.penumbraSize);
 
     // Soft shadow mapping uniforms
-    const GLint numberOfSamplesID = glGetUniformLocation(shaderProg, "numberOfSamples");
-    glUniform1i(numberOfSamplesID, shadowParams.numberOfSamples);
-    const GLint blockerSearchSizeID = glGetUniformLocation(shaderProg, "blockerSearchSize");
-    glUniform1i(blockerSearchSizeID, shadowParams.blockerSearchSize - (screenSpace ? 1 : 0));
-    const GLint kernelSizeID = glGetUniformLocation(shaderProg, "kernelSize");
-    glUniform1i(kernelSizeID, shadowParams.kernelSize);
-    const GLint lightSourceRadiusID = glGetUniformLocation(shaderProg, "lightSourceRadius");
-    glUniform1i(lightSourceRadiusID, shadowParams.lightSourceRadius);
+    setUniform("numberOfSamples", shadowParams.numberOfSamples);
+    setUniform("blockerSearchSize", shadowParams.blockerSearchSize - (screenSpace ? 1 : 0));
+    setUniform("kernelSize", shadowParams.kernelSize);
+    setUniform("lightSourceRadius", shadowParams.lightSourceRadius);
 
     if (shadowParams.SSSM) {
-        const GLint blockerThresholdID = glGetUniformLocation(shaderProg, "blockerThreshold");
-        glUniform1f(blockerThresholdID, shadowParams.blockerThreshold);
-        const GLint filterThresholdID = glGetUniformLocation(shaderProg, "filterThreshold");
-        glUniform1i(filterThresholdID, static_cast<GLint>(shadowParams.filterThreshold));
+        setUniform("blockerThreshold", shadowParams.blockerThreshold);
+        setUniform("filterThreshold", static_cast<GLint>(shadowParams.filterThreshold));
     } else if (shadowParams.RBSSM || shadowParams.SSRBSSM || shadowParams.revectorizationBasedAdaptiveSampling ||
                shadowParams.EDTSSM || shadowParams.SSEDTSSM) {
-        const GLint maxSearch = glGetUniformLocation(shaderProg, "maxSearch");
-        glUniform1i(maxSearch, shadowParams.maxSearch);
-        const GLint depthThreshold = glGetUniformLocation(shaderProg, "depthThreshold");
-        glUniform1f(depthThreshold, shadowParams.depthThreshold);
-        const GLint shadowMapStep = glGetUniformLocation(shaderProg, "shadowMapStep");
-        glUniform2f(shadowMapStep, 1.0f / static_cast<float>(shadowParams.shadowMapWidth),
-                    1.0f / static_cast<float>(shadowParams.shadowMapHeight));
-        const GLint currentShadowMapSampleID = glGetUniformLocation(shaderProg, "currentShadowMapSample");
-        glUniform1i(currentShadowMapSampleID, shadowParams.currentShadowMapSample);
-        const GLint quadTreeLevelID = glGetUniformLocation(shaderProg, "quadTreeLevel");
-        glUniform1i(quadTreeLevelID, shadowParams.quadTreeLevel);
-        const GLint RPCFID = glGetUniformLocation(shaderProg, "RPCF"); // revectorizationBasedAdaptiveSampling
-        glUniform1i(RPCFID, shadowParams.RPCF ? 1 : 0);
+        setUniform("maxSearch", shadowParams.maxSearch);
+        setUniform("depthThreshold", shadowParams.depthThreshold);
+        setUniform("shadowMapStep", glm::vec2(1.0f / static_cast<float>(shadowParams.shadowMapWidth),
+                                              1.0f / static_cast<float>(shadowParams.shadowMapHeight)));
+        setUniform("currentShadowMapSample", shadowParams.currentShadowMapSample);
+        setUniform("quadTreeLevel", shadowParams.quadTreeLevel);
+        setUniform("RPCF", shadowParams.RPCF);
     }
 
-    const GLint SATID = glGetUniformLocation(shaderProg, "SAT");
-    glUniform1i(SATID, shadowParams.SAT ? 1 : 0);
-    const GLint monteCarloID = glGetUniformLocation(shaderProg, "monteCarlo");
-    glUniform1i(monteCarloID, shadowParams.monteCarlo ? 1 : 0);
-    const GLint adaptiveSamplingID = glGetUniformLocation(shaderProg, "adaptiveSampling");
-    glUniform1i(adaptiveSamplingID, shadowParams.adaptiveSampling ? 1 : 0);
-    const GLint adaptiveSamplingLowerAccuracyID = glGetUniformLocation(shaderProg, "adaptiveSamplingLowerAccuracy");
-    glUniform1i(adaptiveSamplingLowerAccuracyID, shadowParams.adaptiveSamplingLowerAccuracy ? 1 : 0);
-    const GLint PCSSID = glGetUniformLocation(shaderProg, "PCSS");
-    glUniform1i(PCSSID, shadowParams.PCSS ? 1 : 0);
-    const GLint ESSMID = glGetUniformLocation(shaderProg, "ESSM");
-    glUniform1i(ESSMID, shadowParams.ESSM ? 1 : 0);
-    const GLint SSPCSSID = glGetUniformLocation(shaderProg, "SSPCSS");
-    glUniform1i(SSPCSSID, shadowParams.SSPCSS ? 1 : 0);
-    const GLint SSABSSID = glGetUniformLocation(shaderProg, "SSABSS");
-    glUniform1i(SSABSSID, shadowParams.SSABSS ? 1 : 0);
-    const GLint SSSMID = glGetUniformLocation(shaderProg, "SSSM");
-    glUniform1i(SSSMID, shadowParams.SSSM ? 1 : 0);
-    const GLint SSRBSSMID = glGetUniformLocation(shaderProg, "SSRBSSM");
-    glUniform1i(SSRBSSMID, shadowParams.SSRBSSM ? 1 : 0);
-    const GLint SSEDTSSMID = glGetUniformLocation(shaderProg, "SSEDTSSM");
-    glUniform1i(SSEDTSSMID, shadowParams.SSEDTSSM ? 1 : 0);
+    setUniform("SAT", shadowParams.SAT);
+    setUniform("monteCarlo", shadowParams.monteCarlo);
+    setUniform("adaptiveSampling", shadowParams.adaptiveSampling);
+    setUniform("adaptiveSamplingLowerAccuracy", shadowParams.adaptiveSamplingLowerAccuracy);
+    setUniform("PCSS", shadowParams.PCSS);
+    setUniform("ESSM", shadowParams.ESSM);
+    setUniform("SSPCSS", shadowParams.SSPCSS);
+    setUniform("SSABSS", shadowParams.SSABSS);
+    setUniform("SSSM", shadowParams.SSSM);
+    setUniform("SSRBSSM", shadowParams.SSRBSSM);
+    setUniform("SSEDTSSM", shadowParams.SSEDTSSM);
 
     configureMoments(shadowParams);
-    const GLint shadowMap = glGetUniformLocation(shaderProg, "shadowMap");
-    glUniform1i(shadowMap, 0);
+    setUniform("shadowMap", 0);
 
     if (shadowParams.renderFromGBuffer) {
-        const GLint vertexMap = glGetUniformLocation(shaderProg, "vertexMap");
-        glUniform1i(vertexMap, 8);
-        const GLint normalMap = glGetUniformLocation(shaderProg, "normalMap");
-        glUniform1i(normalMap, 9);
-        const GLint colorMap = glGetUniformLocation(shaderProg, "colorMap");
-        glUniform1i(colorMap, 10);
+        setUniform("vertexMap", 8);
+        setUniform("normalMap", 9);
+        setUniform("colorMap", 10);
 
         if (shadowParams.useSoftShadowMap) {
-            const GLint accumulationMap = glGetUniformLocation(shaderProg, "softShadowMap");
-            glUniform1i(accumulationMap, 1);
-            const GLint shadowIntensityMap = glGetUniformLocation(shaderProg, "shadowIntensityMap");
-            glUniform1i(shadowIntensityMap, 1);
+            setUniform("softShadowMap", 1);
+            setUniform("shadowIntensityMap", 1);
         } else if (screenSpace && (shadowParams.useHardShadowMap || shadowParams.usePartialAverageBlockerDepthMap)) {
-            const GLint hardShadowMap = glGetUniformLocation(shaderProg, "hardShadowMap");
-            glUniform1i(hardShadowMap, 1);
+            setUniform("hardShadowMap", 1);
         } else if (shadowParams.SAVSM || shadowParams.VSSM || shadowParams.ESSM || shadowParams.MSSM) {
-            const GLint SATShadowMap = glGetUniformLocation(shaderProg, "SATShadowMap");
-            glUniform1i(SATShadowMap, 1);
+            setUniform("SATShadowMap", 1);
         }
     }
 
     if (shadowParams.useHierarchicalShadowMap) {
-        const GLint hierarchicalShadowMap = glGetUniformLocation(shaderProg, "hierarchicalShadowMap");
-        glUniform1i(hierarchicalShadowMap, 11);
+        setUniform("hierarchicalShadowMap", 11);
     } else if (shadowParams.monteCarlo || shadowParams.adaptiveSampling) {
-        const GLint shadowMapArray = glGetUniformLocation(shaderProg, "shadowMapArray");
-        glUniform1i(shadowMapArray, 11);
+        setUniform("shadowMapArray", 11);
     }
 
     if (shadowParams.revectorizationBasedQuadTreeEvaluation) {
-        const GLint discontinuityMapArray = glGetUniformLocation(shaderProg, "discontinuityMapArray");
-        glUniform1i(discontinuityMapArray, 12);
-        const GLint visibilityMap = glGetUniformLocation(shaderProg, "visibilityMap");
-        glUniform1i(visibilityMap, 13);
+        setUniform("discontinuityMapArray", 12);
+        setUniform("visibilityMap", 13);
     }
 
     configureLinearization();
@@ -444,48 +418,34 @@ void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams) {
 }
 
 void MyGLGeometryViewer::configureRevectorization(const ShadowParams &shadowParams, int imageWidth, int imageHeight) {
+    const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
+        setUniformValue(glGetUniformLocation(prog, name), value);
+    };
+
     const glm::mat4 bias = makeBiasMatrix();
     const glm::mat4 biasedLightMVP = bias * shadowParams.lightMVP;
     const glm::mat4 inverseMVP = glm::inverse(biasedLightMVP);
 
-    const GLint width = glGetUniformLocation(shaderProg, "width");
-    glUniform1i(width, imageWidth);
-    const GLint height = glGetUniformLocation(shaderProg, "height");
-    glUniform1i(height, imageHeight);
-    const GLint shadowMapWidth = glGetUniformLocation(shaderProg, "shadowMapWidth");
-    glUniform1i(shadowMapWidth, shadowParams.shadowMapWidth);
-    const GLint shadowMapHeight = glGetUniformLocation(shaderProg, "shadowMapHeight");
-    glUniform1i(shadowMapHeight, shadowParams.shadowMapHeight);
-    const GLint shadowMapStep = glGetUniformLocation(shaderProg, "shadowMapStep");
-    glUniform2f(shadowMapStep, 1.0f / static_cast<float>(shadowParams.shadowMapWidth),
-                1.0f / static_cast<float>(shadowParams.shadowMapHeight));
-    const GLint maxSearch = glGetUniformLocation(shaderProg, "maxSearch");
-    glUniform1i(maxSearch, shadowParams.maxSearch);
-    const GLint depthThreshold = glGetUniformLocation(shaderProg, "depthThreshold");
-    glUniform1f(depthThreshold, shadowParams.depthThreshold);
-    const GLint shadowIntensityID = glGetUniformLocation(shaderProg, "shadowIntensity");
-    glUniform1f(shadowIntensityID, shadowParams.shadowIntensity);
-    const GLint lightMVPID = glGetUniformLocation(shaderProg, "lightMVP");
-    glUniformMatrix4fv(lightMVPID, 1, GL_FALSE, &biasedLightMVP[0][0]);
-    const GLint inverseLightMVPID = glGetUniformLocation(shaderProg, "inverseLightMVP");
-    glUniformMatrix4fv(inverseLightMVPID, 1, GL_FALSE, &inverseMVP[0][0]);
-    const GLint kernelOrderID = glGetUniformLocation(shaderProg, "kernelOrder");
-    glUniform1i(kernelOrderID, shadowParams.kernelOrder);
-    const GLint penumbraSizeID = glGetUniformLocation(shaderProg, "penumbraSize");
-    glUniform1i(penumbraSizeID, shadowParams.penumbraSize);
+    setUniform("width", imageWidth);
+    setUniform("height", imageHeight);
+    setUniform("shadowMapWidth", shadowParams.shadowMapWidth);
+    setUniform("shadowMapHeight", shadowParams.shadowMapHeight);
+    setUniform("shadowMapStep", glm::vec2(1.0f / static_cast<float>(shadowParams.shadowMapWidth),
+                                          1.0f / static_cast<float>(shadowParams.shadowMapHeight)));
+    setUniform("maxSearch", shadowParams.maxSearch);
+    setUniform("depthThreshold", shadowParams.depthThreshold);
+    setUniform("shadowIntensity", shadowParams.shadowIntensity);
+    setUniform("lightMVP", biasedLightMVP);
+    setUniform("inverseLightMVP", inverseMVP);
+    setUniform("kernelOrder", shadowParams.kernelOrder);
+    setUniform("penumbraSize", shadowParams.penumbraSize);
 
-    const GLint RSMSSID = glGetUniformLocation(shaderProg, "RSMSS");
-    glUniform1i(RSMSSID, shadowParams.RSMSS ? 1 : 0);
-    const GLint SMSRID = glGetUniformLocation(shaderProg, "SMSR");
-    glUniform1i(SMSRID, shadowParams.SMSR ? 1 : 0);
-    const GLint RPCFID = glGetUniformLocation(shaderProg, "RPCFPlusSMSR");
-    glUniform1i(RPCFID, shadowParams.RPCFPlusSMSR ? 1 : 0);
-    const GLint RPCFSubCoordID = glGetUniformLocation(shaderProg, "RPCFPlusRSMSS");
-    glUniform1i(RPCFSubCoordID, shadowParams.RPCFPlusRSMSS ? 1 : 0);
-    const GLint EDTSMID = glGetUniformLocation(shaderProg, "EDTSM");
-    glUniform1i(EDTSMID, shadowParams.EDTSM ? 1 : 0);
-    const GLint shadowID = glGetUniformLocation(shaderProg, "shadowMap");
-    glUniform1i(shadowID, 7);
+    setUniform("RSMSS", shadowParams.RSMSS);
+    setUniform("SMSR", shadowParams.SMSR);
+    setUniform("RPCFPlusSMSR", shadowParams.RPCFPlusSMSR);
+    setUniform("RPCFPlusRSMSS", shadowParams.RPCFPlusRSMSS);
+    setUniform("EDTSM", shadowParams.EDTSM);
+    setUniform("shadowMap", 7);
 
     glActiveTexture(GL_TEXTURE7);
     glBindTexture(GL_TEXTURE_2D, shadowParams.shadowMap);
@@ -506,23 +466,23 @@ void MyGLGeometryViewer::drawPlane(float x, float /*y*/, float z) {
 
 void MyGLGeometryViewer::drawMesh(const std::array<GLuint, 5> &VBOs, const Mesh &mesh,
                                   const std::array<GLuint, 4> &textures) {
+    const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
+        setUniformValue(glGetUniformLocation(prog, name), value);
+    };
+
     const int numberOfIndices = mesh.getIndicesSize();
     const int numberOfTexCoords = mesh.getTextureCoordsSize();
     const int numberOfColors = mesh.getColorsSize();
     const bool textureFromImage = mesh.textureFromImage();
     const int numberOfTextures = std::min(mesh.getNumberOfTextures(), static_cast<int>(textures.size()));
 
-    const GLint textureFromImageID = glGetUniformLocation(shaderProg, "useTextureForColoring");
-    glUniform1i(textureFromImageID, textureFromImage ? 1 : 0);
-
-    const GLint colorID = glGetUniformLocation(shaderProg, "useMeshColor");
-    glUniform1i(colorID, numberOfColors > 0 ? 1 : 0);
+    setUniform("useTextureForColoring", textureFromImage);
+    setUniform("useMeshColor", numberOfColors > 0);
 
     if (textureFromImage) {
         for (int tex = 0; tex < numberOfTextures; tex++) {
             const std::string textureName = "texture" + std::to_string(tex);
-            const GLint textureID = glGetUniformLocation(shaderProg, textureName.c_str());
-            glUniform1i(textureID, 2 + tex);
+            setUniform(textureName.c_str(), 2 + tex);
             glActiveTexture(GL_TEXTURE2 + tex);
             glBindTexture(GL_TEXTURE_2D, textures[static_cast<size_t>(tex)]);
         }
@@ -594,29 +554,25 @@ void MyGLGeometryViewer::loadVBOs(const std::array<GLuint, 5> &VBOs, const Mesh 
     const auto &colors = scene.getColors();
     const auto &indices = scene.getIndices();
 
-    glBindBuffer(GL_ARRAY_BUFFER, VBOs[0]);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(pointCloud.size() * sizeof(float)), pointCloud.data(),
-                 GL_DYNAMIC_DRAW);
+    auto uploadBuffer = [](GLenum target, GLuint vbo, const auto &buffer) {
+        using ElementType = typename std::decay_t<decltype(buffer)>::value_type;
+        glBindBuffer(target, vbo);
+        glBufferData(target, static_cast<GLsizeiptr>(buffer.size() * sizeof(ElementType)), buffer.data(),
+                     GL_DYNAMIC_DRAW);
+    };
 
-    glBindBuffer(GL_ARRAY_BUFFER, VBOs[1]);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(normalVector.size() * sizeof(float)), normalVector.data(),
-                 GL_DYNAMIC_DRAW);
+    uploadBuffer(GL_ARRAY_BUFFER, VBOs[0], pointCloud);
+    uploadBuffer(GL_ARRAY_BUFFER, VBOs[1], normalVector);
 
     if (!texCoords.empty()) {
-        glBindBuffer(GL_ARRAY_BUFFER, VBOs[2]);
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(texCoords.size() * sizeof(float)), texCoords.data(),
-                     GL_DYNAMIC_DRAW);
+        uploadBuffer(GL_ARRAY_BUFFER, VBOs[2], texCoords);
     }
 
     if (!colors.empty()) {
-        glBindBuffer(GL_ARRAY_BUFFER, VBOs[3]);
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(colors.size() * sizeof(float)), colors.data(),
-                     GL_DYNAMIC_DRAW);
+        uploadBuffer(GL_ARRAY_BUFFER, VBOs[3], colors);
     }
 
     if (!indices.empty()) {
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, VBOs[4]);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * sizeof(int)), indices.data(),
-                     GL_DYNAMIC_DRAW);
+        uploadBuffer(GL_ELEMENT_ARRAY_BUFFER, VBOs[4], indices);
     }
 }

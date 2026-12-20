@@ -1,5 +1,9 @@
 #include "Viewers/MyGLTextureViewer.h"
 
+#include <initializer_list>
+#include <type_traits>
+#include <utility>
+
 void MyGLTextureViewer::createDepthComponentTextureArray(GLuint texture, int imageWidth, int imageHeight, int size) {
     glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -95,28 +99,27 @@ void MyGLTextureViewer::loadFrameBufferTexture(int x, int y, int width, int heig
 }
 
 void MyGLTextureViewer::loadQuad() {
+    auto createStaticBuffer = [](GLuint &buffer, GLenum target, const auto &data) {
+        using ElementType = typename std::decay_t<decltype(data)>::value_type;
+        glGenBuffers(1, &buffer);
+        glBindBuffer(target, buffer);
+        glBufferData(target, static_cast<GLsizeiptr>(data.size() * sizeof(ElementType)), data.data(), GL_STATIC_DRAW);
+    };
+
     const std::array<GLfloat, 8> cubeTexcoords = {{-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f}};
-    glGenBuffers(1, &vbo_cube_texcoords);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo_cube_texcoords);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(cubeTexcoords.size() * sizeof(GLfloat)), cubeTexcoords.data(),
-                 GL_STATIC_DRAW);
+    createStaticBuffer(vbo_cube_texcoords, GL_ARRAY_BUFFER, cubeTexcoords);
 
     const std::array<GLuint, 6> cubeElements = {{3, 1, 0, 2, 3, 0}};
-    glGenBuffers(1, &ibo_cube_elements);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_cube_elements);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(cubeElements.size() * sizeof(GLuint)),
-                 cubeElements.data(), GL_STATIC_DRAW);
+    createStaticBuffer(ibo_cube_elements, GL_ELEMENT_ARRAY_BUFFER, cubeElements);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
 void MyGLTextureViewer::cleanup() {
-    if (vbo_cube_texcoords != 0) {
-        glDeleteBuffers(1, &vbo_cube_texcoords);
-        vbo_cube_texcoords = 0;
-    }
-    if (ibo_cube_elements != 0) {
-        glDeleteBuffers(1, &ibo_cube_elements);
-        ibo_cube_elements = 0;
+    for (GLuint *buffer : {&vbo_cube_texcoords, &ibo_cube_elements}) {
+        if (*buffer != 0) {
+            const GLuint released = std::exchange(*buffer, 0u);
+            glDeleteBuffers(1, &released);
+        }
     }
 }
 
