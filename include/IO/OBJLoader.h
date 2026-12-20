@@ -1,8 +1,8 @@
-/*    
+/*
       glm.h
       Nate Robins, 1997, 2000
       nate@pobox.com, http://www.pobox.com/~nate
- 
+
       Wavefront OBJ model file format reader/writer/manipulator.
 
       Includes routines for generating smooth normals with
@@ -11,91 +11,85 @@
 
  */
 
-
 #if defined(__APPLE__) || defined(MACOSX)
 #include <GLUT/glut.h>
 #else
 #include <GL/glut.h>
 #endif
 
-
 #ifndef M_PI
 #define M_PI 3.14159265f
 #endif
 
-#define GLM_NONE     (0)            /* render with only vertices */
-#define GLM_FLAT     (1 << 0)       /* render with facet normals */
-#define GLM_SMOOTH   (1 << 1)       /* render with vertex normals */
-#define GLM_TEXTURE  (1 << 2)       /* render with texture coords */
-#define GLM_COLOR    (1 << 3)       /* render with colors */
-#define GLM_MATERIAL (1 << 4)       /* render with materials */
+#define GLM_NONE (0)          /* render with only vertices */
+#define GLM_FLAT (1 << 0)     /* render with facet normals */
+#define GLM_SMOOTH (1 << 1)   /* render with vertex normals */
+#define GLM_TEXTURE (1 << 2)  /* render with texture coords */
+#define GLM_COLOR (1 << 3)    /* render with colors */
+#define GLM_MATERIAL (1 << 4) /* render with materials */
 
-
-/* GLMmaterial: Structure that defines a material in a model. 
+/* GLMmaterial: Structure that defines a material in a model.
  */
-typedef struct _GLMmaterial
-{
-  char*   name;                 /* name of material */
-  GLfloat diffuse[4];           /* diffuse component */
-  GLfloat ambient[4];           /* ambient component */
-  GLfloat specular[4];          /* specular component */
-  GLfloat emmissive[4];         /* emmissive component */
-  GLfloat shininess;            /* specular exponent */
+typedef struct _GLMmaterial {
+    char *name;           /* name of material */
+    GLfloat diffuse[4];   /* diffuse component */
+    GLfloat ambient[4];   /* ambient component */
+    GLfloat specular[4];  /* specular component */
+    GLfloat emmissive[4]; /* emmissive component */
+    GLfloat shininess;    /* specular exponent */
 } GLMmaterial;
 
 /* GLMtriangle: Structure that defines a triangle in a model.
  */
 typedef struct _GLMtriangle {
-  GLuint vindices[3];           /* array of triangle vertex indices */
-  GLuint nindices[3];           /* array of triangle normal indices */
-  GLuint tindices[3];           /* array of triangle texcoord indices*/
-  GLuint findex;                /* index of triangle facet normal */
+    GLuint vindices[3]; /* array of triangle vertex indices */
+    GLuint nindices[3]; /* array of triangle normal indices */
+    GLuint tindices[3]; /* array of triangle texcoord indices*/
+    GLuint findex;      /* index of triangle facet normal */
 } GLMtriangle;
 
 /* GLMgroup: Structure that defines a group in a model.
  */
 typedef struct _GLMgroup {
-  char*             name;           /* name of this group */
-  GLuint            numtriangles;   /* number of triangles in this group */
-  GLuint*           triangles;      /* array of triangle indices */
-  GLuint            material;       /* index to material for group */
-  struct _GLMgroup* next;           /* pointer to next group in model */
+    char *name;             /* name of this group */
+    GLuint numtriangles;    /* number of triangles in this group */
+    GLuint *triangles;      /* array of triangle indices */
+    GLuint material;        /* index to material for group */
+    struct _GLMgroup *next; /* pointer to next group in model */
 } GLMgroup;
 
 /* GLMmodel: Structure that defines a model.
  */
 typedef struct _GLMmodel {
-  char*        pathname;        /* path to this model */
-  char*        mtllibname;      /* name of the material library */
-  GLfloat*     vertices;        /* array of vertices  */
-  GLfloat*     normals;         /* array of normals */
-  GLfloat*     texcoords;       /* array of texture coordinates */
-  GLfloat*     facetnorms;      /* array of facetnorms */
-  GLMtriangle* triangles;       /* array of triangles */
-  GLMmaterial* materials;       /* array of materials */
-  GLMgroup*    groups;          /* linked list of groups */
+    char *pathname;         /* path to this model */
+    char *mtllibname;       /* name of the material library */
+    GLfloat *vertices;      /* array of vertices  */
+    GLfloat *normals;       /* array of normals */
+    GLfloat *texcoords;     /* array of texture coordinates */
+    GLfloat *facetnorms;    /* array of facetnorms */
+    GLMtriangle *triangles; /* array of triangles */
+    GLMmaterial *materials; /* array of materials */
+    GLMgroup *groups;       /* linked list of groups */
 
-  GLuint       numvertices;     /* number of vertices in model */
-  GLuint       numnormals;      /* number of normals in model */
-  GLuint       numtexcoords;    /* number of texcoords in model */
-  GLuint       numfacetnorms;   /* number of facetnorms in model */
-  GLuint       numtriangles;    /* number of triangles in model */
-  GLuint       nummaterials;    /* number of materials in model */
-  GLuint       numgroups;       /* number of groups in model */
+    GLuint numvertices;   /* number of vertices in model */
+    GLuint numnormals;    /* number of normals in model */
+    GLuint numtexcoords;  /* number of texcoords in model */
+    GLuint numfacetnorms; /* number of facetnorms in model */
+    GLuint numtriangles;  /* number of triangles in model */
+    GLuint nummaterials;  /* number of materials in model */
+    GLuint numgroups;     /* number of groups in model */
 
-  GLfloat      position[3];     /* position of the model */
+    GLfloat position[3]; /* position of the model */
 
 } GLMmodel;
-
 
 /* glmUnitize: "unitize" a model by translating it to the origin and
  * scaling it to fit in a unit cube around the origin.  Returns the
  * scalefactor used.
  *
- * model - properly initialized GLMmodel structure 
+ * model - properly initialized GLMmodel structure
  */
-GLfloat
-glmUnitize(GLMmodel* model);
+GLfloat glmUnitize(GLMmodel *model);
 
 /* glmDimensions: Calculates the dimensions (width, height, depth) of
  * a model.
@@ -103,25 +97,22 @@ glmUnitize(GLMmodel* model);
  * model      - initialized GLMmodel structure
  * dimensions - array of 3 GLfloats (GLfloat dimensions[3])
  */
-GLvoid
-glmDimensions(GLMmodel* model, GLfloat* dimensions);
+GLvoid glmDimensions(GLMmodel *model, GLfloat *dimensions);
 
 /* glmScale: Scales a model by a given amount.
- * 
+ *
  * model - properly initialized GLMmodel structure
  * scale - scalefactor (0.5 = half as large, 2.0 = twice as large)
  */
-GLvoid
-glmScale(GLMmodel* model, GLfloat* scale);
+GLvoid glmScale(GLMmodel *model, GLfloat *scale);
 
 /* glmReverseWinding: Reverse the polygon winding for all polygons in
  * this model.  Default winding is counter-clockwise.  Also changes
  * the direction of the normals.
- * 
- * model - properly initialized GLMmodel structure 
+ *
+ * model - properly initialized GLMmodel structure
  */
-GLvoid
-glmReverseWinding(GLMmodel* model);
+GLvoid glmReverseWinding(GLMmodel *model);
 
 /* glmFacetNormals: Generates facet normals for a model (by taking the
  * cross product of the two vectors derived from the sides of each
@@ -129,8 +120,7 @@ glmReverseWinding(GLMmodel* model);
  *
  * model - initialized GLMmodel structure
  */
-GLvoid
-glmFacetNormals(GLMmodel* model);
+GLvoid glmFacetNormals(GLMmodel *model);
 
 /* glmVertexNormals: Generates smooth vertex normals for a model.
  * First builds a list of all the triangles each vertex is in.  Then
@@ -148,8 +138,7 @@ glmFacetNormals(GLMmodel* model);
  * model - initialized GLMmodel structure
  * angle - maximum angle (in degrees) to smooth across
  */
-GLvoid
-glmVertexNormals(GLMmodel* model, GLfloat angle);
+GLvoid glmVertexNormals(GLMmodel *model, GLfloat angle);
 
 /* glmLinearTexture: Generates texture coordinates according to a
  * linear projection of the texture map.  It generates these by
@@ -157,8 +146,7 @@ glmVertexNormals(GLMmodel* model, GLfloat angle);
  *
  * model - pointer to initialized GLMmodel structure
  */
-GLvoid
-glmLinearTexture(GLMmodel* model);
+GLvoid glmLinearTexture(GLMmodel *model);
 
 /* glmSpheremapTexture: Generates texture coordinates according to a
  * spherical projection of the texture map.  Sometimes referred to as
@@ -171,24 +159,21 @@ glmLinearTexture(GLMmodel* model);
  *
  * model - pointer to initialized GLMmodel structure
  */
-GLvoid
-glmSpheremapTexture(GLMmodel* model);
+GLvoid glmSpheremapTexture(GLMmodel *model);
 
 /* glmDelete: Deletes a GLMmodel structure.
  *
  * model - initialized GLMmodel structure
  */
-GLvoid
-glmDelete(GLMmodel* model);
+GLvoid glmDelete(GLMmodel *model);
 
 /* glmReadOBJ: Reads a model description from a Wavefront .OBJ file.
  * Returns a pointer to the created object which should be free'd with
  * glmDelete().
  *
- * filename - name of the file containing the Wavefront .OBJ format data.  
+ * filename - name of the file containing the Wavefront .OBJ format data.
  */
-GLMmodel* 
-glmReadOBJ(const char* filename);
+GLMmodel *glmReadOBJ(const char *filename);
 
 /* glmWriteOBJ: Writes a model description in Wavefront .OBJ format to
  * a file.
@@ -202,8 +187,7 @@ glmReadOBJ(const char* filename);
  *            GLM_TEXTURE -  write texture coords
  *            GLM_FLAT and GLM_SMOOTH should not both be specified.
  */
-GLvoid
-glmWriteOBJ(GLMmodel* model, const char* filename, GLuint mode);
+GLvoid glmWriteOBJ(GLMmodel *model, const char *filename, GLuint mode);
 
 /* glmDraw: Renders the model to the current OpenGL context using the
  * mode specified.
@@ -216,8 +200,7 @@ glmWriteOBJ(GLMmodel* model, const char* filename, GLuint mode);
  *            GLM_TEXTURE -  render with texture coords
  *            GLM_FLAT and GLM_SMOOTH should not both be specified.
  */
-GLvoid
-glmDraw(GLMmodel* model, GLuint mode);
+GLvoid glmDraw(GLMmodel *model, GLuint mode);
 
 /* glmList: Generates and returns a display list for the model using
  * the mode specified.
@@ -228,10 +211,9 @@ glmDraw(GLMmodel* model, GLuint mode);
  *            GLM_FLAT    -  render with facet normals
  *            GLM_SMOOTH  -  render with vertex normals
  *            GLM_TEXTURE -  render with texture coords
- *            GLM_FLAT and GLM_SMOOTH should not both be specified.  
+ *            GLM_FLAT and GLM_SMOOTH should not both be specified.
  */
-GLuint
-glmList(GLMmodel* model, GLuint mode);
+GLuint glmList(GLMmodel *model, GLuint mode);
 
 /* glmWeld: eliminate (weld) vectors that are within an epsilon of
  * each other.
@@ -241,8 +223,7 @@ glmList(GLMmodel* model, GLuint mode);
  *              ( 0.00001 is a good start for a unitized model)
  *
  */
-GLvoid
-glmWeld(GLMmodel* model, GLfloat epsilon);
+GLvoid glmWeld(GLMmodel *model, GLfloat epsilon);
 
 /* glmReadPPM: read a PPM raw (type P6) file.  The PPM file has a header
  * that should look something like:
@@ -272,5 +253,4 @@ glmWeld(GLMmodel* model, GLfloat epsilon);
  * height     - will contain the height of the image on return.
  *
  */
-GLubyte* 
-glmReadPPM(const char* filename, int* width, int* height);
+GLubyte *glmReadPPM(const char *filename, int *width, int *height);

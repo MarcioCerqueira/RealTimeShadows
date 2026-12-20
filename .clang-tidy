@@ -25,5 +25,5 @@ WarningsAsErrors: ''
 HeaderFilterRegex: '.*[/\\](include|src|tests)[/\\].*'
 ExcludeHeaderFilterRegex: '.*([/\\](glm|vcpkg_installed|build)[/\\]|Microsoft Visual Studio|Windows Kits|NVIDIA GPU Computing Toolkit|^/usr/|^/opt/|^/Library/).*'
 SystemHeaders: false
-FormatStyle: none
+FormatStyle: file
 ...

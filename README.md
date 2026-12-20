@@ -1,54 +1,56 @@
 # Real-Time Shadows
 
-A collection of C++/GLSL (and CUDA) applications implementing hard and soft real-time shadow algorithms on a shared codebase, plus Unity shader includes for hard shadow anti-aliasing.
+A unified C++/GLSL (and optional CUDA) application implementing hard and soft real-time shadow algorithms on a shared codebase, plus Unity shader includes for hard shadow anti-aliasing.
 
 ## Repository Structure
 
 | Path | Description |
 | --- | --- |
-| `include/` | Consolidated C++/CUDA headers (app helpers, scene/mesh/light loaders, viewers, filters, CUDA PBA2D EDT, and bundled GLM 0.9.3.1). |
-| `src/` | Consolidated C++/CUDA implementation files, including shared libraries (`RealTimeShadowsCommon`, `RealTimeShadowsEDT`) and app entry points in `src/Apps/`. |
+| `include/` | Consolidated C++/CUDA headers (app context/renderers, scene/mesh/light loaders, viewers, filters, CUDA PBA2D EDT, and bundled GLM 0.9.3.1). |
+| `src/` | Consolidated C++/CUDA implementation files, including shared libraries (`RealTimeShadowsCommon`, optional `RealTimeShadowsEDT`) and the unified application in `src/Apps/`. |
 | `Shaders/` | Consolidated GLSL shaders organized into `Common/`, `ShadowVolumes/`, `HardShadow/`, and `SoftShadow/`. |
 | `RBSMinUnity/` | Unity shader includes (`UnityShadowLibrary.cginc` and `RBSM.cginc`) for hard shadow anti-aliasing (see [Unity Shaders (RBSM)](#unity-shaders-rbsm) below). |
-| `tests/` | CTest runtime rendering smoke-test runner (`ValidateRenderTest`) verifying shadow image output for `ShadowMapping`, `ShadowVolumes`, and `SoftShadowMapping`. |
+| `tests/` | CTest runtime rendering smoke-test runner (`ValidateRenderTest`) verifying shadow image output across all 29 techniques in `RealTimeShadows`. |
 | `Configs/` | Scene configuration files (`.txt`) specifying meshes, textures, transforms, camera, and light positions. |
 | `OBJ/` | 3D mesh assets and textures referenced by `Configs/`. See [OBJ/Acknowledgments.txt](OBJ/Acknowledgments.txt). |
 
-## Applications & Supported Techniques
+## Application & Supported Techniques
 
-### `ShadowMapping` (Hard Shadow Mapping, OpenGL + CUDA)
+### `RealTimeShadows` (Unified App: Shadow Volumes + Hard & Soft Shadow Mapping)
 
-A C++/GLSL/CUDA application (`src/Apps/ShadowMappingMain.cpp`) for hard shadow mapping supporting:
+A single C++/GLSL application (`src/Apps/Main.cpp`) that lazily initializes each shadow pipeline and supports switching techniques at startup (`--technique`) or interactively via the right-click context menu:
 
-- Traditional Shadow Mapping
-- Percentage-Closer Filtering (PCF)
-- Variance Shadow Mapping (VSM)
-- Exponential Shadow Mapping (ESM)
-- Exponential Variance Shadow Mapping (EVSM)
-- Shadow Map Silhouette Revectorization (SMSR)
-- Moment Shadow Mapping (MSM)
-- Revectorization-Based Shadow Mapping (RBSM)
-- Euclidean Distance Transform Shadow Mapping (EDTSM, CUDA-accelerated)
+#### Stencil Shadow Volumes (`ShadowVolumesRenderer`, CPU/OpenGL)
 
-### `ShadowVolumes` (Stencil Shadow Volumes, CPU/OpenGL)
+- Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate ground-truth hard shadows without CUDA (not optimized for performance).
 
-A C++/GLSL application (`src/Apps/ShadowVolumesMain.cpp`) for shadow computation through traditional and stencil shadow volumes. It computes accurate ground-truth hard shadows for a given scenario (without CUDA), though it is not optimized for performance.
+#### Hard Shadow Mapping (`HardShadowRenderer`, OpenGL + optional CUDA)
 
-### `SoftShadowMapping` (Soft Shadow Mapping, OpenGL + CUDA)
+- Traditional Shadow Mapping (`TraditionalSM`)
+- Bilinear & Tricubic Percentage-Closer Filtering (`BilinearPCF`, `TricubicPCF`)
+- Variance Shadow Mapping (`VSM`)
+- Exponential Shadow Mapping (`ESM`)
+- Exponential Variance Shadow Mapping (`EVSM`)
+- Moment Shadow Mapping (`MSM`)
+- Shadow Map Silhouette Revectorization (`ConservativeSMSR`, `NonConservativeSMSR`)
+- Revectorization-Based Shadow Mapping (`RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`)
+- Euclidean Distance Transform Shadow Mapping (`EDTSM`, CUDA-accelerated)
 
-A C++/GLSL/CUDA application (`src/Apps/SoftShadowMappingMain.cpp`) for soft shadow computation supporting:
+#### Soft Shadow Mapping (`SoftShadowRenderer`, OpenGL + optional CUDA)
 
-- Percentage-Closer Soft Shadows (PCSS)
-- Summed-Area Variance Shadow Mapping (SAVSM)
-- Variance Soft Shadow Mapping (VSSM)
-- Exponential Soft Shadow Mapping (ESSM)
-- Moment Soft Shadow Mapping (MSSM)
-- Separable Soft Shadow Mapping (SSSM)
-- Screen-Space Percentage-Closer Soft Shadows (SSPCSS)
-- Screen Space Anisotropic Blurred Soft Shadows (SSABSS)
-- Monte Carlo and Adaptive Light Source Sampling (quadtree-based)
-- Revectorization-Based Accurate Soft Shadowing (RBSSM)
-- Euclidean Distance Transform Soft Shadow Mapping (EDTSSM, CUDA-accelerated)
+- Percentage-Closer Soft Shadows (`PCSS`)
+- Summed-Area Variance Shadow Mapping (`SAVSM`)
+- Variance Soft Shadow Mapping (`VSSM`)
+- Exponential Soft Shadow Mapping (`ESSM`)
+- Moment Soft Shadow Mapping (`MSSM`)
+- Revectorization-Based Soft Shadow Mapping (`RBSSM`)
+- Euclidean Distance Transform Soft Shadow Mapping (`EDTSSM`, CUDA-accelerated)
+- Screen-Space Percentage-Closer Soft Shadows (`SSPCSS`)
+- Screen Space Anisotropic Blurred Soft Shadows (`SSABSS`)
+- Separable Soft Shadow Mapping (`SSSM`)
+- Screen-Space Revectorization-Based Soft Shadow Mapping (`SSRBSSM`)
+- Screen-Space Euclidean Distance Transform Soft Shadow Mapping (`SSEDTSSM`, CUDA-accelerated)
+- Monte Carlo and Adaptive Light Source Sampling (`MonteCarlo`, `AdaptiveSampling`, `RBAdaptiveSampling`)
 
 ## Unity Shaders (RBSM)
 
@@ -79,12 +81,12 @@ These Unity shader files are in the public domain. If this work is useful for yo
 - **GLEW**
 - **FreeGLUT** (or GLUT)
 - **OpenCV** 3.x or 4.x (`core`, `imgproc`, `imgcodecs` with PNG and JPEG support)
-- **NVIDIA CUDA Toolkit** 11+ and an NVIDIA GPU *(required only for `ShadowMapping` and `SoftShadowMapping`; `ShadowVolumes` builds without CUDA)*
+- **NVIDIA CUDA Toolkit** 11+ and an NVIDIA GPU *(optional — required only for `EDTSM`, `EDTSSM`, and `SSEDTSSM`; the remaining 26 techniques build and run without CUDA)*
 - **GLM 0.9.3.1** is already bundled in `include/glm/` — no separate install needed.
 
 > **GPU / OpenGL Driver Notes**
-> - `ShadowMapping` and `SoftShadowMapping` use CUDA–OpenGL interoperability and `cudaTextureObject_t`.
-> - The applications use the `GL_DEPTH_COMPONENT32F_NV` texture format (`GL_NV_depth_buffer_float`), and `SoftShadowMapping` also uses `glTexStorage3D` (OpenGL 4.2+ / `GL_ARB_texture_storage`) and `GL_TEXTURE_2D_ARRAY`. An NVIDIA GPU with up-to-date OpenGL drivers is recommended.
+> - `EDTSM`, `EDTSSM`, and `SSEDTSSM` use CUDA–OpenGL interoperability and `cudaTextureObject_t`.
+> - Hard and soft shadow mapping techniques use the `GL_DEPTH_COMPONENT32F_NV` texture format (`GL_NV_depth_buffer_float`), and accurate soft shadow mapping also uses `glTexStorage3D` (OpenGL 4.2+ / `GL_ARB_texture_storage`) and `GL_TEXTURE_2D_ARRAY`. An NVIDIA GPU with up-to-date OpenGL drivers is recommended.
 
 ## Installing Dependencies
 
@@ -93,7 +95,7 @@ These Unity shader files are in the public domain. If this work is useful for yo
 The repository includes a [vcpkg.json](vcpkg.json) manifest listing `freeglut`, `glew`, and a minimal `opencv4` build (`jpeg` and `png` codecs).
 
 1. Install **Visual Studio 2022** with the **Desktop development with C++** workload (includes MSVC, CMake, and vcpkg).
-2. *(Optional, for `ShadowMapping` and `SoftShadowMapping`)* Install the **NVIDIA CUDA Toolkit** so `nvcc` is on your `PATH`.
+2. *(Optional, for `EDTSM`, `EDTSSM`, and `SSEDTSSM`)* Install the **NVIDIA CUDA Toolkit** so `nvcc` is on your `PATH`.
 3. When configuring CMake (below), pass the vcpkg toolchain file — either Visual Studio 2022's built-in vcpkg or your own `VCPKG_ROOT` installation. vcpkg will automatically download and build `freeglut`, `glew`, and `opencv4`.
 
 > **Manual Windows setup (without vcpkg):** Install GLEW, FreeGLUT, and OpenCV manually and pass `-DCMAKE_PREFIX_PATH=<paths>` (and `-DOpenCV_DIR=<path-to-OpenCVConfig.cmake>`) to CMake.
@@ -106,7 +108,7 @@ sudo apt install build-essential cmake libgl1-mesa-dev libglu1-mesa-dev \
     libglew-dev freeglut3-dev libopencv-dev
 ```
 
-For `ShadowMapping` and `SoftShadowMapping`, also install the [NVIDIA CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) and ensure `nvcc` is in your `PATH`.
+To enable `EDTSM`, `EDTSSM`, and `SSEDTSSM`, also install the [NVIDIA CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) and ensure `nvcc` is in your `PATH`.
 
 ### macOS
 
@@ -114,7 +116,7 @@ For `ShadowMapping` and `SoftShadowMapping`, also install the [NVIDIA CUDA Toolk
 brew install cmake glew freeglut opencv
 ```
 
-Because CUDA is not available on modern macOS, CMake will automatically skip `ShadowMapping` and `SoftShadowMapping` and build `ShadowVolumes`.
+Because CUDA is not available on modern macOS, CMake builds `RealTimeShadows` without the 3 CUDA EDT techniques (`EDTSM`, `EDTSSM`, `SSEDTSSM`).
 
 ## Building with CMake
 
@@ -130,7 +132,7 @@ cmake --build build --config Release
 
 *(If you use a standalone vcpkg clone, replace `$vcpkgToolchain` with `"$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"`.)*
 
-Executables are written to `build\Release\ShadowVolumes.exe`, `build\Release\ShadowMapping.exe`, and `build\Release\SoftShadowMapping.exe`.
+The executable is written to `build\Release\RealTimeShadows.exe`.
 
 ### Linux / macOS
 
@@ -139,30 +141,31 @@ cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-Executables are written to `build/ShadowVolumes`, `build/ShadowMapping`, and `build/SoftShadowMapping`.
+The executable is written to `build/RealTimeShadows`.
 
-### Building Individual Targets & CMake Options
-
-Build only one target:
-
-```bash
-cmake --build build --config Release --target ShadowVolumes
-```
-
-Configure which targets or CUDA architectures to build:
+### CMake Options
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `-DBUILD_SHADOW_VOLUMES=ON\|OFF` | `ON` | Build `ShadowVolumes` (no CUDA required) |
-| `-DBUILD_SHADOW_MAPPING=ON\|OFF` | `ON` | Build `ShadowMapping` (requires CUDA Toolkit) |
-| `-DBUILD_SOFT_SHADOW_MAPPING=ON\|OFF` | `ON` | Build `SoftShadowMapping` (requires CUDA Toolkit) |
+| `-DRTS_ENABLE_CUDA=ON\|OFF` | `ON` | Enable CUDA-accelerated EDT techniques (`EDTSM`, `EDTSSM`, `SSEDTSSM`) when `nvcc` is available |
+| `-DRTS_ENABLE_CLANG_TIDY=ON\|OFF` | `OFF` | Enable `clang-tidy` static analysis during C++ builds |
 | `-DCMAKE_CUDA_ARCHITECTURES="75;86"` | `all-major` (CMake ≥ 3.23) | Target GPU compute capabilities for CUDA code |
 
-If `nvcc` is not detected during configure, CMake logs a warning and builds only `ShadowVolumes`.
+If `nvcc` is not detected during configure, CMake logs a warning and builds `RealTimeShadows` with the 3 CUDA EDT techniques disabled.
 
-## Running the Applications
+## Formatting & Static Analysis
 
-Each executable takes a scene configuration file as its first command-line argument and optional flags:
+- **`clang-format`** (`.clang-format` / `.clang-format-ignore`) handles code formatting and style checks (excluding `include/glm/` and `RBSMinUnity/`):
+  ```powershell
+  cmake --build build --config Release --target format        # Auto-format C++/CUDA sources
+  cmake --build build --config Release --target format-check  # Check formatting (CI-friendly)
+  ```
+- **`clang-tidy`** (`.clang-tidy`) runs static analysis on C++ targets:
+  - Configure with `-DRTS_ENABLE_CLANG_TIDY=ON` to run during builds, or run on demand via MSBuild / `clang-tidy -p build`.
+
+## Running the Application
+
+`RealTimeShadows` takes a scene configuration file as its first command-line argument and optional flags:
 
 - `--output <image_path>` — Render frames, save the final frame to an image file (e.g., PNG), print `PERF:` timing metrics, and exit automatically.
 - `--technique <name>` — Select a specific shadow technique at startup (case-insensitive; e.g., `TraditionalSM`, `ConservativeSMSR`, `PCSS`, `SSABSS`, `RBAdaptiveSampling`).
@@ -177,17 +180,17 @@ Each executable takes a scene configuration file as its first command-line argum
 **Windows (PowerShell):**
 
 ```powershell
-.\build\Release\ShadowMapping.exe Configs/Armadillo.txt
-.\build\Release\ShadowVolumes.exe Configs/Armadillo.txt
-.\build\Release\SoftShadowMapping.exe Configs/Armadillo.txt
+.\build\Release\RealTimeShadows.exe Configs/Armadillo.txt
+.\build\Release\RealTimeShadows.exe Configs/Armadillo.txt --technique HardShadow
+.\build\Release\RealTimeShadows.exe Configs/Armadillo.txt --technique PCSS
 ```
 
 **Linux / macOS:**
 
 ```bash
-./build/ShadowMapping Configs/Armadillo.txt
-./build/ShadowVolumes Configs/Armadillo.txt
-./build/SoftShadowMapping Configs/Armadillo.txt
+./build/RealTimeShadows Configs/Armadillo.txt
+./build/RealTimeShadows Configs/Armadillo.txt --technique HardShadow
+./build/RealTimeShadows Configs/Armadillo.txt --technique PCSS
 ```
 
 *(In Visual Studio, `VS_DEBUGGER_WORKING_DIRECTORY` is preconfigured to the repository root; pass e.g. `Configs/Armadillo.txt` as Command Arguments in the project's Debugging properties.)*
@@ -211,7 +214,7 @@ Each executable takes a scene configuration file as its first command-line argum
 
 ## Running Tests
 
-The repository includes **29 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`) covering `ShadowMapping`, `ShadowVolumes`, and `SoftShadowMapping`. Each test runs an application offscreen at 1920×1080 on `Configs/Door.txt` by default, saves its output to `build/test_outputs/`, and checks image validity and frame-time budgets. Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
+The repository includes **29 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`) exercising `RealTimeShadows` across shadow volumes, hard shadow mapping, and soft shadow mapping. Each test runs offscreen at 1920×1080 on `Configs/Door.txt` by default, saves its output to `build/test_outputs/`, and checks image validity and frame-time budgets. Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
 
 ```powershell
 # Windows (PowerShell)
@@ -232,9 +235,9 @@ Use `-DRTS_TEST_SCENE=<config>` to override the scene, or `-DBUILD_TESTING=OFF` 
 - **Right-click**: Open the context menu to switch shadow techniques, enable/disable scene/light/camera transformations, toggle light animation, adjust parameters, or print scene coordinates to the console.
 - **Arrow keys / Page Up / Page Down**: Move or rotate the selected target (scene, camera, or light), or adjust shadow parameters when toggled on in the menu.
 - **`Esc`**: Exit the application.
-- **Additional keys in `SoftShadowMapping`**:
-  - `s`: Toggle Summed-Area Table (SAT) mode
-  - `k`: Print current kernel size
+- **Additional keys:**
+  - `s`: Toggle Summed-Area Table (SAT) mode (soft shadow mapping)
+  - `k`: Print current kernel size (Gaussian order for hard shadows, kernel size for soft shadows)
   - `b`: Print current blocker search size
   - `q`: Print current quadtree shadow map sample count
 

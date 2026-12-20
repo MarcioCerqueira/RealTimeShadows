@@ -51,7 +51,7 @@ struct PerfMetrics {
 };
 
 #ifdef _WIN32
-std::string quoteWindowsArg(const std::string& arg) {
+std::string quoteWindowsArg(const std::string &arg) {
     std::string quoted;
     quoted.push_back('"');
     for (char c : arg) {
@@ -65,22 +65,21 @@ std::string quoteWindowsArg(const std::string& arg) {
 }
 #endif
 
-void printUsage(const char* progName) {
-    std::cerr << "Usage: " << progName
-              << " <app_executable> <scene_config> <output_image_path>"
+void printUsage(const char *progName) {
+    std::cerr << "Usage: " << progName << " <app_executable> <scene_config> <output_image_path>"
               << " [--technique <name>] [--frames <N>] [--width <W>] [--height <H>] [--offscreen]"
               << " [--max-frame-ms <ms>] [--perf-scale <scale>]"
               << " [--test-name <name>] [--metrics-file <path>]\n";
 }
 
-bool parseDoubleArg(const char* value, double& out) {
-    char* endPtr = nullptr;
+bool parseDoubleArg(const char *value, double &out) {
+    char *endPtr = nullptr;
     out = std::strtod(value, &endPtr);
     return endPtr != nullptr && *endPtr == '\0';
 }
 
-bool parseIntArg(const char* value, int& out) {
-    char* endPtr = nullptr;
+bool parseIntArg(const char *value, int &out) {
+    char *endPtr = nullptr;
     long v = std::strtol(value, &endPtr, 10);
     if (endPtr == nullptr || *endPtr != '\0') {
         return false;
@@ -89,7 +88,7 @@ bool parseIntArg(const char* value, int& out) {
     return true;
 }
 
-bool parseArgs(int argc, char** argv, TestOptions& opts) {
+bool parseArgs(int argc, char **argv, TestOptions &opts) {
     if (argc < 4) {
         printUsage(argv[0]);
         return false;
@@ -144,14 +143,13 @@ bool parseArgs(int argc, char** argv, TestOptions& opts) {
     return true;
 }
 
-int runProcess(const TestOptions& opts, std::string& capturedOutput) {
+int runProcess(const TestOptions &opts, std::string &capturedOutput) {
     capturedOutput.clear();
     const std::string outputImage = opts.outputPath.string();
 
 #ifdef _WIN32
-    std::string cmdLine = quoteWindowsArg(opts.appExecutable) + " "
-                        + quoteWindowsArg(opts.sceneConfig) + " --output "
-                        + quoteWindowsArg(outputImage);
+    std::string cmdLine = quoteWindowsArg(opts.appExecutable) + " " + quoteWindowsArg(opts.sceneConfig) + " --output " +
+                          quoteWindowsArg(outputImage);
     if (!opts.technique.empty()) {
         cmdLine += " --technique " + quoteWindowsArg(opts.technique);
     }
@@ -201,10 +199,8 @@ int runProcess(const TestOptions& opts, std::string& capturedOutput) {
     std::vector<char> mutableCmd(cmdLine.begin(), cmdLine.end());
     mutableCmd.push_back('\0');
 
-    if (!CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE, 0,
-                        nullptr, nullptr, &si, &pi)) {
-        std::cerr << "FAIL: CreateProcessA failed with error " << GetLastError()
-                  << " for command: " << cmdLine << "\n";
+    if (!CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+        std::cerr << "FAIL: CreateProcessA failed with error " << GetLastError() << " for command: " << cmdLine << "\n";
         CloseHandle(readPipe);
         CloseHandle(writePipe);
         return -1;
@@ -257,29 +253,29 @@ int runProcess(const TestOptions& opts, std::string& capturedOutput) {
         std::string framesStr = std::to_string(opts.frames);
         std::string widthStr = std::to_string(opts.expectedWidth);
         std::string heightStr = std::to_string(opts.expectedHeight);
-        std::vector<char*> args;
-        args.push_back(const_cast<char*>(opts.appExecutable.c_str()));
-        args.push_back(const_cast<char*>(opts.sceneConfig.c_str()));
-        args.push_back(const_cast<char*>("--output"));
-        args.push_back(const_cast<char*>(outputImage.c_str()));
+        std::vector<char *> args;
+        args.push_back(const_cast<char *>(opts.appExecutable.c_str()));
+        args.push_back(const_cast<char *>(opts.sceneConfig.c_str()));
+        args.push_back(const_cast<char *>("--output"));
+        args.push_back(const_cast<char *>(outputImage.c_str()));
         if (!opts.technique.empty()) {
-            args.push_back(const_cast<char*>("--technique"));
-            args.push_back(const_cast<char*>(opts.technique.c_str()));
+            args.push_back(const_cast<char *>("--technique"));
+            args.push_back(const_cast<char *>(opts.technique.c_str()));
         }
         if (opts.frames > 0) {
-            args.push_back(const_cast<char*>("--frames"));
-            args.push_back(const_cast<char*>(framesStr.c_str()));
+            args.push_back(const_cast<char *>("--frames"));
+            args.push_back(const_cast<char *>(framesStr.c_str()));
         }
         if (opts.expectedWidth > 0) {
-            args.push_back(const_cast<char*>("--width"));
-            args.push_back(const_cast<char*>(widthStr.c_str()));
+            args.push_back(const_cast<char *>("--width"));
+            args.push_back(const_cast<char *>(widthStr.c_str()));
         }
         if (opts.expectedHeight > 0) {
-            args.push_back(const_cast<char*>("--height"));
-            args.push_back(const_cast<char*>(heightStr.c_str()));
+            args.push_back(const_cast<char *>("--height"));
+            args.push_back(const_cast<char *>(heightStr.c_str()));
         }
         if (opts.offscreen) {
-            args.push_back(const_cast<char*>("--offscreen"));
+            args.push_back(const_cast<char *>("--offscreen"));
         }
         args.push_back(nullptr);
         execv(opts.appExecutable.c_str(), args.data());
@@ -307,20 +303,15 @@ int runProcess(const TestOptions& opts, std::string& capturedOutput) {
 #endif
 }
 
-PerfMetrics parsePerfMetrics(const std::string& output) {
+PerfMetrics parsePerfMetrics(const std::string &output) {
     PerfMetrics metrics;
     std::istringstream iss(output);
     std::string line;
     while (std::getline(iss, line)) {
         if (line.rfind("PERF:", 0) == 0) {
             int parsed = std::sscanf(
-                line.c_str(),
-                "PERF: frames=%d medianFrameMs=%lf avgFrameMs=%lf minFrameMs=%lf maxFrameMs=%lf fps=%lf",
-                &metrics.frames,
-                &metrics.medianFrameMs,
-                &metrics.avgFrameMs,
-                &metrics.minFrameMs,
-                &metrics.maxFrameMs,
+                line.c_str(), "PERF: frames=%d medianFrameMs=%lf avgFrameMs=%lf minFrameMs=%lf maxFrameMs=%lf fps=%lf",
+                &metrics.frames, &metrics.medianFrameMs, &metrics.avgFrameMs, &metrics.minFrameMs, &metrics.maxFrameMs,
                 &metrics.fps);
             if (parsed == 6) {
                 metrics.found = true;
@@ -330,11 +321,10 @@ PerfMetrics parsePerfMetrics(const std::string& output) {
     return metrics;
 }
 
-std::string buildUpdatedMetricsCsv(const std::string& existingContent,
-                                   const std::string& testName,
-                                   const std::string& csvRow) {
-    static const char* kHeader =
-        "test_name,technique,width,height,frames,median_frame_ms,avg_frame_ms,min_frame_ms,max_frame_ms,fps,budget_ms,status,output_image";
+std::string buildUpdatedMetricsCsv(const std::string &existingContent, const std::string &testName,
+                                   const std::string &csvRow) {
+    static const char *kHeader = "test_name,technique,width,height,frames,median_frame_ms,avg_frame_ms,min_frame_ms,"
+                                 "max_frame_ms,fps,budget_ms,status,output_image";
 
     std::map<std::string, std::string> rows;
     std::istringstream iss(existingContent);
@@ -357,45 +347,39 @@ std::string buildUpdatedMetricsCsv(const std::string& existingContent,
 
     std::ostringstream oss;
     oss << kHeader << "\n";
-    for (const auto& entry : rows) {
+    for (const auto &entry : rows) {
         oss << entry.second << "\n";
     }
     return oss.str();
 }
 
-bool upsertMetricsRow(const std::filesystem::path& metricsPath,
-                      const std::string& testName,
-                      const std::string& csvRow) {
+bool upsertMetricsRow(const std::filesystem::path &metricsPath, const std::string &testName,
+                      const std::string &csvRow) {
     std::error_code ec;
     if (metricsPath.has_parent_path()) {
         std::filesystem::create_directories(metricsPath.parent_path(), ec);
         if (ec) {
-            std::cerr << "FAIL: Could not create metrics directory \""
-                      << metricsPath.parent_path().string() << "\": " << ec.message() << "\n";
+            std::cerr << "FAIL: Could not create metrics directory \"" << metricsPath.parent_path().string()
+                      << "\": " << ec.message() << "\n";
             return false;
         }
     }
 
 #ifdef _WIN32
-    HANDLE fileHandle = CreateFileA(
-        metricsPath.string().c_str(),
-        GENERIC_READ | GENERIC_WRITE,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr,
-        OPEN_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr);
+    HANDLE fileHandle =
+        CreateFileA(metricsPath.string().c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (fileHandle == INVALID_HANDLE_VALUE) {
-        std::cerr << "FAIL: Could not open metrics file \"" << metricsPath.string()
-                  << "\" (error " << GetLastError() << ")\n";
+        std::cerr << "FAIL: Could not open metrics file \"" << metricsPath.string() << "\" (error " << GetLastError()
+                  << ")\n";
         return false;
     }
 
     OVERLAPPED overlapped;
     ZeroMemory(&overlapped, sizeof(overlapped));
     if (!LockFileEx(fileHandle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlapped)) {
-        std::cerr << "FAIL: Could not lock metrics file \"" << metricsPath.string()
-                  << "\" (error " << GetLastError() << ")\n";
+        std::cerr << "FAIL: Could not lock metrics file \"" << metricsPath.string() << "\" (error " << GetLastError()
+                  << ")\n";
         CloseHandle(fileHandle);
         return false;
     }
@@ -406,8 +390,8 @@ bool upsertMetricsRow(const std::filesystem::path& metricsPath,
     bool readOk = true;
     while (true) {
         if (!ReadFile(fileHandle, buffer, sizeof(buffer), &bytesRead, nullptr)) {
-            std::cerr << "FAIL: Could not read metrics file \"" << metricsPath.string()
-                      << "\" (error " << GetLastError() << ")\n";
+            std::cerr << "FAIL: Could not read metrics file \"" << metricsPath.string() << "\" (error "
+                      << GetLastError() << ")\n";
             readOk = false;
             break;
         }
@@ -422,13 +406,11 @@ bool upsertMetricsRow(const std::filesystem::path& metricsPath,
         const std::string updated = buildUpdatedMetricsCsv(existing, testName, csvRow);
         LARGE_INTEGER zeroOffset;
         zeroOffset.QuadPart = 0;
-        if (SetFilePointerEx(fileHandle, zeroOffset, nullptr, FILE_BEGIN) &&
-            SetEndOfFile(fileHandle)) {
+        if (SetFilePointerEx(fileHandle, zeroOffset, nullptr, FILE_BEGIN) && SetEndOfFile(fileHandle)) {
             writeOk = true;
             size_t totalWritten = 0;
             while (totalWritten < updated.size()) {
-                const DWORD chunkSize = static_cast<DWORD>(
-                    std::min<size_t>(updated.size() - totalWritten, 65536));
+                const DWORD chunkSize = static_cast<DWORD>(std::min<size_t>(updated.size() - totalWritten, 65536));
                 DWORD bytesWritten = 0;
                 if (!WriteFile(fileHandle, updated.data() + totalWritten, chunkSize, &bytesWritten, nullptr) ||
                     bytesWritten == 0) {
@@ -442,8 +424,8 @@ bool upsertMetricsRow(const std::filesystem::path& metricsPath,
             }
         }
         if (!writeOk) {
-            std::cerr << "FAIL: Could not write metrics file \"" << metricsPath.string()
-                      << "\" (error " << GetLastError() << ")\n";
+            std::cerr << "FAIL: Could not write metrics file \"" << metricsPath.string() << "\" (error "
+                      << GetLastError() << ")\n";
         }
     }
 
@@ -503,217 +485,197 @@ bool upsertMetricsRow(const std::filesystem::path& metricsPath,
 #endif
 }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char** argv) {
-  try {
-    TestOptions opts;
-    if (!parseArgs(argc, argv, opts)) {
-        return 1;
-    }
-
-    std::error_code ec;
-    if (opts.outputPath.has_parent_path()) {
-        std::filesystem::create_directories(opts.outputPath.parent_path(), ec);
-        if (ec) {
-            std::cerr << "FAIL: Could not create output directory \""
-                      << opts.outputPath.parent_path().string() << "\": " << ec.message() << "\n";
+int main(int argc, char **argv) {
+    try {
+        TestOptions opts;
+        if (!parseArgs(argc, argv, opts)) {
             return 1;
         }
-    }
 
-    if (std::filesystem::exists(opts.outputPath, ec)) {
-        std::filesystem::remove(opts.outputPath, ec);
-        if (ec) {
-            std::cerr << "FAIL: Could not remove stale output file \""
-                      << opts.outputPath.string() << "\": " << ec.message() << "\n";
+        std::error_code ec;
+        if (opts.outputPath.has_parent_path()) {
+            std::filesystem::create_directories(opts.outputPath.parent_path(), ec);
+            if (ec) {
+                std::cerr << "FAIL: Could not create output directory \"" << opts.outputPath.parent_path().string()
+                          << "\": " << ec.message() << "\n";
+                return 1;
+            }
+        }
+
+        if (std::filesystem::exists(opts.outputPath, ec)) {
+            std::filesystem::remove(opts.outputPath, ec);
+            if (ec) {
+                std::cerr << "FAIL: Could not remove stale output file \"" << opts.outputPath.string()
+                          << "\": " << ec.message() << "\n";
+                return 1;
+            }
+        }
+
+        std::string capturedOutput;
+        const int exitCode = runProcess(opts, capturedOutput);
+        if (!capturedOutput.empty()) {
+            std::cout << capturedOutput;
+            if (capturedOutput.back() != '\n') {
+                std::cout << "\n";
+            }
+        }
+
+        if (exitCode != 0) {
+            std::cerr << "FAIL: Application exited with code " << exitCode << "\n";
             return 1;
         }
-    }
 
-    std::string capturedOutput;
-    const int exitCode = runProcess(opts, capturedOutput);
-    if (!capturedOutput.empty()) {
-        std::cout << capturedOutput;
-        if (capturedOutput.back() != '\n') {
-            std::cout << "\n";
-        }
-    }
-
-    if (exitCode != 0) {
-        std::cerr << "FAIL: Application exited with code " << exitCode << "\n";
-        return 1;
-    }
-
-    if (!std::filesystem::exists(opts.outputPath, ec) || ec) {
-        std::cerr << "FAIL: Output image was not created at \""
-                  << opts.outputPath.string() << "\"\n";
-        return 1;
-    }
-
-    const auto fileSize = std::filesystem::file_size(opts.outputPath, ec);
-    if (ec || fileSize == 0) {
-        std::cerr << "FAIL: Output image is empty at \""
-                  << opts.outputPath.string() << "\"\n";
-        return 1;
-    }
-
-    cv::Mat img = cv::imread(opts.outputPath.string(), cv::IMREAD_COLOR);
-    if (img.empty()) {
-        std::cerr << "FAIL: OpenCV failed to decode \"" << opts.outputPath.string() << "\"\n";
-        return 1;
-    }
-
-    if (opts.expectedWidth > 0 && opts.expectedHeight > 0) {
-        if (img.cols != opts.expectedWidth || img.rows != opts.expectedHeight || img.channels() != 3) {
-            std::cerr << "FAIL: Unexpected image dimensions/channels: got "
-                      << img.cols << "x" << img.rows << "x" << img.channels()
-                      << ", expected " << opts.expectedWidth << "x" << opts.expectedHeight << "x3\n";
+        if (!std::filesystem::exists(opts.outputPath, ec) || ec) {
+            std::cerr << "FAIL: Output image was not created at \"" << opts.outputPath.string() << "\"\n";
             return 1;
         }
-    } else if (img.cols < 640 || img.rows < 480 || img.channels() != 3) {
-        std::cerr << "FAIL: Unexpected image dimensions/channels: "
-                  << img.cols << "x" << img.rows << "x" << img.channels() << "\n";
-        return 1;
-    }
 
-    cv::Mat gray;
+        const auto fileSize = std::filesystem::file_size(opts.outputPath, ec);
+        if (ec || fileSize == 0) {
+            std::cerr << "FAIL: Output image is empty at \"" << opts.outputPath.string() << "\"\n";
+            return 1;
+        }
+
+        cv::Mat img = cv::imread(opts.outputPath.string(), cv::IMREAD_COLOR);
+        if (img.empty()) {
+            std::cerr << "FAIL: OpenCV failed to decode \"" << opts.outputPath.string() << "\"\n";
+            return 1;
+        }
+
+        if (opts.expectedWidth > 0 && opts.expectedHeight > 0) {
+            if (img.cols != opts.expectedWidth || img.rows != opts.expectedHeight || img.channels() != 3) {
+                std::cerr << "FAIL: Unexpected image dimensions/channels: got " << img.cols << "x" << img.rows << "x"
+                          << img.channels() << ", expected " << opts.expectedWidth << "x" << opts.expectedHeight
+                          << "x3\n";
+                return 1;
+            }
+        } else if (img.cols < 640 || img.rows < 480 || img.channels() != 3) {
+            std::cerr << "FAIL: Unexpected image dimensions/channels: " << img.cols << "x" << img.rows << "x"
+                      << img.channels() << "\n";
+            return 1;
+        }
+
+        cv::Mat gray;
 #if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
-    cv::cvtColor(img, gray, CV_BGR2GRAY);
+        cv::cvtColor(img, gray, CV_BGR2GRAY);
 #else
-    cv::cvtColor(img, gray, cv::COLOR_BGR2GRAY);
+        cv::cvtColor(img, gray, cv::COLOR_BGR2GRAY);
 #endif
 
-    cv::Scalar meanScalar, stddevScalar;
-    cv::meanStdDev(gray, meanScalar, stddevScalar);
-    const double meanVal = meanScalar[0];
-    const double stddevVal = stddevScalar[0];
+        cv::Scalar meanScalar, stddevScalar;
+        cv::meanStdDev(gray, meanScalar, stddevScalar);
+        const double meanVal = meanScalar[0];
+        const double stddevVal = stddevScalar[0];
 
-    double minVal = 0.0;
-    double maxVal = 0.0;
-    cv::minMaxLoc(gray, &minVal, &maxVal);
+        double minVal = 0.0;
+        double maxVal = 0.0;
+        cv::minMaxLoc(gray, &minVal, &maxVal);
 
-    const double darkThreshold = meanVal - 0.5 * stddevVal;
-    const double litThreshold = meanVal + 0.5 * stddevVal;
+        const double darkThreshold = meanVal - 0.5 * stddevVal;
+        const double litThreshold = meanVal + 0.5 * stddevVal;
 
-    const long long totalPixels = static_cast<long long>(gray.rows) * gray.cols;
-    long long darkPixels = 0;
-    long long litPixels = 0;
+        const long long totalPixels = static_cast<long long>(gray.rows) * gray.cols;
+        long long darkPixels = 0;
+        long long litPixels = 0;
 
-    for (int y = 0; y < gray.rows; y++) {
-        for (int x = 0; x < gray.cols; x++) {
-            const double value = static_cast<double>(gray.at<unsigned char>(y, x));
-            if (value < darkThreshold) {
-                darkPixels++;
-            }
-            if (value > litThreshold) {
-                litPixels++;
+        for (int y = 0; y < gray.rows; y++) {
+            for (int x = 0; x < gray.cols; x++) {
+                const double value = static_cast<double>(gray.at<unsigned char>(y, x));
+                if (value < darkThreshold) {
+                    darkPixels++;
+                }
+                if (value > litThreshold) {
+                    litPixels++;
+                }
             }
         }
-    }
 
-    const double darkRatio = static_cast<double>(darkPixels) / static_cast<double>(totalPixels);
-    const double litRatio = static_cast<double>(litPixels) / static_cast<double>(totalPixels);
+        const double darkRatio = static_cast<double>(darkPixels) / static_cast<double>(totalPixels);
+        const double litRatio = static_cast<double>(litPixels) / static_cast<double>(totalPixels);
 
-    std::cout << "Output: " << opts.outputPath.string()
-              << " (" << img.cols << "x" << img.rows << ", " << fileSize << " bytes)"
-              << " | mean=" << meanVal
-              << " stddev=" << stddevVal
-              << " min=" << minVal
-              << " max=" << maxVal
-              << " darkRatio=" << (darkRatio * 100.0) << "%"
-              << " litRatio=" << (litRatio * 100.0) << "%\n";
+        std::cout << "Output: " << opts.outputPath.string() << " (" << img.cols << "x" << img.rows << ", " << fileSize
+                  << " bytes)"
+                  << " | mean=" << meanVal << " stddev=" << stddevVal << " min=" << minVal << " max=" << maxVal
+                  << " darkRatio=" << (darkRatio * 100.0) << "%"
+                  << " litRatio=" << (litRatio * 100.0) << "%\n";
 
-    if (stddevVal < 5.0) {
-        std::cerr << "FAIL: Rendered frame appears flat/blank (stddev < 5.0)\n";
-        return 1;
-    }
+        if (stddevVal < 5.0) {
+            std::cerr << "FAIL: Rendered frame appears flat/blank (stddev < 5.0)\n";
+            return 1;
+        }
 
-    if ((maxVal - minVal) < 30.0) {
-        std::cerr << "FAIL: Insufficient dynamic range between lit and shadowed regions (max - min < 30.0)\n";
-        return 1;
-    }
+        if ((maxVal - minVal) < 30.0) {
+            std::cerr << "FAIL: Insufficient dynamic range between lit and shadowed regions (max - min < 30.0)\n";
+            return 1;
+        }
 
-    if (meanVal <= 5.0 || meanVal >= 250.0) {
-        std::cerr << "FAIL: Frame mean intensity is out of range (all-black or all-white)\n";
-        return 1;
-    }
+        if (meanVal <= 5.0 || meanVal >= 250.0) {
+            std::cerr << "FAIL: Frame mean intensity is out of range (all-black or all-white)\n";
+            return 1;
+        }
 
-    if (darkRatio < 0.005 || litRatio < 0.005) {
-        std::cerr << "FAIL: Insufficient contrast distribution (dark and lit regions must each be >= 0.5%)\n";
-        return 1;
-    }
+        if (darkRatio < 0.005 || litRatio < 0.005) {
+            std::cerr << "FAIL: Insufficient contrast distribution (dark and lit regions must each be >= 0.5%)\n";
+            return 1;
+        }
 
-    std::cout << "PASS: Valid non-blank shadow render confirmed.\n";
+        std::cout << "PASS: Valid non-blank shadow render confirmed.\n";
 
-    const PerfMetrics perf = parsePerfMetrics(capturedOutput);
-    const bool checkPerf = opts.hasMaxFrameMs && opts.perfScale > 0.0;
-    const double effectiveBudgetMs = checkPerf ? (opts.maxFrameMs * opts.perfScale) : 0.0;
-    const bool perfPassed = !checkPerf || (perf.found && perf.medianFrameMs <= effectiveBudgetMs);
+        const PerfMetrics perf = parsePerfMetrics(capturedOutput);
+        const bool checkPerf = opts.hasMaxFrameMs && opts.perfScale > 0.0;
+        const double effectiveBudgetMs = checkPerf ? (opts.maxFrameMs * opts.perfScale) : 0.0;
+        const bool perfPassed = !checkPerf || (perf.found && perf.medianFrameMs <= effectiveBudgetMs);
 
-    if (!opts.metricsFile.empty() && perf.found) {
-        const std::string effectiveTestName =
-            !opts.testName.empty() ? opts.testName : opts.outputPath.stem().string();
-        std::ostringstream row;
-        row << effectiveTestName << ","
-            << opts.technique << ","
-            << img.cols << ","
-            << img.rows << ","
-            << perf.frames << ","
-            << std::fixed << std::setprecision(3)
-            << perf.medianFrameMs << ","
-            << perf.avgFrameMs << ","
-            << perf.minFrameMs << ","
-            << perf.maxFrameMs << ","
-            << std::setprecision(2) << perf.fps << ",";
+        if (!opts.metricsFile.empty() && perf.found) {
+            const std::string effectiveTestName =
+                !opts.testName.empty() ? opts.testName : opts.outputPath.stem().string();
+            std::ostringstream row;
+            row << effectiveTestName << "," << opts.technique << "," << img.cols << "," << img.rows << ","
+                << perf.frames << "," << std::fixed << std::setprecision(3) << perf.medianFrameMs << ","
+                << perf.avgFrameMs << "," << perf.minFrameMs << "," << perf.maxFrameMs << "," << std::setprecision(2)
+                << perf.fps << ",";
+            if (checkPerf) {
+                row << std::setprecision(3) << effectiveBudgetMs;
+            } else {
+                row << "disabled";
+            }
+            row << "," << (perfPassed ? "PASS" : "FAIL") << "," << opts.outputPath.filename().string();
+
+            if (!upsertMetricsRow(opts.metricsFile, effectiveTestName, row.str())) {
+                return 1;
+            }
+            std::cout << "Metrics written to " << opts.metricsFile.string() << "\n";
+        }
+
         if (checkPerf) {
-            row << std::setprecision(3) << effectiveBudgetMs;
-        } else {
-            row << "disabled";
+            if (!perf.found) {
+                std::cerr << "FAIL: Missing PERF timing metrics in application output.\n";
+                return 1;
+            }
+            std::cout << "Perf: medianFrameMs=" << perf.medianFrameMs << " avgFrameMs=" << perf.avgFrameMs
+                      << " minFrameMs=" << perf.minFrameMs << " maxFrameMs=" << perf.maxFrameMs << " fps=" << perf.fps
+                      << " (budget <= " << effectiveBudgetMs << " ms)\n";
+            if (!perfPassed) {
+                std::cerr << "FAIL: Performance regression detected (medianFrameMs " << perf.medianFrameMs
+                          << " ms > budget " << effectiveBudgetMs << " ms).\n";
+                return 1;
+            }
+            std::cout << "PASS: Performance within budget (" << perf.medianFrameMs << " ms <= " << effectiveBudgetMs
+                      << " ms).\n";
+        } else if (perf.found) {
+            std::cout << "Perf: medianFrameMs=" << perf.medianFrameMs << " avgFrameMs=" << perf.avgFrameMs
+                      << " minFrameMs=" << perf.minFrameMs << " maxFrameMs=" << perf.maxFrameMs << " fps=" << perf.fps
+                      << " (budget check disabled)\n";
         }
-        row << "," << (perfPassed ? "PASS" : "FAIL")
-            << "," << opts.outputPath.filename().string();
 
-        if (!upsertMetricsRow(opts.metricsFile, effectiveTestName, row.str())) {
-            return 1;
-        }
-        std::cout << "Metrics written to " << opts.metricsFile.string() << "\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::fprintf(stderr, "FAIL: Unhandled exception: %s\n", e.what());
+        return 1;
+    } catch (...) {
+        std::fprintf(stderr, "FAIL: Unknown unhandled exception\n");
+        return 1;
     }
-
-    if (checkPerf) {
-        if (!perf.found) {
-            std::cerr << "FAIL: Missing PERF timing metrics in application output.\n";
-            return 1;
-        }
-        std::cout << "Perf: medianFrameMs=" << perf.medianFrameMs
-                  << " avgFrameMs=" << perf.avgFrameMs
-                  << " minFrameMs=" << perf.minFrameMs
-                  << " maxFrameMs=" << perf.maxFrameMs
-                  << " fps=" << perf.fps
-                  << " (budget <= " << effectiveBudgetMs << " ms)\n";
-        if (!perfPassed) {
-            std::cerr << "FAIL: Performance regression detected (medianFrameMs "
-                      << perf.medianFrameMs << " ms > budget "
-                      << effectiveBudgetMs << " ms).\n";
-            return 1;
-        }
-        std::cout << "PASS: Performance within budget ("
-                  << perf.medianFrameMs << " ms <= " << effectiveBudgetMs << " ms).\n";
-    } else if (perf.found) {
-        std::cout << "Perf: medianFrameMs=" << perf.medianFrameMs
-                  << " avgFrameMs=" << perf.avgFrameMs
-                  << " minFrameMs=" << perf.minFrameMs
-                  << " maxFrameMs=" << perf.maxFrameMs
-                  << " fps=" << perf.fps
-                  << " (budget check disabled)\n";
-    }
-
-    return 0;
-  } catch (const std::exception& e) {
-    std::fprintf(stderr, "FAIL: Unhandled exception: %s\n", e.what());
-    return 1;
-  } catch (...) {
-    std::fprintf(stderr, "FAIL: Unknown unhandled exception\n");
-    return 1;
-  }
 }

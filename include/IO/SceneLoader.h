@@ -6,29 +6,29 @@
 #include <iostream>
 #include "Scene/Mesh.h"
 
-class SceneLoader
-{
+class SceneLoader {
 
-public:
-	SceneLoader(const char *filename, Mesh *mesh);
-	void load();
-	float* getCameraPosition() { return cameraPosition; }
-	float* getCameraAt() { return cameraAt; }
-	float* getLightPosition() { return lightPosition; }
-	float* getLightAt() { return lightAt; }
-	float getDepthThreshold() { return depthThreshold; }
-	float getHSMAlpha() { return HSMAlpha; }
-	float getHSMBeta() { return HSMBeta; }
-private:
-	Mesh *mesh;
-	std::fstream file;
-	float cameraPosition[3];
-	float cameraAt[3];
-	float lightPosition[3];
-	float lightAt[3];
-	float depthThreshold;
-	float HSMAlpha;
-	float HSMBeta;
+  public:
+    SceneLoader(const char *filename, Mesh *mesh);
+    void load();
+    float *getCameraPosition() { return cameraPosition; }
+    float *getCameraAt() { return cameraAt; }
+    float *getLightPosition() { return lightPosition; }
+    float *getLightAt() { return lightAt; }
+    float getDepthThreshold() { return depthThreshold; }
+    float getHSMAlpha() { return HSMAlpha; }
+    float getHSMBeta() { return HSMBeta; }
+
+  private:
+    Mesh *mesh;
+    std::fstream file;
+    float cameraPosition[3];
+    float cameraAt[3];
+    float lightPosition[3];
+    float lightAt[3];
+    float depthThreshold;
+    float HSMAlpha;
+    float HSMBeta;
 };
 
 #endif

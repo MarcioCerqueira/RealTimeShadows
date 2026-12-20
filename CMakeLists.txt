@@ -8,9 +8,7 @@ project(RealTimeShadows LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(BUILD_SHADOW_VOLUMES "Build the ShadowVolumes application (no CUDA required)" ON)
-option(BUILD_SHADOW_MAPPING "Build the ShadowMapping application (requires CUDA Toolkit)" ON)
-option(BUILD_SOFT_SHADOW_MAPPING "Build the SoftShadowMapping application (requires CUDA Toolkit)" ON)
+option(RTS_ENABLE_CUDA "Enable CUDA-accelerated EDT shadow techniques (EDTSM, EDTSSM, SSEDTSSM) when nvcc is available" ON)
 option(RTS_ENABLE_CLANG_TIDY "Enable clang-tidy static analysis during C++ builds" OFF)
 
 function(rts_configure_static_analysis target_name)
@@ -42,9 +40,9 @@ function(rts_configure_static_analysis target_name)
     endif()
 endfunction()
 
-# Detect CUDA Toolkit optionally so ShadowVolumes can still build without nvcc
+# Detect CUDA Toolkit optionally so RealTimeShadows can still build without nvcc
 set(RTS_HAS_CUDA OFF)
-if(BUILD_SHADOW_MAPPING OR BUILD_SOFT_SHADOW_MAPPING)
+if(RTS_ENABLE_CUDA)
     include(CheckLanguage)
     check_language(CUDA)
     if(CMAKE_CUDA_COMPILER)
@@ -60,8 +58,8 @@ if(BUILD_SHADOW_MAPPING OR BUILD_SOFT_SHADOW_MAPPING)
         set(RTS_HAS_CUDA ON)
     else()
         message(WARNING
-            "CUDA compiler (nvcc) not found. Skipping ShadowMapping and SoftShadowMapping targets. "
-            "Install the NVIDIA CUDA Toolkit to build them.")
+            "CUDA compiler (nvcc) not found. EDTSM, EDTSSM, and SSEDTSSM techniques will be disabled "
+            "in RealTimeShadows. Install the NVIDIA CUDA Toolkit to enable them.")
     endif()
 endif()
 
@@ -123,7 +121,7 @@ target_link_libraries(RealTimeShadowsCommon PUBLIC
     ${OpenCV_LIBS}
 )
 
-# Shared CUDA Euclidean Distance Transform library (used by ShadowMapping and SoftShadowMapping)
+# Shared CUDA Euclidean Distance Transform library (used by EDTSM, EDTSSM, SSEDTSSM)
 if(RTS_HAS_CUDA)
     add_library(RealTimeShadowsEDT STATIC
         src/EDT/pba2DHost.cu
@@ -140,56 +138,66 @@ if(RTS_HAS_CUDA)
     )
 endif()
 
-# ShadowVolumes (CPU/OpenGL only)
-if(BUILD_SHADOW_VOLUMES)
-    add_executable(ShadowVolumes
-        src/Apps/ShadowVolumesMain.cpp
-        src/ShadowVolume.cpp
-    )
-    set_target_properties(ShadowVolumes PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
-        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    )
-    rts_configure_static_analysis(ShadowVolumes)
-    target_link_libraries(ShadowVolumes PRIVATE RealTimeShadowsCommon)
+# Unified RealTimeShadows application (Shadow Volumes + Hard Shadow Mapping + Soft Shadow Mapping)
+add_executable(RealTimeShadows
+    src/Apps/Main.cpp
+    src/Apps/AppContext.cpp
+    src/Apps/ShadowVolumesRenderer.cpp
+    src/Apps/HardShadowRenderer.cpp
+    src/Apps/SoftShadowRenderer.cpp
+    src/ShadowVolume.cpp
+)
+
+set_target_properties(RealTimeShadows PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+rts_configure_static_analysis(RealTimeShadows)
+target_link_libraries(RealTimeShadows PRIVATE RealTimeShadowsCommon)
+
+if(RTS_HAS_CUDA)
+    target_link_libraries(RealTimeShadows PRIVATE RealTimeShadowsEDT)
+    target_compile_definitions(RealTimeShadows PRIVATE RTS_HAS_CUDA)
 endif()
 
-# ShadowMapping (OpenGL + CUDA EDT)
-if(BUILD_SHADOW_MAPPING AND RTS_HAS_CUDA)
-    add_executable(ShadowMapping
-        src/Apps/ShadowMappingMain.cpp
-    )
-    set_target_properties(ShadowMapping PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
-        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    )
-    rts_configure_static_analysis(ShadowMapping)
-    target_link_libraries(ShadowMapping PRIVATE
-        RealTimeShadowsCommon
-        RealTimeShadowsEDT
-    )
-endif()
+# Code formatting targets (clang-format)
+find_program(RTS_CLANG_FORMAT_EXE
+    NAMES clang-format
+    HINTS
+        "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/Llvm/x64/bin"
+        "C:/Program Files/LLVM/bin"
+)
 
-# SoftShadowMapping (OpenGL + CUDA EDT)
-if(BUILD_SOFT_SHADOW_MAPPING AND RTS_HAS_CUDA)
-    add_executable(SoftShadowMapping
-        src/Apps/SoftShadowMappingMain.cpp
+if(RTS_CLANG_FORMAT_EXE)
+    file(GLOB_RECURSE RTS_FORMAT_FILES
+        CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cu"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.h"
     )
-    set_target_properties(SoftShadowMapping PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
-        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    list(FILTER RTS_FORMAT_FILES EXCLUDE REGEX "include/glm/")
+
+    add_custom_target(format
+        COMMAND "${RTS_CLANG_FORMAT_EXE}" -i --style=file ${RTS_FORMAT_FILES}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Formatting project C++/CUDA sources with clang-format"
+        VERBATIM
     )
-    rts_configure_static_analysis(SoftShadowMapping)
-    target_link_libraries(SoftShadowMapping PRIVATE
-        RealTimeShadowsCommon
-        RealTimeShadowsEDT
+
+    add_custom_target(format-check
+        COMMAND "${RTS_CLANG_FORMAT_EXE}" --dry-run --Werror --style=file ${RTS_FORMAT_FILES}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Checking C++/CUDA source formatting with clang-format"
+        VERBATIM
     )
+else()
+    message(STATUS "clang-format not found. Targets 'format' and 'format-check' will not be generated.")
 endif()
 
 # Runtime rendering smoke tests
