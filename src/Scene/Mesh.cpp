@@ -3,15 +3,32 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <fstream>
+#include <format>
+#include <memory>
 #include <ranges>
 #include <span>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
-#include "glm/gtc/matrix_transform.hpp"
-#include "glm/gtx/transform2.hpp"
-#include "IO/OBJLoader.h"
+#include <glm/gtc/matrix_transform.hpp>
+#include <tiny_obj_loader.h>
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
+
+namespace {
+
+tinyobj::ObjReader parseObjFile(const std::filesystem::path &filename) {
+    tinyobj::ObjReaderConfig config;
+    config.triangulate = true;
+    config.vertex_color = true;
+
+    tinyobj::ObjReader reader;
+    if (!reader.ParseFromFile(filename.string(), config) || !reader.Error().empty()) {
+        throw std::runtime_error(std::format("Failed to load OBJ file \"{}\": {}", filename.string(), reader.Error()));
+    }
+    return reader;
+}
+
+} // namespace
 
 Mesh::Mesh(int numberOfPoints, int numberOfTriangles)
     : pointCloud(static_cast<size_t>(numberOfPoints) * 3, 0.0f),
@@ -75,59 +92,75 @@ void Mesh::computeNormals() {
     }
 }
 
-glm::vec3 Mesh::computeCentroid() const {
-    const size_t numPoints = pointCloud.size() / 3uz;
-    if (numPoints == 0uz) {
-        return glm::vec3(0.0f);
-    }
-
-    const glm::vec3 sum =
-        std::ranges::fold_left(std::span{pointCloud}.first(numPoints * 3uz) | std::views::chunk(3), glm::vec3(0.0f),
-                               [](const glm::vec3 &acc, auto p) { return acc + glm::vec3(p[0], p[1], p[2]); });
-
-    return sum / static_cast<float>(numPoints);
-}
-
 void Mesh::loadOBJFile(const std::filesystem::path &filename) {
-    OBJModel model = loadOBJ(filename);
+    const tinyobj::ObjReader reader = parseObjFile(filename);
+    const auto &attrib = reader.GetAttrib();
+    const auto &shapes = reader.GetShapes();
 
-    const size_t numVertices = model.numVertices();
-    const size_t numTriangles = model.numTriangles();
+    pointCloud = attrib.vertices;
+    const size_t numVertices = pointCloud.size() / 3uz;
 
-    pointCloud = std::move(model.vertices);
     normalVector.assign(pointCloud.size(), 0.0f);
-    if (!model.normals.empty()) {
-        const size_t copyCount = std::min(pointCloud.size(), model.normals.size());
-        std::ranges::copy(std::span{model.normals}.first(copyCount), normalVector.begin());
+    if (!attrib.normals.empty()) {
+        const size_t copyCount = std::min(pointCloud.size(), attrib.normals.size());
+        std::ranges::copy(std::span{attrib.normals}.first(copyCount), normalVector.begin());
     }
 
+    size_t totalIndices = 0uz;
+    for (const auto &shape : shapes) {
+        totalIndices += shape.mesh.indices.size();
+    }
     indices.clear();
-    indices.reserve(numTriangles * 3uz);
-    for (const auto &tri : model.triangles) {
-        indices.append_range(tri.vIndices);
+    indices.reserve(totalIndices);
+    for (const auto &shape : shapes) {
+        for (const auto &idx : shape.mesh.indices) {
+            indices.push_back(idx.vertex_index);
+        }
     }
 
     // Reserve the 3rd coordinate to select the proper texture for rendering.
     textureCoords.assign(numVertices * 3uz, 0.0f);
-    if (!model.texcoords.empty()) {
-        const size_t numTexcoords = model.numTexcoords();
-        for (const auto &tri : model.triangles) {
-            for (const auto &[tIdx, vIdx] : std::views::zip(tri.tIndices, tri.vIndices)) {
+    if (!attrib.texcoords.empty()) {
+        const size_t numTexcoords = attrib.texcoords.size() / 2uz;
+        for (const auto &shape : shapes) {
+            for (const auto &idx : shape.mesh.indices) {
+                const int vIdx = idx.vertex_index;
+                const int tIdx = idx.texcoord_index;
                 if (tIdx >= 0 && std::cmp_less(tIdx, numTexcoords) && vIdx >= 0 && std::cmp_less(vIdx, numVertices)) {
                     const size_t tcBase = static_cast<size_t>(tIdx) * 2uz;
                     const size_t dstBase = static_cast<size_t>(vIdx) * 3uz;
-                    textureCoords[dstBase + 0uz] = model.texcoords[tcBase + 0uz];
-                    textureCoords[dstBase + 1uz] = model.texcoords[tcBase + 1uz];
+                    textureCoords[dstBase + 0uz] = attrib.texcoords[tcBase + 0uz];
+                    textureCoords[dstBase + 1uz] = attrib.texcoords[tcBase + 1uz];
                     textureCoords[dstBase + 2uz] = 0.0f;
                 }
             }
         }
     }
+
+    // Defer copying vertex colors until loadColorFromOBJFile ("cf") is explicitly requested,
+    // because tinyobjloader defaults missing vertex colors to {1, 1, 1}.
+    loadedObjPath = filename;
+    cachedObjColors = attrib.colors;
 }
 
 void Mesh::loadTexture(const std::filesystem::path &filename, int id) {
+    int width = 0;
+    int height = 0;
+    int channelsInFile = 0;
+    const std::string pathStr = filename.string();
+    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> pixels(
+        stbi_load(pathStr.c_str(), &width, &height, &channelsInFile, 3), &stbi_image_free);
+    if (!pixels || width <= 0 || height <= 0) {
+        throw std::runtime_error(std::format("Failed to load image: {}", pathStr));
+    }
+
+    const size_t byteCount = static_cast<size_t>(width) * static_cast<size_t>(height) * 3uz;
     textures.clear();
-    textures.emplace_back(filename);
+    textures.push_back(TextureImage{
+        .width = width,
+        .height = height,
+        .pixels = std::vector<unsigned char>(pixels.get(), pixels.get() + byteCount),
+    });
 
     const float texId = static_cast<float>(id);
     for (auto coord : std::span{textureCoords}.first((textureCoords.size() / 3uz) * 3uz) | std::views::chunk(3)) {
@@ -136,38 +169,16 @@ void Mesh::loadTexture(const std::filesystem::path &filename, int id) {
 }
 
 void Mesh::loadColorFromOBJFile(const std::filesystem::path &filename) {
-    std::ifstream file(filename);
-    if (!file.is_open()) {
-        throw std::runtime_error("loadColorFromOBJFile() failed: can't open file \"" + filename.string() + "\".");
+    if (filename == loadedObjPath && cachedObjColors.size() == pointCloud.size()) {
+        colors = cachedObjColors;
+        return;
     }
 
+    const tinyobj::ObjReader reader = parseObjFile(filename);
+    const auto &srcColors = reader.GetAttrib().colors;
     colors.assign(pointCloud.size(), 0.0f);
-    const size_t maxVertices = pointCloud.size() / 3;
-    size_t numVertices = 0;
-
-    std::string line;
-    while (std::getline(file, line) && numVertices < maxVertices) {
-        std::istringstream iss(line);
-        if (std::string token; !(iss >> token) || token != "v") {
-            continue;
-        }
-
-        float x = 0.0f;
-        float y = 0.0f;
-        float z = 0.0f;
-        float r = 0.0f;
-        float g = 0.0f;
-        float b = 0.0f;
-        if (!(iss >> x >> y >> z >> r >> g >> b)) {
-            return;
-        }
-
-        const size_t base = numVertices * 3;
-        colors[base + 0] = r;
-        colors[base + 1] = g;
-        colors[base + 2] = b;
-        numVertices++;
-    }
+    const size_t copyCount = std::min(colors.size(), srcColors.size());
+    std::ranges::copy(std::span{srcColors}.first(copyCount), colors.begin());
 }
 
 void Mesh::setBaseColor(float r, float g, float b) {
@@ -196,9 +207,10 @@ void Mesh::scale(float x, float y, float z) {
 }
 
 void Mesh::rotate(float x, float y, float z) {
-    glm::mat4 rotationMatrix = glm::rotate(x, glm::vec3(1.0f, 0.0f, 0.0f));
-    rotationMatrix *= glm::rotate(y, glm::vec3(0.0f, 1.0f, 0.0f));
-    rotationMatrix *= glm::rotate(z, glm::vec3(0.0f, 0.0f, 1.0f));
+    glm::mat4 rotationMatrix(1.0f);
+    rotationMatrix = glm::rotate(rotationMatrix, glm::radians(x), glm::vec3(1.0f, 0.0f, 0.0f));
+    rotationMatrix = glm::rotate(rotationMatrix, glm::radians(y), glm::vec3(0.0f, 1.0f, 0.0f));
+    rotationMatrix = glm::rotate(rotationMatrix, glm::radians(z), glm::vec3(0.0f, 0.0f, 1.0f));
     auto rotateTuple = [rot = glm::mat3(rotationMatrix)](auto vec) {
         const glm::vec3 v = rot * glm::vec3(vec[0], vec[1], vec[2]);
         vec[0] = v.x;

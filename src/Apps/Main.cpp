@@ -1,21 +1,20 @@
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <format>
 #include <print>
 #include <ranges>
 #include <span>
-#include <stdexcept>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <GL/glew.h>
 #include <GL/glut.h>
-#include "Apps/AppUtils.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include "Apps/AppContext.h"
-#include "Apps/ShadowVolumesRenderer.h"
+#include "Apps/AppUtils.h"
 #include "Apps/HardShadowRenderer.h"
+#include "Apps/ShadowVolumesRenderer.h"
 #include "Apps/SoftShadowRenderer.h"
 
 #ifdef _WIN32
@@ -25,6 +24,96 @@ __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 #endif
 
 namespace {
+
+#ifdef RTS_HAS_CUDA
+constexpr bool kHasCuda = true;
+#else
+constexpr bool kHasCuda = false;
+#endif
+
+enum class MenuGroup : std::uint8_t {
+    ShadowVolumes,
+    HardMain,
+    HardFiltering,
+    HardRbsm,
+    SoftAccurate,
+    SoftPlausible,
+    SoftScreenSpace,
+};
+
+struct TechniqueDesc {
+    TechniqueId id;
+    ShadowCategory category;
+    MenuGroup menuGroup;
+    std::string_view cliName;
+    std::string_view cliAlias;
+    const char *menuLabel;
+    bool requiresCuda = false;
+};
+
+constexpr auto kTechniques = std::to_array<TechniqueDesc>({
+    {TechniqueId::ShadowVolumes, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "HardShadow", "ShadowVolumes",
+     "Stencil Shadow Volumes (Hard Shadow)"},
+
+    {TechniqueId::TraditionalSM, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "TraditionalSM", "",
+     "Traditional Shadow Mapping"},
+    {TechniqueId::BilinearPCF, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "BilinearPCF", "",
+     "Bilinear Percentage-Closer Filtering"},
+    {TechniqueId::TricubicPCF, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "TricubicPCF", "",
+     "Tricubic Percentage-Closer Filtering"},
+    {TechniqueId::VSM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "VSM", "",
+     "Variance Shadow Mapping"},
+    {TechniqueId::ESM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "ESM", "",
+     "Exponential Shadow Mapping"},
+    {TechniqueId::EVSM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "EVSM", "",
+     "Exponential Variance Shadow Mapping"},
+    {TechniqueId::MSM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "MSM", "", "Moment Shadow Mapping"},
+    {TechniqueId::ConservativeSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "ConservativeSMSR", "",
+     "Conservative Revectorization-based Shadow Mapping"},
+    {TechniqueId::NonConservativeSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "NonConservativeSMSR",
+     "", "Non-Conservative Revectorization-based Shadow Mapping"},
+    {TechniqueId::RSMSS, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "RSMSS", "",
+     "Revectorization-based Filtering (1D)"},
+    {TechniqueId::RPCFPlusSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "RPCFPlusSMSR", "",
+     "Revectorization-based Percentage-Closer Filtering (v. 1)"},
+    {TechniqueId::RPCFPlusRSMSS, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "RPCFPlusRSMSS", "",
+     "Revectorization-based Percentage-Closer Filtering (v. 2)"},
+    {TechniqueId::EDTSM, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "EDTSM", "",
+     "Euclidean Distance Transform Shadow Mapping (CUDA)", true},
+
+    {TechniqueId::MonteCarlo, ShadowCategory::SoftShadowMapping, MenuGroup::SoftAccurate, "MonteCarlo", "",
+     "Monte-Carlo Sampling"},
+    {TechniqueId::AdaptiveSampling, ShadowCategory::SoftShadowMapping, MenuGroup::SoftAccurate, "AdaptiveSampling", "",
+     "Adaptive Light Source Sampling"},
+    {TechniqueId::RBAdaptiveSampling, ShadowCategory::SoftShadowMapping, MenuGroup::SoftAccurate, "RBAdaptiveSampling",
+     "", "Revectorization-Based Adaptive Light Source Sampling"},
+    {TechniqueId::PCSS, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "PCSS", "",
+     "Percentage-Closer Soft Shadow Mapping"},
+    {TechniqueId::SAVSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "SAVSM", "",
+     "Summed-Area Variance Shadow Mapping"},
+    {TechniqueId::VSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "VSSM", "",
+     "Variance Soft Shadow Mapping"},
+    {TechniqueId::ESSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "ESSM", "",
+     "Exponential Soft Shadow Mapping"},
+    {TechniqueId::MSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "MSSM", "",
+     "Moment Soft Shadow Mapping"},
+    {TechniqueId::RBSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "RBSSM", "",
+     "Revectorization-based Soft Shadow Mapping"},
+    {TechniqueId::EDTSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "EDTSSM", "",
+     "Euclidean Distance Transform Soft Shadow Mapping (CUDA)", true},
+    {TechniqueId::SSPCSS, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSPCSS", "",
+     "Screen-Space Percentage-Closer Soft Shadow Mapping"},
+    {TechniqueId::SSABSS, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSABSS", "",
+     "Screen-Space Anisotropic Blurred Soft Shadow Mapping"},
+    {TechniqueId::SSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSSM", "",
+     "Separable Soft Shadow Mapping"},
+    {TechniqueId::SSRBSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSRBSSM", "",
+     "Screen-Space Revectorization-based Soft Shadow Mapping"},
+    {TechniqueId::SSEDTSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSEDTSSM", "",
+     "Screen-Space Euclidean Distance Transform Soft Shadow Mapping (CUDA)", true},
+});
+
+constexpr int kMenuLowerAccuracySentinel = -1;
 
 AppOptions g_appOptions;
 OffscreenTarget g_offscreenTarget;
@@ -55,127 +144,55 @@ bool g_changePenumbraSizeOn = false;
 bool g_changeBlockerSearchSizeOn = false;
 
 void printValidTechniques() {
-    std::println(stderr, "Valid techniques:\n"
-                         "  Shadow Volumes:      HardShadow (alias: ShadowVolumes)\n"
-                         "  Hard Shadow Mapping: TraditionalSM, BilinearPCF, TricubicPCF, VSM, ESM, EVSM, MSM,\n"
-                         "                       ConservativeSMSR, NonConservativeSMSR, RSMSS, RPCFPlusSMSR,\n"
-                         "                       RPCFPlusRSMSS, EDTSM\n"
-                         "  Soft Shadow Mapping: PCSS, SAVSM, VSSM, ESSM, MSSM, RBSSM, EDTSSM,\n"
-                         "                       SSPCSS, SSABSS, SSSM, SSRBSSM, SSEDTSSM,\n"
-                         "                       MonteCarlo, AdaptiveSampling, RBAdaptiveSampling");
+    std::println(stderr, "Valid techniques:");
+    for (const auto &entry : kTechniques) {
+        if (!entry.cliAlias.empty()) {
+            std::println(stderr, "  {} (alias: {})", entry.cliName, entry.cliAlias);
+        } else {
+            std::println(stderr, "  {}", entry.cliName);
+        }
+    }
 }
 
-void activateShadowVolumes() {
-    g_ctx.resetAllShadowParams();
-    g_activeCategory = ShadowCategory::ShadowVolumes;
+void activateTechnique(const TechniqueDesc &desc) {
+    switch (desc.category) {
+    case ShadowCategory::ShadowVolumes:
+        g_ctx.resetAllShadowParams(desc.id);
+        break;
+    case ShadowCategory::HardShadowMapping:
+        g_hardShadowRenderer.selectTechnique(g_ctx, desc.id);
+        break;
+    case ShadowCategory::SoftShadowMapping:
+        g_softShadowRenderer.selectTechnique(g_ctx, desc.id);
+        break;
+    }
+    g_activeCategory = desc.category;
 }
-
-void activateHardShadow(HardShadowTechnique technique) {
-    g_hardShadowRenderer.selectTechnique(g_ctx, technique);
-    g_activeCategory = ShadowCategory::HardShadowMapping;
-}
-
-void activateSoftShadow(SoftShadowTechnique technique) {
-    g_softShadowRenderer.selectTechnique(g_ctx, technique);
-    g_activeCategory = ShadowCategory::SoftShadowMapping;
-}
-
-#ifdef RTS_HAS_CUDA
-constexpr bool kHasCuda = true;
-#else
-constexpr bool kHasCuda = false;
-#endif
-
-template <typename Technique> struct TechniqueEntry {
-    std::string_view name;
-    Technique technique{};
-    bool requiresCuda = false;
-};
-
-enum class TechniqueLookupResult : std::uint8_t { NotFound, Activated, Unavailable };
 
 bool selectTechniqueByName(std::string_view name) {
     if (name.empty()) {
-        activateHardShadow(HardShadowTechnique::TraditionalSM);
+        g_hardShadowRenderer.selectTechnique(g_ctx, TechniqueId::TraditionalSM);
+        g_activeCategory = ShadowCategory::HardShadowMapping;
         return true;
     }
 
-    // Shadow volumes
-    if (equalsIgnoreCase(name, "HardShadow") || equalsIgnoreCase(name, "ShadowVolumes")) {
-        activateShadowVolumes();
-        return true;
+    const auto it = std::ranges::find_if(kTechniques, [&](const TechniqueDesc &entry) {
+        return equalsIgnoreCase(name, entry.cliName) ||
+               (!entry.cliAlias.empty() && equalsIgnoreCase(name, entry.cliAlias));
+    });
+    if (it == kTechniques.end()) {
+        std::println(stderr, "ERROR: Unknown technique \"{}\".", name);
+        printValidTechniques();
+        return false;
     }
 
-    const auto tryActivateFromTable = [&](const auto &table, const auto &activate) -> TechniqueLookupResult {
-        const auto it =
-            std::ranges::find_if(table, [&](const auto &entry) { return equalsIgnoreCase(name, entry.name); });
-        if (it == std::ranges::end(table)) {
-            return TechniqueLookupResult::NotFound;
-        }
-        if (it->requiresCuda) {
-            if constexpr (kHasCuda) {
-                activate(it->technique);
-                return TechniqueLookupResult::Activated;
-            } else {
-                std::println(stderr, "ERROR: Technique \"{}\" requires CUDA Toolkit (build with nvcc enabled).", name);
-                return TechniqueLookupResult::Unavailable;
-            }
-        }
-        activate(it->technique);
-        return TechniqueLookupResult::Activated;
-    };
-
-    constexpr auto hardTechniques = [] {
-        using enum HardShadowTechnique;
-        return std::to_array<TechniqueEntry<HardShadowTechnique>>({
-            {.name = "TraditionalSM", .technique = TraditionalSM},
-            {.name = "BilinearPCF", .technique = BilinearPCF},
-            {.name = "TricubicPCF", .technique = TricubicPCF},
-            {.name = "VSM", .technique = VSM},
-            {.name = "ESM", .technique = ESM},
-            {.name = "EVSM", .technique = EVSM},
-            {.name = "MSM", .technique = MSM},
-            {.name = "ConservativeSMSR", .technique = ConservativeSMSR},
-            {.name = "NonConservativeSMSR", .technique = NonConservativeSMSR},
-            {.name = "RSMSS", .technique = RSMSS},
-            {.name = "RPCFPlusSMSR", .technique = RPCFPlusSMSR},
-            {.name = "RPCFPlusRSMSS", .technique = RPCFPlusRSMSS},
-            {.name = "EDTSM", .technique = EDTSM, .requiresCuda = true},
-        });
-    }();
-    if (const TechniqueLookupResult hardResult = tryActivateFromTable(hardTechniques, activateHardShadow);
-        hardResult != TechniqueLookupResult::NotFound) {
-        return hardResult == TechniqueLookupResult::Activated;
+    if (it->requiresCuda && !kHasCuda) {
+        std::println(stderr, "ERROR: Technique \"{}\" requires CUDA Toolkit (build with nvcc enabled).", name);
+        return false;
     }
 
-    constexpr auto softTechniques = [] {
-        using enum SoftShadowTechnique;
-        return std::to_array<TechniqueEntry<SoftShadowTechnique>>({
-            {.name = "PCSS", .technique = PCSS},
-            {.name = "SAVSM", .technique = SAVSM},
-            {.name = "VSSM", .technique = VSSM},
-            {.name = "ESSM", .technique = ESSM},
-            {.name = "MSSM", .technique = MSSM},
-            {.name = "RBSSM", .technique = RBSSM},
-            {.name = "EDTSSM", .technique = EDTSSM, .requiresCuda = true},
-            {.name = "SSPCSS", .technique = SSPCSS},
-            {.name = "SSABSS", .technique = SSABSS},
-            {.name = "SSSM", .technique = SSSM},
-            {.name = "SSRBSSM", .technique = SSRBSSM},
-            {.name = "SSEDTSSM", .technique = SSEDTSSM, .requiresCuda = true},
-            {.name = "MonteCarlo", .technique = MonteCarlo},
-            {.name = "AdaptiveSampling", .technique = AdaptiveSampling},
-            {.name = "RBAdaptiveSampling", .technique = RBAdaptiveSampling},
-        });
-    }();
-    if (const TechniqueLookupResult softResult = tryActivateFromTable(softTechniques, activateSoftShadow);
-        softResult != TechniqueLookupResult::NotFound) {
-        return softResult == TechniqueLookupResult::Activated;
-    }
-
-    std::println(stderr, "ERROR: Unknown technique \"{}\".", name);
-    printValidTechniques();
-    return false;
+    activateTechnique(*it);
+    return true;
 }
 
 void cleanupAll() {
@@ -197,15 +214,14 @@ void reshape(int w, int h) {
 void display() {
     beginFrameTiming(g_appOptions);
 
-    using enum ShadowCategory;
     switch (g_activeCategory) {
-    case ShadowVolumes:
+    case ShadowCategory::ShadowVolumes:
         g_shadowVolumesRenderer.render(g_ctx);
         break;
-    case HardShadowMapping:
+    case ShadowCategory::HardShadowMapping:
         g_hardShadowRenderer.render(g_ctx);
         break;
-    case SoftShadowMapping:
+    case ShadowCategory::SoftShadowMapping:
         g_softShadowRenderer.render(g_ctx);
         break;
     }
@@ -263,319 +279,99 @@ void keyboard(unsigned char key, [[maybe_unused]] int x, [[maybe_unused]] int y)
 }
 
 void specialKeyboard(int key, [[maybe_unused]] int x, [[maybe_unused]] int y) {
-    const float vel = static_cast<float>(g_ctx.vel);
-    auto rotateCamera = [vel](float sign, const glm::vec3 &axis, bool preserveZ) {
-        const float savedZ = g_ctx.cameraAt[2];
-        const glm::mat3 rot(glm::rotate(sign * 5.0f * vel, axis));
-        g_ctx.cameraAt = rot * g_ctx.cameraAt;
-        if (preserveZ) {
-            g_ctx.cameraAt[2] = savedZ;
-        }
-        g_ctx.cameraUp = rot * glm::vec3(0.0f, 1.0f, 0.0f);
-    };
+    int axis = -1;
+    float sign = 0.0f;
     switch (key) {
-    case GLUT_KEY_UP:
-        if (g_cameraOn) {
-            if (g_translationOn) {
-                g_ctx.cameraEye[1] += vel;
-                g_ctx.cameraAt[1] += vel;
-            }
-            if (g_rotationOn) {
-                rotateCamera(1.0f, glm::vec3(1.0f, 0.0f, 0.0f), true);
-            }
-        } else {
-            if (g_translationOn) {
-                g_ctx.translationVector[1] += vel;
-            }
-            if (g_rotationOn) {
-                g_ctx.rotationAngles[1] += 5.0f * vel;
-            }
-        }
-        if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[1] += 5.0f * vel;
-        }
-        if (g_shadowIntensityOn) {
-            g_ctx.shadowIntensity += 0.05f;
-        }
-        if (g_changeKernelSizeOn) {
-            if (g_activeCategory == ShadowCategory::HardShadowMapping) {
-                g_hardShadowRenderer.adjustGaussianKernelOrder(2);
-            } else {
-                g_softShadowRenderer.adjustKernelSize(g_ctx, 2);
-            }
-        }
-        if (g_changePenumbraSizeOn) {
-            g_ctx.penumbraSize++;
-        }
-        if (g_changeBlockerSearchSizeOn) {
-            g_ctx.blockerSearchSize += 2;
-        }
-        break;
-    case GLUT_KEY_DOWN:
-        if (g_cameraOn) {
-            if (g_translationOn) {
-                g_ctx.cameraEye[1] -= vel;
-                g_ctx.cameraAt[1] -= vel;
-            }
-            if (g_rotationOn) {
-                rotateCamera(-1.0f, glm::vec3(1.0f, 0.0f, 0.0f), true);
-            }
-        } else {
-            if (g_translationOn) {
-                g_ctx.translationVector[1] -= vel;
-            }
-            if (g_rotationOn) {
-                g_ctx.rotationAngles[1] -= 5.0f * vel;
-            }
-        }
-        if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[1] -= 5.0f * vel;
-        }
-        if (g_shadowIntensityOn) {
-            g_ctx.shadowIntensity -= 0.05f;
-        }
-        if (g_changeKernelSizeOn) {
-            if (g_activeCategory == ShadowCategory::HardShadowMapping) {
-                g_hardShadowRenderer.adjustGaussianKernelOrder(-2);
-            } else {
-                g_softShadowRenderer.adjustKernelSize(g_ctx, -2);
-            }
-        }
-        if (g_changePenumbraSizeOn && g_ctx.penumbraSize > 1) {
-            g_ctx.penumbraSize--;
-        }
-        if (g_changeBlockerSearchSizeOn && g_ctx.blockerSearchSize > 3) {
-            g_ctx.blockerSearchSize -= 2;
-        }
-        break;
     case GLUT_KEY_LEFT:
-        if (g_cameraOn) {
-            if (g_translationOn) {
-                g_ctx.cameraEye[0] -= vel;
-                g_ctx.cameraAt[0] -= vel;
-            }
-            if (g_rotationOn) {
-                rotateCamera(-1.0f, glm::vec3(0.0f, 1.0f, 0.0f), true);
-            }
-        } else {
-            if (g_translationOn) {
-                g_ctx.translationVector[0] -= vel;
-            }
-            if (g_rotationOn) {
-                g_ctx.rotationAngles[0] -= 5.0f * vel;
-            }
-        }
-        if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[0] -= 5.0f * vel;
-        }
+        axis = 0;
+        sign = -1.0f;
         break;
     case GLUT_KEY_RIGHT:
-        if (g_cameraOn) {
-            if (g_translationOn) {
-                g_ctx.cameraEye[0] += vel;
-                g_ctx.cameraAt[0] += vel;
-            }
-            if (g_rotationOn) {
-                rotateCamera(1.0f, glm::vec3(0.0f, 1.0f, 0.0f), true);
-            }
-        } else {
-            if (g_translationOn) {
-                g_ctx.translationVector[0] += vel;
-            }
-            if (g_rotationOn) {
-                g_ctx.rotationAngles[0] += 5.0f * vel;
-            }
-        }
-        if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[0] += 5.0f * vel;
-        }
+        axis = 0;
+        sign = 1.0f;
         break;
-    case GLUT_KEY_PAGE_UP:
-        if (g_cameraOn) {
-            if (g_translationOn) {
-                g_ctx.cameraEye[2] += vel;
-                g_ctx.cameraAt[2] += vel;
-            }
-            if (g_rotationOn) {
-                rotateCamera(1.0f, glm::vec3(0.0f, 0.0f, 1.0f), false);
-            }
-        } else {
-            if (g_translationOn) {
-                g_ctx.translationVector[2] += vel;
-            }
-            if (g_rotationOn) {
-                g_ctx.rotationAngles[2] += 5.0f * vel;
-            }
-        }
-        if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[2] += 5.0f * vel;
-        }
+    case GLUT_KEY_DOWN:
+        axis = 1;
+        sign = -1.0f;
+        break;
+    case GLUT_KEY_UP:
+        axis = 1;
+        sign = 1.0f;
         break;
     case GLUT_KEY_PAGE_DOWN:
-        if (g_cameraOn) {
-            if (g_translationOn) {
-                g_ctx.cameraEye[2] -= vel;
-                g_ctx.cameraAt[2] -= vel;
+        axis = 2;
+        sign = -1.0f;
+        break;
+    case GLUT_KEY_PAGE_UP:
+        axis = 2;
+        sign = 1.0f;
+        break;
+    default:
+        return;
+    }
+
+    const float vel = static_cast<float>(g_ctx.vel);
+    const float delta = sign * vel;
+    if (g_cameraOn) {
+        if (g_translationOn) {
+            g_ctx.cameraEye[axis] += delta;
+            g_ctx.cameraAt[axis] += delta;
+        }
+        if (g_rotationOn) {
+            const float savedZ = g_ctx.cameraAt[2];
+            glm::vec3 rotAxis(0.0f);
+            // Match legacy camera rotation axes: UP/DOWN rotates around X, LEFT/RIGHT around Y, PGUP/PGDN around Z.
+            const int rotAxisIndex = (axis == 0) ? 1 : (axis == 1) ? 0 : 2;
+            rotAxis[rotAxisIndex] = 1.0f;
+            const glm::mat3 rot(glm::rotate(glm::mat4(1.0f), glm::radians(sign * 5.0f * vel), rotAxis));
+            g_ctx.cameraAt = rot * g_ctx.cameraAt;
+            if (axis != 2) {
+                g_ctx.cameraAt[2] = savedZ;
             }
-            if (g_rotationOn) {
-                rotateCamera(-1.0f, glm::vec3(0.0f, 0.0f, 1.0f), false);
-            }
+            g_ctx.cameraUp = rot * glm::vec3(0.0f, 1.0f, 0.0f);
+        }
+    } else {
+        if (g_translationOn) {
+            g_ctx.translationVector[axis] += delta;
+        }
+        if (g_rotationOn) {
+            g_ctx.rotationAngles[axis] += 5.0f * delta;
+        }
+    }
+
+    if (g_lightTranslationOn) {
+        g_ctx.lightTranslationVector[axis] += 5.0f * delta;
+    }
+
+    if (axis != 1) {
+        return;
+    }
+    const int intSign = (sign > 0.0f) ? 1 : -1;
+    if (g_shadowIntensityOn) {
+        g_ctx.shadowIntensity += sign * 0.05f;
+    }
+    if (g_changeKernelSizeOn) {
+        if (g_activeCategory == ShadowCategory::HardShadowMapping) {
+            g_hardShadowRenderer.adjustGaussianKernelOrder(2 * intSign);
         } else {
-            if (g_translationOn) {
-                g_ctx.translationVector[2] -= vel;
-            }
-            if (g_rotationOn) {
-                g_ctx.rotationAngles[2] -= 5.0f * vel;
-            }
+            g_softShadowRenderer.adjustKernelSize(g_ctx, 2 * intSign);
         }
-        if (g_lightTranslationOn) {
-            g_ctx.lightTranslationVector[2] -= 5.0f * vel;
-        }
-        break;
-    default:
-        break;
+    }
+    if (g_changePenumbraSizeOn && (intSign > 0 || g_ctx.penumbraSize > 1)) {
+        g_ctx.penumbraSize += intSign;
+    }
+    if (g_changeBlockerSearchSizeOn && (intSign > 0 || g_ctx.blockerSearchSize > 3)) {
+        g_ctx.blockerSearchSize += 2 * intSign;
     }
 }
 
-void shadowVolumesMenu(int id) {
-    if (id == 0) {
-        activateShadowVolumes();
-    }
-}
-
-void hardShadowFilteringMenu(int id) {
-    using enum HardShadowTechnique;
-    switch (id) {
-    case 0:
-        activateHardShadow(BilinearPCF);
-        break;
-    case 1:
-        activateHardShadow(TricubicPCF);
-        break;
-    case 2:
-        activateHardShadow(VSM);
-        break;
-    case 3:
-        activateHardShadow(ESM);
-        break;
-    case 4:
-        activateHardShadow(EVSM);
-        break;
-    case 5:
-        activateHardShadow(MSM);
-        break;
-    default:
-        break;
-    }
-}
-
-void hardShadowRbsmMenu(int id) {
-    using enum HardShadowTechnique;
-    switch (id) {
-    case 0:
-        activateHardShadow(ConservativeSMSR);
-        break;
-    case 1:
-        activateHardShadow(NonConservativeSMSR);
-        break;
-    case 2:
-        activateHardShadow(RSMSS);
-        break;
-    case 3:
-        activateHardShadow(RPCFPlusSMSR);
-        break;
-    case 4:
-        activateHardShadow(RPCFPlusRSMSS);
-        break;
-#ifdef RTS_HAS_CUDA
-    case 5:
-        activateHardShadow(EDTSM);
-        break;
-#endif
-    default:
-        break;
-    }
-}
-
-void hardShadowMainMenu(int id) {
-    if (id == 0) {
-        activateHardShadow(HardShadowTechnique::TraditionalSM);
-    }
-}
-
-void accurateSoftShadowMenu(int id) {
-    using enum SoftShadowTechnique;
-    switch (id) {
-    case 0:
-        activateSoftShadow(MonteCarlo);
-        break;
-    case 1:
-        activateSoftShadow(AdaptiveSampling);
-        break;
-    case 2:
-        activateSoftShadow(RBAdaptiveSampling);
-        break;
-    case 3:
+void onTechniqueSelected(int tableIndex) {
+    if (tableIndex == kMenuLowerAccuracySentinel) {
         g_softShadowRenderer.setAdaptiveSamplingLowerAccuracy(g_ctx);
-        break;
-    default:
-        break;
+        return;
     }
-}
-
-void plausibleSoftShadowMenu(int id) {
-    using enum SoftShadowTechnique;
-    switch (id) {
-    case 0:
-        activateSoftShadow(PCSS);
-        break;
-    case 1:
-        activateSoftShadow(SAVSM);
-        break;
-    case 2:
-        activateSoftShadow(VSSM);
-        break;
-    case 3:
-        activateSoftShadow(ESSM);
-        break;
-    case 4:
-        activateSoftShadow(MSSM);
-        break;
-    case 5:
-        activateSoftShadow(RBSSM);
-        break;
-#ifdef RTS_HAS_CUDA
-    case 6:
-        activateSoftShadow(EDTSSM);
-        break;
-#endif
-    default:
-        break;
-    }
-}
-
-void screenSpaceSoftShadowMenu(int id) {
-    using enum SoftShadowTechnique;
-    switch (id) {
-    case 0:
-        activateSoftShadow(SSPCSS);
-        break;
-    case 1:
-        activateSoftShadow(SSABSS);
-        break;
-    case 2:
-        activateSoftShadow(SSSM);
-        break;
-    case 3:
-        activateSoftShadow(SSRBSSM);
-        break;
-#ifdef RTS_HAS_CUDA
-    case 4:
-        activateSoftShadow(SSEDTSSM);
-        break;
-#endif
-    default:
-        break;
+    if (tableIndex >= 0 && std::cmp_less(tableIndex, kTechniques.size())) {
+        activateTechnique(kTechniques[static_cast<size_t>(tableIndex)]);
     }
 }
 
@@ -656,58 +452,34 @@ void otherFunctionsMenu(int id) {
 
 void mainMenu([[maybe_unused]] int id) {}
 
+GLint buildTechniqueSubmenu(MenuGroup group) {
+    const GLint menuId = glutCreateMenu(onTechniqueSelected);
+    for (const auto &[idx, entry] : std::views::enumerate(kTechniques)) {
+        if (entry.menuGroup != group) {
+            continue;
+        }
+        if (entry.requiresCuda && !kHasCuda) {
+            continue;
+        }
+        glutAddMenuEntry(entry.menuLabel, static_cast<int>(idx));
+    }
+    if (group == MenuGroup::SoftAccurate) {
+        glutAddMenuEntry("Adaptive Light Source Sampling (Lower Accuracy)", kMenuLowerAccuracySentinel);
+    }
+    return menuId;
+}
+
 void createMenu() {
-    const GLint shadowVolumesMenuID = glutCreateMenu(shadowVolumesMenu);
-    glutAddMenuEntry("Stencil Shadow Volumes (Hard Shadow)", 0);
-
-    const GLint hardShadowFilteringMenuID = glutCreateMenu(hardShadowFilteringMenu);
-    glutAddMenuEntry("Bilinear Percentage-Closer Filtering", 0);
-    glutAddMenuEntry("Tricubic Percentage-Closer Filtering", 1);
-    glutAddMenuEntry("Variance Shadow Mapping", 2);
-    glutAddMenuEntry("Exponential Shadow Mapping", 3);
-    glutAddMenuEntry("Exponential Variance Shadow Mapping", 4);
-    glutAddMenuEntry("Moment Shadow Mapping", 5);
-
-    const GLint hardShadowRbsmMenuID = glutCreateMenu(hardShadowRbsmMenu);
-    glutAddMenuEntry("Conservative Revectorization-based Shadow Mapping", 0);
-    glutAddMenuEntry("Non-Conservative Revectorization-based Shadow Mapping", 1);
-    glutAddMenuEntry("Revectorization-based Filtering (1D)", 2);
-    glutAddMenuEntry("Revectorization-based Percentage-Closer Filtering (v. 1)", 3);
-    glutAddMenuEntry("Revectorization-based Percentage-Closer Filtering (v. 2)", 4);
-#ifdef RTS_HAS_CUDA
-    glutAddMenuEntry("Euclidean Distance Transform Shadow Mapping (CUDA)", 5);
-#endif
-
-    const GLint hardShadowMenuID = glutCreateMenu(hardShadowMainMenu);
-    glutAddMenuEntry("Traditional Shadow Mapping", 0);
+    const GLint shadowVolumesMenuID = buildTechniqueSubmenu(MenuGroup::ShadowVolumes);
+    const GLint hardShadowFilteringMenuID = buildTechniqueSubmenu(MenuGroup::HardFiltering);
+    const GLint hardShadowRbsmMenuID = buildTechniqueSubmenu(MenuGroup::HardRbsm);
+    const GLint hardShadowMenuID = buildTechniqueSubmenu(MenuGroup::HardMain);
     glutAddSubMenu("Shadow Filtering", hardShadowFilteringMenuID);
     glutAddSubMenu("RBSM", hardShadowRbsmMenuID);
 
-    const GLint accurateSoftShadowMenuID = glutCreateMenu(accurateSoftShadowMenu);
-    glutAddMenuEntry("Monte-Carlo Sampling", 0);
-    glutAddMenuEntry("Adaptive Light Source Sampling", 1);
-    glutAddMenuEntry("Revectorization-Based Adaptive Light Source Sampling", 2);
-    glutAddMenuEntry("Adaptive Light Source Sampling (Lower Accuracy)", 3);
-
-    const GLint plausibleSoftShadowMenuID = glutCreateMenu(plausibleSoftShadowMenu);
-    glutAddMenuEntry("Percentage-Closer Soft Shadow Mapping", 0);
-    glutAddMenuEntry("Summed-Area Variance Shadow Mapping", 1);
-    glutAddMenuEntry("Variance Soft Shadow Mapping", 2);
-    glutAddMenuEntry("Exponential Soft Shadow Mapping", 3);
-    glutAddMenuEntry("Moment Soft Shadow Mapping", 4);
-    glutAddMenuEntry("Revectorization-based Soft Shadow Mapping", 5);
-#ifdef RTS_HAS_CUDA
-    glutAddMenuEntry("Euclidean Distance Transform Soft Shadow Mapping (CUDA)", 6);
-#endif
-
-    const GLint screenSpaceSoftShadowMenuID = glutCreateMenu(screenSpaceSoftShadowMenu);
-    glutAddMenuEntry("Screen-Space Percentage-Closer Soft Shadow Mapping", 0);
-    glutAddMenuEntry("Screen-Space Anisotropic Blurred Soft Shadow Mapping", 1);
-    glutAddMenuEntry("Separable Soft Shadow Mapping", 2);
-    glutAddMenuEntry("Screen-Space Revectorization-based Soft Shadow Mapping", 3);
-#ifdef RTS_HAS_CUDA
-    glutAddMenuEntry("Screen-Space Euclidean Distance Transform Soft Shadow Mapping (CUDA)", 4);
-#endif
+    const GLint accurateSoftShadowMenuID = buildTechniqueSubmenu(MenuGroup::SoftAccurate);
+    const GLint plausibleSoftShadowMenuID = buildTechniqueSubmenu(MenuGroup::SoftPlausible);
+    const GLint screenSpaceSoftShadowMenuID = buildTechniqueSubmenu(MenuGroup::SoftScreenSpace);
 
     const GLint softShadowMenuID = glutCreateMenu(mainMenu);
     glutAddSubMenu("Accurate Soft Shadow Mapping", accurateSoftShadowMenuID);

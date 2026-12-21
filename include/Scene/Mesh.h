@@ -3,8 +3,13 @@
 
 #include <filesystem>
 #include <vector>
-#include "glm/glm.hpp"
-#include "Image.h"
+#include <glm/glm.hpp>
+
+struct TextureImage {
+    int width = 0;
+    int height = 0;
+    std::vector<unsigned char> pixels; // tightly packed RGB8
+};
 
 class Mesh {
   public:
@@ -13,7 +18,6 @@ class Mesh {
 
     void addObject(const Mesh &mesh);
     void computeNormals();
-    [[nodiscard]] glm::vec3 computeCentroid() const;
     void loadOBJFile(const std::filesystem::path &filename);
     void loadTexture(const std::filesystem::path &filename, int id);
     void loadColorFromOBJFile(const std::filesystem::path &filename);
@@ -28,7 +32,7 @@ class Mesh {
     [[nodiscard]] auto &getTextureCoords(this auto &self) noexcept { return self.textureCoords; }
     [[nodiscard]] auto &getColors(this auto &self) noexcept { return self.colors; }
     [[nodiscard]] auto &getIndices(this auto &self) noexcept { return self.indices; }
-    [[nodiscard]] const std::vector<Image> &getTextures() const { return textures; }
+    [[nodiscard]] const std::vector<TextureImage> &getTextures() const noexcept { return textures; }
 
     [[nodiscard]] int getPointCloudSize() const { return static_cast<int>(pointCloud.size()); }
     [[nodiscard]] int getIndicesSize() const { return static_cast<int>(indices.size()); }
@@ -44,7 +48,9 @@ class Mesh {
     std::vector<float> textureCoords;
     std::vector<float> colors;
     std::vector<int> indices;
-    std::vector<Image> textures;
+    std::vector<TextureImage> textures;
+    std::vector<float> cachedObjColors;
+    std::filesystem::path loadedObjPath;
 };
 
 #endif

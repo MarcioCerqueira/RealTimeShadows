@@ -5,13 +5,8 @@
   "dependencies": [
     "freeglut",
     "glew",
-    {
-      "name": "opencv4",
-      "default-features": false,
-      "features": [
-        "jpeg",
-        "png"
-      ]
-    }
+    "glm",
+    "stb",
+    "tinyobjloader"
   ]
 }

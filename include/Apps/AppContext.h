@@ -1,37 +1,51 @@
 #ifndef APP_CONTEXT_H
 #define APP_CONTEXT_H
 
-#include <array>
-#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
+#include <vector>
 #include <GL/glew.h>
 #include <GL/glut.h>
-#include "Viewers/MyGLTextureViewer.h"
-#include "Viewers/MyGLGeometryViewer.h"
-#include "Viewers/ShadowParams.h"
+#include <glm/glm.hpp>
 #include "IO/SceneLoader.h"
 #include "Scene/Mesh.h"
+#include "Viewers/GLResources.h"
+#include "Viewers/ShadowParams.h"
 
-enum class ShadowCategory : std::uint8_t { ShadowVolumes, HardShadowMapping, SoftShadowMapping };
+[[nodiscard]] inline glm::vec3 flipLightForShading(const glm::vec3 &v) noexcept {
+    return {-v.x, v.y, -v.z};
+}
+
+[[nodiscard]] glm::mat4 makeBiasMatrix() noexcept;
 
 struct AppContext {
     int windowWidth = 1280;
     int windowHeight = 720;
     GLuint outputFBO = 0;
 
-    MyGLTextureViewer textureViewer;
-    MyGLGeometryViewer geometryViewer;
+    float fov = 45.0f;
+    float zNear = 1.0f;
+    float zFar = 1000.0f;
+
     ShadowParams shadowParams;
 
     std::unique_ptr<Mesh> scene;
     std::unique_ptr<SceneLoader> sceneLoader;
-    std::array<GLuint, 5> sceneVBO = {};
-    std::array<GLuint, 4> sceneTextures = {};
+    MeshBuffers sceneBuffers;
+    std::vector<Texture2D> sceneTextures;
+    FullscreenQuad fullscreenQuad;
 
-    GLuint commonSceneShader = 0;
-    GLuint commonGBufferShader = 0;
-    GLuint commonPhongShadingShader = 0;
+    // Shared G-Buffer used by both hard and soft shadow pipelines
+    Texture2D gBufferDepthTex;
+    Texture2D gBufferVertexTex;
+    Texture2D gBufferNormalTex;
+    Texture2D gBufferColorTex;
+    Framebuffer gBufferFBO;
+
+    ShaderProgram commonSceneShader;
+    ShaderProgram commonGBufferShader;
+    ShaderProgram commonPhongShadingShader;
 
     glm::vec3 cameraEye{0.0f};
     glm::vec3 cameraAt{0.0f};
@@ -42,6 +56,9 @@ struct AppContext {
     glm::vec3 translationVector{0.0f};
     glm::vec3 lightTranslationVector{0.0f};
     glm::vec3 rotationAngles{0.0f};
+
+    glm::mat3 cameraNormalMatrix{1.0f};
+    bool hasCameraNormalMatrix = false;
 
     bool animationOn = false;
     bool stop = false;
@@ -57,8 +74,28 @@ struct AppContext {
     void initCommonResources(const std::filesystem::path &configurationFile);
     [[nodiscard]] glm::vec3 computeLightPosition() const;
     [[nodiscard]] glm::mat4 applySceneTransform(const glm::mat4 &baseModel) const;
-    void drawSceneMesh(const glm::vec3 &lightPos);
-    void resetAllShadowParams();
+    [[nodiscard]] glm::mat4 cameraProjectionMatrix() const;
+    [[nodiscard]] glm::mat4 cameraViewMatrix() const;
+
+    void configureLinearizationUniforms(const ShaderProgram &shader) const;
+    void configureMomentsUniforms(const ShaderProgram &shader) const;
+    void configurePhongUniforms(const ShaderProgram &shader, const glm::mat4 &proj, const glm::mat4 &view,
+                                const glm::mat4 &model, const glm::vec3 &lightPos, bool updateCameraNormalMatrix);
+    void configureGBufferUniforms(const ShaderProgram &shader, GLuint optionalShadowTex = 0) const;
+    void configureShadowUniforms(const ShaderProgram &shader) const;
+    void configureRevectorizationUniforms(const ShaderProgram &shader) const;
+    void configureSeparableFilterUniforms(const ShaderProgram &shader, std::span<const float> kernel, bool horizontal,
+                                          bool vertical, float sigmaSpace = 0.0f, float sigmaColor = 0.0f) const;
+    void configureSeparableFilterUniforms(const ShaderProgram &shader, int order, bool horizontal, bool vertical,
+                                          float intensity = 0.0f) const;
+
+    void renderGBuffer(const glm::vec3 &shadingLightPos);
+    void renderDeferredShading(GLuint shadowIntensityTex, const glm::vec3 &shadingLightPos);
+    void renderSceneFromLightPOV(const ShaderProgram &shader, const glm::vec3 &lightEye, const glm::vec3 &lightLookAt,
+                                 const glm::vec3 &lightUpVec, int smWidth, int smHeight, glm::mat4 &outLightMVP,
+                                 glm::mat4 *outLightMV = nullptr, glm::mat4 *outLightP = nullptr);
+
+    void resetAllShadowParams(TechniqueId technique);
     void ensureCudaPbaInitialized();
     void cleanup();
 };

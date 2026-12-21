@@ -7,13 +7,11 @@ set_target_properties(ValidateRenderTest PROPERTIES
 )
 rts_configure_static_analysis(ValidateRenderTest)
 
-target_include_directories(ValidateRenderTest PRIVATE ${OpenCV_INCLUDE_DIRS})
+target_include_directories(ValidateRenderTest SYSTEM PRIVATE "${STB_INCLUDE_DIRS}")
 
 target_compile_definitions(ValidateRenderTest PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS NOMINMAX>
 )
-
-target_link_libraries(ValidateRenderTest PRIVATE ${OpenCV_LIBS})
 
 set(RTS_TEST_OUTPUT_DIR "${CMAKE_BINARY_DIR}/test_outputs")
 set(RTS_TEST_METRICS_FILE "${RTS_TEST_OUTPUT_DIR}/performance_metrics.csv")

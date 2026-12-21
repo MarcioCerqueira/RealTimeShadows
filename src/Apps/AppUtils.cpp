@@ -18,7 +18,8 @@
 #include <vector>
 #include <GL/glew.h>
 #include <GL/glut.h>
-#include <opencv2/opencv.hpp>
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
 
 namespace {
 
@@ -220,21 +221,25 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
         glReadBuffer(GL_COLOR_ATTACHMENT0);
     }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    cv::Mat rgb(windowHeight, windowWidth, CV_8UC3);
-    glReadPixels(0, 0, windowWidth, windowHeight, GL_RGB, GL_UNSIGNED_BYTE, rgb.data);
+    const size_t byteCount = static_cast<size_t>(windowWidth) * static_cast<size_t>(windowHeight) * 3uz;
+    std::vector<unsigned char> rgb(byteCount);
+    glReadPixels(0, 0, windowWidth, windowHeight, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
 
-    cv::Mat flipped;
-    cv::flip(rgb, flipped, 0);
-
-    cv::Mat bgr;
-#if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
-    cv::cvtColor(flipped, bgr, CV_RGB2BGR);
-#else
-    cv::cvtColor(flipped, bgr, cv::COLOR_RGB2BGR);
-#endif
-
+    stbi_flip_vertically_on_write(1);
     const std::string outputPathStr = options.outputImagePath.string();
-    if (!cv::imwrite(outputPathStr, bgr)) {
+    std::string ext = options.outputImagePath.extension().string();
+    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    int writeOk = 0;
+    if (ext == ".jpg" || ext == ".jpeg") {
+        writeOk = stbi_write_jpg(outputPathStr.c_str(), windowWidth, windowHeight, 3, rgb.data(), 95);
+    } else if (ext == ".bmp") {
+        writeOk = stbi_write_bmp(outputPathStr.c_str(), windowWidth, windowHeight, 3, rgb.data());
+    } else {
+        writeOk = stbi_write_png(outputPathStr.c_str(), windowWidth, windowHeight, 3, rgb.data(), windowWidth * 3);
+    }
+
+    if (writeOk == 0) {
         std::println(stderr, "ERROR: Failed to write output image to \"{}\"", outputPathStr);
         std::fflush(stdout);
         std::fflush(stderr);

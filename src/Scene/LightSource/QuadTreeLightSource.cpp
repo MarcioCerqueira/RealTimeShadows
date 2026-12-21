@@ -20,18 +20,14 @@ constexpr float computeLevelWeight(int level) noexcept {
 
 QuadTreeLightSource::QuadTreeLightSource(const QuadTreeLightSource &parent, const glm::vec3 &referenceSampleEye,
                                          const glm::vec3 &referenceSampleAt)
-    : referenceSampleEye(referenceSampleEye), referenceSampleAt(referenceSampleAt), level(parent.getLevel() + 1) {
-    setUp(parent.getUp());
-    setSize(parent.getSize());
+    : up(parent.up), size(parent.size), referenceSampleEye(referenceSampleEye), referenceSampleAt(referenceSampleAt),
+      level(parent.level + 1) {
     weight = computeLevelWeight(level);
     configureLeafNodes();
 }
 
-QuadTreeLightSource::QuadTreeLightSource(const LightSource &lightSource) : level(0), weight(0.25f) {
-    setEye(lightSource.getEye());
-    setAt(lightSource.getAt());
-    setUp(lightSource.getUp());
-    setSize(lightSource.getSize());
+QuadTreeLightSource::QuadTreeLightSource(const Light &light)
+    : eye(light.eye), at(light.at), up(light.up), size(light.size), level(0), weight(0.25f) {
     configureLeafNodes();
 }
 
@@ -39,7 +35,7 @@ void QuadTreeLightSource::buildFirstLevel() {
     level = 0;
     weight = 0.25f;
     configureLeafNodes();
-    updateReferenceSamples(getEye(), getAt());
+    updateReferenceSamples(eye, at);
 }
 
 void QuadTreeLightSource::condense() {
@@ -76,7 +72,7 @@ glm::vec3 QuadTreeLightSource::getAt(int sampleIndex) const {
 
 glm::vec3 QuadTreeLightSource::computeUniformSamples(glm::vec3 sample, int sampleIndex) const {
     const int div = powerOfTwo(level + 1);
-    const float step = static_cast<float>(getSize()) / static_cast<float>(div);
+    const float step = static_cast<float>(size) / static_cast<float>(div);
     const int col = sampleIndex % 2;
     const int row = sampleIndex / 2;
 
@@ -88,7 +84,7 @@ glm::vec3 QuadTreeLightSource::computeUniformSamples(glm::vec3 sample, int sampl
 
 glm::vec3 QuadTreeLightSource::computeReferenceSamples(glm::vec3 sample, int sampleIndex) const {
     const int div = powerOfTwo(level + 2);
-    const float step = static_cast<float>(getSize()) / static_cast<float>(div);
+    const float step = static_cast<float>(size) / static_cast<float>(div);
     const int col = sampleIndex % 2;
     const int row = sampleIndex / 2;
 

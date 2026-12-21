@@ -1,4 +1,3 @@
-include/glm/**
 RBSMinUnity/**
 build/**
 vcpkg_installed/**

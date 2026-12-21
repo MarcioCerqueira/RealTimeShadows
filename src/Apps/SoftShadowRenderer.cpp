@@ -2,64 +2,18 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
+#include <numbers>
 #include <ranges>
-#include <type_traits>
 #include <utility>
-#include "Viewers/shader.h"
+#include <glm/gtc/matrix_transform.hpp>
 #ifdef RTS_HAS_CUDA
 #include "EDT/pba2D.h"
 #endif
 
 namespace {
 
-enum class SoftTextureSlot : std::uint8_t {
-    SHADOW_MAP_DEPTH = 0,
-    SHADOW_MAP_COLOR = 1,
-    TEMP_SHADOW_MAP_DEPTH = 2,
-    TEMP_SHADOW_MAP_COLOR = 3,
-    SAT_SHADOW_MAP_DEPTH = 4,
-    SAT_SHADOW_MAP_COLOR = 5,
-    HIERARCHICAL_SHADOW_MAP_DEPTH = 6,
-    HIERARCHICAL_SHADOW_MAP_COLOR = 7,
-    SOFT_SHADOW_MAP_DEPTH = 8,
-    SOFT_SHADOW_MAP_COLOR = 9,
-    HARD_SHADOW_MAP_DEPTH = 10,
-    HARD_SHADOW_MAP_COLOR = 11,
-    GBUFFER_MAP_DEPTH = 12,
-    VERTEX_MAP_COLOR = 13,
-    NORMAL_MAP_COLOR = 14,
-    TEXTURE_MAP_COLOR = 15,
-    PARTIAL_BLOCKER_SEARCH_MAP_DEPTH = 16,
-    PARTIAL_BLOCKER_SEARCH_MAP_COLOR = 17,
-    QUAD_TREE_REPROJECTION_DEPTH = 18,
-    QUAD_TREE_REPROJECTION_COLOR = 19,
-    TEMP_VISIBILITY_MAP_COLOR = 20,
-    VISIBILITY_MAP_DEPTH = 21,
-    VISIBILITY_MAP_COLOR = 22,
-    CUDA_MAP_DEPTH = 23,
-    CUDA_MAP_COLOR = 24,
-    CUDA_POSITION_MAP_COLOR = 25
-};
-
-enum class SoftFramebufferSlot : std::uint8_t {
-    SHADOW_FRAMEBUFFER = 0,
-    TEMP_SHADOW_FRAMEBUFFER = 1,
-    SAT_SHADOW_FRAMEBUFFER = 2,
-    HIERARCHICAL_SHADOW_FRAMEBUFFER = 3,
-    SOFT_SHADOW_FRAMEBUFFER = 4,
-    HARD_SHADOW_FRAMEBUFFER = 5,
-    GBUFFER_FRAMEBUFFER = 6,
-    PARTIAL_BLOCKER_SEARCH_MAP_FRAMEBUFFER = 7,
-    QUAD_TREE_REPROJECTION_FRAMEBUFFER = 8,
-    VISIBILITY_FRAMEBUFFER = 9,
-    CUDA_FRAMEBUFFER = 10
-};
-
-template <typename Enum>
-    requires std::is_scoped_enum_v<Enum>
-constexpr size_t slotIndex(Enum slot) noexcept {
-    return static_cast<size_t>(std::to_underlying(slot));
-}
+constexpr int kUniformSampleCount = 289; // 17x17
 
 constexpr int powerOfTwo(int exponent) noexcept {
     if (exponent <= 0) {
@@ -85,20 +39,54 @@ constexpr int computeEvaluationDivisor(int level, bool revectorized, bool rpcf, 
     return lowerAccuracy ? 4 : 1;
 }
 
+std::vector<float> buildBilateralSpatialKernel(int order, float sigmaSpace) {
+    if (order <= 0) {
+        return {};
+    }
+
+    std::vector<float> kernel(static_cast<size_t>(order), 0.0f);
+    const int kernelCenter = order / 2;
+    constexpr float kInvSqrt2Pi = std::numbers::inv_sqrtpi_v<float> / std::numbers::sqrt2_v<float>;
+    for (int i = 0; i <= kernelCenter; i++) {
+        const float value =
+            kInvSqrt2Pi * std::exp((-0.5f * static_cast<float>(i * i)) / (sigmaSpace * sigmaSpace)) / sigmaSpace;
+        kernel[static_cast<size_t>(kernelCenter - i)] = value;
+        if (kernelCenter + i < order) {
+            kernel[static_cast<size_t>(kernelCenter) + static_cast<size_t>(i)] = value;
+        }
+    }
+    return kernel;
+}
+
+glm::vec3 sampleUniformGrid(const Light &base, glm::vec3 sample, int numberOfPointLights, int sampleIndex) {
+    const float halfSize = static_cast<float>(base.size) / 2.0f;
+    const float factor = std::sqrt(static_cast<float>(numberOfPointLights));
+    const float sampleSize = (factor - 1.0f) / 2.0f;
+    const int factorInt = static_cast<int>(factor);
+    const int col = sampleIndex % factorInt;
+    const int row = sampleIndex / factorInt;
+
+    sample[0] += ((static_cast<float>(col) - sampleSize) / sampleSize) * halfSize;
+    sample[1] += ((static_cast<float>(row) - sampleSize) / sampleSize) * halfSize;
+    return sample;
+}
+
 } // namespace
 
-void SoftShadowRenderer::ensureLightSourcesCreated(AppContext &ctx) {
-    if (lightSource) {
+void SoftShadowRenderer::ensureLightCreated(const AppContext &ctx) {
+    if (lightInitialized) {
         return;
     }
 
-    lightSource = std::make_unique<LightSource>();
-    lightSource->setAt(ctx.sceneLoader->getLightAt());
-    lightSource->setUp(glm::vec3(0.0f, 0.0f, 1.0f));
-    lightSource->setSize(16);
-
-    uniformSampledLightSource = std::make_unique<UniformSampledLightSource>(*lightSource, 289);
-    quadTreeLightSource = std::make_unique<QuadTreeLightSource>(*lightSource);
+    light = Light{
+        .eye = glm::vec3(0.0f),
+        .at = ctx.sceneLoader->getLightAt(),
+        .up = glm::vec3(0.0f, 0.0f, 1.0f),
+        .size = 16,
+    };
+    areaLightBase = light;
+    quadTreeLightSource.emplace(light);
+    lightInitialized = true;
 }
 
 void SoftShadowRenderer::ensureInitialized(AppContext &ctx) {
@@ -106,201 +94,91 @@ void SoftShadowRenderer::ensureInitialized(AppContext &ctx) {
         return;
     }
 
-    ensureLightSourcesCreated(ctx);
-
-    glGenTextures(static_cast<GLsizei>(textureArray.size()), textureArray.data());
-    glGenTextures(static_cast<GLsizei>(textures.size()), textures.data());
-    glGenFramebuffers(static_cast<GLsizei>(frameBuffer.size()), frameBuffer.data());
+    ensureLightCreated(ctx);
     glGenQueries(1, &queryObject);
 
-    bilateralFilter = std::make_unique<Filter>();
-    bilateralFilter->setSigmaColor(1.0f);
-    bilateralFilter->setSigmaSpace(0.001f);
-    bilateralFilter->buildBilateralKernel(ctx.shadowParams.kernelSize > 0 ? ctx.shadowParams.kernelSize : 15);
+    bilateralSigmaColor = 1.0f;
+    bilateralSigmaSpace = 0.001f;
+    bilateralKernel = buildBilateralSpatialKernel(ctx.shadowParams.kernelSize > 0 ? ctx.shadowParams.kernelSize : 15,
+                                                  bilateralSigmaSpace);
 
-    const float *nullFloat = nullptr;
     // 289-layer texture arrays for accurate soft shadows are allocated lazily on first use.
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)], shadowMapWidth,
-                                      shadowMapHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)],
-                                      shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::SAT_SHADOW_MAP_COLOR)],
-                                      shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_COLOR)],
-                                      shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::SOFT_SHADOW_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST_MIPMAP_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::VERTEX_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::NORMAL_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::TEXTURE_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::PARTIAL_BLOCKER_SEARCH_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::QUAD_TREE_REPROJECTION_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::TEMP_VISIBILITY_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::VISIBILITY_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::CUDA_MAP_COLOR)], ctx.windowWidth,
-                                      ctx.windowHeight, GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(SoftTextureSlot::CUDA_POSITION_MAP_COLOR)],
-                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    shadowMapColor.createRGBA32F(shadowMapWidth, shadowMapHeight);
+    tempShadowMapColor.createRGBA32F(shadowMapWidth, shadowMapHeight);
+    satShadowMapColor.createRGBA32F(shadowMapWidth, shadowMapHeight);
+    hierarchicalShadowMapColor.createRGBA32F(shadowMapWidth, shadowMapHeight);
+    softShadowMapColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight);
+    hardShadowMapColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST_MIPMAP_NEAREST);
+    partialBlockerColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    quadTreeReprojColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    tempVisibilityColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    visibilityColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    cudaColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    cudaPositionColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
 
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::SHADOW_MAP_DEPTH)],
-                                                shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_DEPTH)],
-                                                shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::SAT_SHADOW_MAP_DEPTH)],
-                                                shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat,
-                                                textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_DEPTH)],
-                                                shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::SOFT_SHADOW_MAP_DEPTH)],
-                                                ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_DEPTH)],
-                                                ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::GBUFFER_MAP_DEPTH)],
-                                                ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat,
-                                                textures[slotIndex(SoftTextureSlot::PARTIAL_BLOCKER_SEARCH_MAP_DEPTH)],
-                                                ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat,
-                                                textures[slotIndex(SoftTextureSlot::QUAD_TREE_REPROJECTION_DEPTH)],
-                                                ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::VISIBILITY_MAP_DEPTH)],
-                                                ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(SoftTextureSlot::CUDA_MAP_DEPTH)],
-                                                ctx.windowWidth, ctx.windowHeight);
+    shadowMapDepth.createDepth32F(shadowMapWidth, shadowMapHeight);
+    tempShadowMapDepth.createDepth32F(shadowMapWidth, shadowMapHeight);
+    satShadowMapDepth.createDepth32F(shadowMapWidth, shadowMapHeight);
+    hierarchicalShadowMapDepth.createDepth32F(shadowMapWidth, shadowMapHeight);
+    softShadowMapDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
+    hardShadowMapDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
+    partialBlockerDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
+    quadTreeReprojDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
+    visibilityDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
+    cudaDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    shadowFBO.create(shadowMapDepth.id(), {shadowMapColor.id()});
+    tempShadowFBO.create(tempShadowMapDepth.id(), {tempShadowMapColor.id()});
+    satShadowFBO.create(satShadowMapDepth.id(), {satShadowMapColor.id()});
+    hierarchicalShadowFBO.create(hierarchicalShadowMapDepth.id(), {hierarchicalShadowMapColor.id()});
+    softShadowFBO.create(softShadowMapDepth.id(), {softShadowMapColor.id()});
+    hardShadowFBO.create(hardShadowMapDepth.id(), {hardShadowMapColor.id()});
+    partialBlockerFBO.create(partialBlockerDepth.id(), {partialBlockerColor.id()});
+    quadTreeReprojFBO.create(quadTreeReprojDepth.id(), {quadTreeReprojColor.id(), tempVisibilityColor.id()});
+    visibilityFBO.create(visibilityDepth.id(), {visibilityColor.id()});
+    cudaFBO.create(cudaDepth.id(), {cudaColor.id(), cudaPositionColor.id()});
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SAT_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::SAT_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::SAT_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::SOFT_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::SOFT_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    constexpr auto bufs = std::to_array<GLenum>({GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2});
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::GBUFFER_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::GBUFFER_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::VERTEX_MAP_COLOR)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::NORMAL_MAP_COLOR)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEXTURE_MAP_COLOR)], 0);
-    glDrawBuffers(static_cast<GLsizei>(bufs.size()), bufs.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER,
-                      frameBuffer[slotIndex(SoftFramebufferSlot::PARTIAL_BLOCKER_SEARCH_MAP_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::PARTIAL_BLOCKER_SEARCH_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::PARTIAL_BLOCKER_SEARCH_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::QUAD_TREE_REPROJECTION_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::QUAD_TREE_REPROJECTION_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::QUAD_TREE_REPROJECTION_COLOR)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_VISIBILITY_MAP_COLOR)], 0);
-    glDrawBuffers(2, bufs.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::VISIBILITY_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::VISIBILITY_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::VISIBILITY_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    constexpr auto cudaBufferAttachments = std::to_array<GLenum>({GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1});
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::CUDA_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::CUDA_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::CUDA_MAP_COLOR)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::CUDA_POSITION_MAP_COLOR)], 0);
-    glDrawBuffers(static_cast<GLsizei>(cudaBufferAttachments.size()), cudaBufferAttachments.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    clearImageShader = loadShaderProgram("Shaders/SoftShadow/Image/Clear");
-    copyImageShader = loadShaderProgram("Shaders/SoftShadow/Image/Copy");
-    hardShadowShader = loadShaderProgram("Shaders/SoftShadow/HardShadow/HardShadow");
-    rsmssShader = loadShaderProgram("Shaders/SoftShadow/HardShadow/FilteredRBSM");
-    smsrShader = loadShaderProgram("Shaders/SoftShadow/HardShadow/NonConservativeRBSM");
-    discontinuityShader = loadShaderProgram("Shaders/SoftShadow/HardShadow/Discontinuity");
-    exponentialShader = loadShaderProgram("Shaders/SoftShadow/Exponential");
-    momentShader = loadShaderProgram("Shaders/SoftShadow/Moments/Moments");
-    satHorizontalPassShader = loadShaderProgram("Shaders/SoftShadow/Moments/SATHorizontalPass");
-    satVerticalPassShader = loadShaderProgram("Shaders/SoftShadow/Moments/SATVerticalPass");
-    prepareMinMaxShader = loadShaderProgram("Shaders/SoftShadow/Moments/PrepareMinMax");
-    minMaxShader = loadShaderProgram("Shaders/SoftShadow/Moments/MinMax");
-    partialBlockerSearchShader = loadShaderProgram("Shaders/SoftShadow/ScreenSpace/PartialAverageBlockerDepth");
-    partialShadowFilteringShader = loadShaderProgram("Shaders/SoftShadow/ScreenSpace/PartialShadowFiltering");
+    clearImageShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/Image/Clear.frag");
+    copyImageShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/Image/Copy.frag");
+    hardShadowShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/HardShadow/HardShadow.frag");
+    rsmssShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/HardShadow/FilteredRBSM.frag");
+    smsrShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/HardShadow/NonConservativeRBSM.frag");
+    discontinuityShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/HardShadow/Discontinuity.frag");
+    exponentialShader = ShaderProgram::loadShadowMap("Shaders/SoftShadow/Exponential.frag");
+    momentShader = ShaderProgram::loadShadowMap("Shaders/SoftShadow/Moments/Moments.frag");
+    satHorizontalPassShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/Moments/SATHorizontalPass.frag");
+    satVerticalPassShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/Moments/SATVerticalPass.frag");
+    prepareMinMaxShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/Moments/PrepareMinMax.frag");
+    minMaxShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/Moments/MinMax.frag");
+    partialBlockerSearchShader =
+        ShaderProgram::loadFullscreen("Shaders/SoftShadow/ScreenSpace/PartialAverageBlockerDepth.frag");
+    partialShadowFilteringShader =
+        ShaderProgram::loadFullscreen("Shaders/SoftShadow/ScreenSpace/PartialShadowFiltering.frag");
     screenSpacePenumbraSizeEstimationShader =
-        loadShaderProgram("Shaders/SoftShadow/ScreenSpace/ScreenSpacePenumbraSizeEstimation");
-    screenSpaceSoftShadowShader = loadShaderProgram("Shaders/SoftShadow/ScreenSpace/ScreenSpaceSoftShadow");
-    meanFilterShader = loadShaderProgram("Shaders/SoftShadow/ScreenSpace/MeanFilter");
-    edgeFilterShader = loadShaderProgram("Shaders/SoftShadow/ScreenSpace/EdgeFilter");
-    quadTreeReprojectionShader = loadShaderProgram("Shaders/SoftShadow/QuadTree/Reprojection");
-    quadTreeEvaluationShader = loadShaderProgram("Shaders/SoftShadow/QuadTree/Evaluation");
+        ShaderProgram::loadFullscreen("Shaders/SoftShadow/ScreenSpace/ScreenSpacePenumbraSizeEstimation.frag");
+    screenSpaceSoftShadowShader =
+        ShaderProgram::loadFullscreen("Shaders/SoftShadow/ScreenSpace/ScreenSpaceSoftShadow.frag");
+    meanFilterShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/ScreenSpace/MeanFilter.frag");
+    edgeFilterShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/ScreenSpace/EdgeFilter.frag");
+    quadTreeReprojectionShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/QuadTree/Reprojection.frag");
+    quadTreeEvaluationShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/QuadTree/Evaluation.frag");
     revectorizationBasedQuadTreeReprojectionShader =
-        loadShaderProgram("Shaders/SoftShadow/QuadTree/RevectorizationBasedReprojection");
-    plausibleSoftShadowShader = loadShaderProgram("Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow");
-    rbssmShader = loadShaderProgram("Shaders/SoftShadow/SoftShadow/RBSSM");
-    accurateSoftShadowShader = loadShaderProgram("Shaders/SoftShadow/SoftShadow/AccurateSoftShadow");
+        ShaderProgram::loadFullscreen("Shaders/SoftShadow/QuadTree/RevectorizationBasedReprojection.frag");
+    plausibleSoftShadowShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.frag");
+    rbssmShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/SoftShadow/RBSSM.frag");
+    accurateSoftShadowShader = ShaderProgram::loadFullscreen("Shaders/SoftShadow/SoftShadow/AccurateSoftShadow.frag");
     revectorizationBasedAccurateSoftShadowShader =
-        loadShaderProgram("Shaders/SoftShadow/SoftShadow/RevectorizationBasedAccurateSoftShadow");
+        ShaderProgram::loadFullscreen("Shaders/SoftShadow/SoftShadow/RevectorizationBasedAccurateSoftShadow.frag");
 
     initialized = true;
 }
 
-void SoftShadowRenderer::ensureAccurateSoftShadowResources(AppContext &ctx, bool needDiscontinuityArray) {
-    if (!depthShadowMapArrayAllocated) {
-        ctx.textureViewer.createDepthComponentTextureArray(textureArray[0], shadowMapWidth, shadowMapHeight, 289);
-        depthShadowMapArrayAllocated = true;
+void SoftShadowRenderer::ensureAccurateSoftShadowResources(const AppContext &ctx, bool needDiscontinuityArray) {
+    if (!depthShadowMapArray) {
+        depthShadowMapArray.createDepth32F(shadowMapWidth, shadowMapHeight, kUniformSampleCount);
     }
-    if (needDiscontinuityArray && !discontinuityMapArrayAllocated) {
-        ctx.textureViewer.createRGBATextureArray(textureArray[1], ctx.windowWidth, ctx.windowHeight, 289);
-        discontinuityMapArrayAllocated = true;
+    if (needDiscontinuityArray && !discontinuityMapArray) {
+        discontinuityMapArray.createRGBA8(ctx.windowWidth, ctx.windowHeight, kUniformSampleCount);
     }
 }
 
@@ -311,20 +189,18 @@ void SoftShadowRenderer::ensureCudaInitialized(AppContext &ctx) {
     }
 
     ctx.ensureCudaPbaInitialized();
-    cudaGraphicsGLRegisterImage(&cudaResources[0], textures[slotIndex(SoftTextureSlot::CUDA_MAP_COLOR)], GL_TEXTURE_2D,
-                                0);
-    cudaGraphicsGLRegisterImage(&cudaResources[1], textures[slotIndex(SoftTextureSlot::CUDA_POSITION_MAP_COLOR)],
-                                GL_TEXTURE_2D, 0);
+    cudaGraphicsGLRegisterImage(&cudaResources[0], cudaColor.id(), GL_TEXTURE_2D, 0);
+    cudaGraphicsGLRegisterImage(&cudaResources[1], cudaPositionColor.id(), GL_TEXTURE_2D, 0);
     cudaInitialized = true;
 }
 #endif
 
-void SoftShadowRenderer::selectTechnique(AppContext &ctx, SoftShadowTechnique technique) {
-    ensureLightSourcesCreated(ctx);
-    ctx.resetAllShadowParams();
+void SoftShadowRenderer::selectTechnique(AppContext &ctx, TechniqueId technique) {
+    ensureLightCreated(ctx);
+    ctx.resetAllShadowParams(technique);
 
     ShadowParams &params = ctx.shadowParams;
-    params.SAT = false;
+    params.useSAT = false;
     params.shadowMapWidth = shadowMapWidth;
     params.shadowMapHeight = shadowMapHeight;
     params.windowWidth = ctx.windowWidth;
@@ -332,7 +208,7 @@ void SoftShadowRenderer::selectTechnique(AppContext &ctx, SoftShadowTechnique te
     params.shadowIntensity = ctx.shadowIntensity;
     params.blockerSearchSize = ctx.blockerSearchSize;
     params.kernelSize = 7;
-    params.lightSourceRadius = lightSource->getSize() / 2;
+    params.lightSourceRadius = light.size / 2;
     params.blockerThreshold = 0.0075f;
     params.filterThreshold = 1.0f;
     params.maxSearch = 16;
@@ -340,225 +216,130 @@ void SoftShadowRenderer::selectTechnique(AppContext &ctx, SoftShadowTechnique te
     params.HSMAlpha = ctx.sceneLoader->getHSMAlpha();
     params.HSMBeta = ctx.sceneLoader->getHSMBeta();
 
-    using enum SoftShadowTechnique;
+    using enum TechniqueId;
     switch (technique) {
     case PCSS:
-        params.PCSS = true;
-        params.SAT = false;
         params.kernelSize = 15;
         break;
-    case SAVSM:
-        params.SAVSM = true;
-        break;
     case VSSM:
-        params.VSSM = true;
         params.useHierarchicalShadowMap = true;
         break;
-    case ESSM:
-        params.ESSM = true;
-        break;
-    case MSSM:
-        params.MSSM = true;
-        break;
     case RBSSM:
-        params.RBSSM = true;
         params.useHierarchicalShadowMap = true;
         params.kernelSize = 7;
         break;
     case EDTSSM:
-        params.EDTSSM = true;
-        params.useHierarchicalShadowMap = false;
         params.kernelSize = 15;
         break;
-    case SSPCSS:
-        params.SSPCSS = true;
-        break;
     case SSABSS:
-        params.SSABSS = true;
         params.kernelSize = 23;
         break;
-    case SSSM:
-        params.SSSM = true;
-        break;
     case SSRBSSM:
-        params.SSRBSSM = true;
         params.useHierarchicalShadowMap = true;
         params.kernelSize = 23;
         break;
-    case SSEDTSSM:
-        params.SSEDTSSM = true;
-        break;
     case MonteCarlo:
-        params.monteCarlo = true;
-        params.numberOfSamples = uniformSampledLightSource->getNumberOfPointLights();
+        params.numberOfSamples = kUniformSampleCount;
         std::ranges::fill_n(params.accFactor.begin(), params.numberOfSamples, 1.0f);
         break;
-    case AdaptiveSampling:
-        params.adaptiveSampling = true;
-        break;
     case RBAdaptiveSampling:
-        params.adaptiveSampling = true;
-        params.revectorizationBasedAdaptiveSampling = true;
         params.adaptiveSamplingLowerAccuracy = true;
-        params.RPCF = false;
+        params.useRPCF = false;
+        break;
+    default:
         break;
     }
 }
 
-void SoftShadowRenderer::updateLight(AppContext &ctx) {
-    const glm::vec3 baseLightEye = ctx.sceneLoader->getLightPosition() + ctx.lightTranslationVector;
-
-    lightSource->setEye(baseLightEye);
-    uniformSampledLightSource->setEye(baseLightEye);
-    quadTreeLightSource->setEye(baseLightEye);
-
+void SoftShadowRenderer::updateLight(const AppContext &ctx) {
+    glm::vec3 baseLightEye = ctx.sceneLoader->getLightPosition() + ctx.lightTranslationVector;
     if (ctx.animationOn) {
-        const glm::mat3 rot = glm::mat3(glm::rotate(ctx.animation / 10.0f, glm::vec3(0.0f, 1.0f, 0.0f)));
-        lightSource->setEye(rot * lightSource->getEye());
-        uniformSampledLightSource->setEye(rot * uniformSampledLightSource->getEye());
-        quadTreeLightSource->setEye(rot * quadTreeLightSource->getEye());
+        const glm::mat4 rot =
+            glm::rotate(glm::mat4(1.0f), glm::radians(ctx.animation / 10.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        baseLightEye = glm::mat3(rot) * baseLightEye;
+    }
+
+    light.eye = baseLightEye;
+    areaLightBase.eye = baseLightEye;
+    if (quadTreeLightSource) {
+        quadTreeLightSource->setEye(baseLightEye);
     }
 }
 
 void SoftShadowRenderer::displaySceneFromLightPOV(AppContext &ctx) {
-    glViewport(0, 0, shadowMapWidth, shadowMapHeight);
-
     const ShadowParams &params = ctx.shadowParams;
-    if (!params.monteCarlo && !params.adaptiveSampling) {
+    if (params.technique != TechniqueId::MonteCarlo && !params.isAdaptiveSampling()) {
         updateLight(ctx);
     }
 
-    if (params.SAVSM || params.VSSM || params.MSSM) {
-        glUseProgram(momentShader);
-        ctx.geometryViewer.setShaderProg(momentShader);
-        ctx.geometryViewer.configureMoments(params);
-        ctx.geometryViewer.configureLinearization();
-    } else if (params.ESSM) {
-        glUseProgram(exponentialShader);
-        ctx.geometryViewer.setShaderProg(exponentialShader);
-        ctx.geometryViewer.configureLinearization();
-    } else {
-        glUseProgram(ctx.commonSceneShader);
-        ctx.geometryViewer.setShaderProg(ctx.commonSceneShader);
+    const ShaderProgram *shader = &ctx.commonSceneShader;
+    if (params.technique == TechniqueId::SAVSM || params.technique == TechniqueId::VSSM ||
+        params.technique == TechniqueId::MSSM) {
+        shader = &momentShader;
+    } else if (params.technique == TechniqueId::ESSM) {
+        shader = &exponentialShader;
     }
 
-    glPolygonOffset(4.0f, 20.0f);
-    glEnable(GL_POLYGON_OFFSET_FILL);
-
-    ctx.geometryViewer.setEye(lightSource->getEye());
-    ctx.geometryViewer.setLook(lightSource->getAt());
-    ctx.geometryViewer.setUp(lightSource->getUp());
-    ctx.geometryViewer.configureAmbient(shadowMapWidth, shadowMapHeight);
-    ctx.geometryViewer.setIsCameraViewpoint(false);
-
-    const glm::mat4 projection = ctx.geometryViewer.getProjectionMatrix();
-    const glm::mat4 view = ctx.geometryViewer.getViewMatrix();
-    const glm::mat4 model = ctx.applySceneTransform(ctx.geometryViewer.getModelMatrix());
-
-    lightMVP = projection * view * model;
-
-    ctx.drawSceneMesh(lightSource->getEye());
-    glUseProgram(0);
+    ctx.renderSceneFromLightPOV(*shader, light.eye, light.at, light.up, shadowMapWidth, shadowMapHeight, lightMVP);
 }
 
-void SoftShadowRenderer::displaySceneFromCameraPOV(AppContext &ctx, GLuint shader) {
-    glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    updateLight(ctx);
-    lightSource->setEye(glm::mat3(glm::rotate(180.0f, glm::vec3(0.0f, 1.0f, 0.0f))) * lightSource->getEye());
-
-    ShadowParams &params = ctx.shadowParams;
-    glUseProgram(shader);
-    ctx.geometryViewer.setShaderProg(shader);
-    params.shadowMap = textures[slotIndex(SoftTextureSlot::SHADOW_MAP_DEPTH)];
-    if (params.SAVSM || params.VSSM || params.ESSM || params.MSSM) {
-        params.SATShadowMap = params.SAT ? textures[slotIndex(SoftTextureSlot::SAT_SHADOW_MAP_COLOR)]
-                                         : textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)];
-    } else {
-        params.softShadowMap = textures[slotIndex(SoftTextureSlot::SOFT_SHADOW_MAP_COLOR)];
-    }
-    if (params.useHierarchicalShadowMap) {
-        params.hierarchicalShadowMap = textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_COLOR)];
-    }
-
-    params.lightMVP = lightMVP;
-    params.renderFromCamera = true;
-    params.renderFromGBuffer = params.softShadowMap != 0;
-    ctx.geometryViewer.setEye(ctx.cameraEye);
-    ctx.geometryViewer.setLook(ctx.cameraAt);
-    ctx.geometryViewer.setUp(ctx.cameraUp);
-    ctx.geometryViewer.configureAmbient(ctx.windowWidth, ctx.windowHeight);
-    ctx.geometryViewer.configureShadow(params);
-    ctx.geometryViewer.setIsCameraViewpoint(true);
-
-    ctx.drawSceneMesh(lightSource->getEye());
-    glUseProgram(0);
-}
-
-void SoftShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, GLuint shader) {
+void SoftShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, const ShaderProgram &shader) {
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     ShadowParams &params = ctx.shadowParams;
-    if (!params.adaptiveSampling || adaptiveSamplingFinalRendering) {
+    if (!params.isAdaptiveSampling() || adaptiveSamplingFinalRendering) {
         updateLight(ctx);
-        lightSource->setEye(glm::mat3(glm::rotate(180.0f, glm::vec3(0.0f, 1.0f, 0.0f))) * lightSource->getEye());
+        light.eye = flipLightForShading(light.eye);
     }
 
-    glUseProgram(shader);
-    ctx.geometryViewer.setShaderProg(shader);
-    ctx.textureViewer.setShaderProg(shader);
+    shader.use();
+    glDisable(GL_LIGHTING);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
 
-    params.shadowMap = textures[slotIndex(SoftTextureSlot::SHADOW_MAP_DEPTH)];
-    params.softShadowMap = textures[slotIndex(SoftTextureSlot::SOFT_SHADOW_MAP_COLOR)];
-    params.vertexMap = textures[slotIndex(SoftTextureSlot::VERTEX_MAP_COLOR)];
-    params.normalMap = textures[slotIndex(SoftTextureSlot::NORMAL_MAP_COLOR)];
-    params.colorMap = textures[slotIndex(SoftTextureSlot::TEXTURE_MAP_COLOR)];
+    params.shadowMap = shadowMapDepth.id();
+    params.softShadowMap = softShadowMapColor.id();
     params.lightMVP = lightMVP;
     if (params.useHardShadowMap) {
-        params.hardShadowMap = textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_COLOR)];
+        params.hardShadowMap = hardShadowMapColor.id();
     }
     if (params.usePartialAverageBlockerDepthMap) {
-        params.hardShadowMap = textures[slotIndex(SoftTextureSlot::PARTIAL_BLOCKER_SEARCH_MAP_COLOR)];
+        params.hardShadowMap = partialBlockerColor.id();
     }
     if (params.useHierarchicalShadowMap) {
-        params.hierarchicalShadowMap = textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_COLOR)];
+        params.hierarchicalShadowMap = hierarchicalShadowMapColor.id();
     }
-    if (params.SAVSM || params.VSSM || params.ESSM || params.MSSM) {
-        params.SATShadowMap = params.SAT ? textures[slotIndex(SoftTextureSlot::SAT_SHADOW_MAP_COLOR)]
-                                         : textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)];
+    if (params.isSoftMomentOrExp()) {
+        params.SATShadowMap = params.useSAT ? satShadowMapColor.id() : shadowMapColor.id();
     }
-    if (params.SSPCSS || params.SSABSS || params.SSSM || params.SSRBSSM) {
-        ctx.textureViewer.configureSeparableFilter(bilateralFilter->getKernel(), false, false,
-                                                   bilateralFilter->getSigmaSpace(), bilateralFilter->getSigmaColor());
+    if (params.technique == TechniqueId::SSPCSS || params.technique == TechniqueId::SSABSS ||
+        params.technique == TechniqueId::SSSM || params.technique == TechniqueId::SSRBSSM) {
+        ctx.configureSeparableFilterUniforms(shader, bilateralKernel, false, false, bilateralSigmaSpace,
+                                             bilateralSigmaColor);
     }
-    if (params.monteCarlo || params.adaptiveSampling) {
-        params.shadowMapArray = textureArray[0];
+    if (params.technique == TechniqueId::MonteCarlo || params.isAdaptiveSampling()) {
+        params.shadowMapArray = depthShadowMapArray.id();
     }
-    if (params.revectorizationBasedAdaptiveSampling) {
-        params.discontinuityMapArray = textureArray[1];
-        params.visibilityMap = textures[slotIndex(SoftTextureSlot::VISIBILITY_MAP_COLOR)];
+    if (params.technique == TechniqueId::RBAdaptiveSampling) {
+        params.discontinuityMapArray = discontinuityMapArray.id();
+        params.visibilityMap = visibilityColor.id();
     }
 
     params.renderFromCamera = false;
     params.renderFromGBuffer = true;
 
-    ctx.geometryViewer.setEye(ctx.cameraEye);
-    ctx.geometryViewer.setLook(ctx.cameraAt);
-    ctx.geometryViewer.setUp(ctx.cameraUp);
-    ctx.geometryViewer.configureAmbient(ctx.windowWidth, ctx.windowHeight);
-    ctx.geometryViewer.configureShadow(params);
-    ctx.geometryViewer.setIsCameraViewpoint(true);
-
-    const glm::mat4 model = ctx.applySceneTransform(ctx.geometryViewer.getModelMatrix());
-    ctx.geometryViewer.setModelMatrix(model);
-    ctx.geometryViewer.configurePhong(lightSource->getEye(), ctx.cameraEye);
-    ctx.textureViewer.drawTextureQuad();
-    glUseProgram(0);
+    ctx.configureShadowUniforms(shader);
+    const glm::mat4 proj = ctx.cameraProjectionMatrix();
+    const glm::mat4 view = ctx.cameraViewMatrix();
+    const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
+    ctx.configurePhongUniforms(shader, proj, view, model, light.eye, true);
+    ctx.fullscreenQuad.draw(shader);
+    ShaderProgram::unbind();
 }
 
-std::array<int, 4> SoftShadowRenderer::computeChildIndices(int level, int nodeIndex) const {
+std::array<int, 4> SoftShadowRenderer::computeChildIndices(int level, int nodeIndex) const noexcept {
     const int div = powerOfTwo(level);
     const int x = nodeIndex % div;
     const int y = nodeIndex / div;
@@ -569,6 +350,7 @@ std::array<int, 4> SoftShadowRenderer::computeChildIndices(int level, int nodeIn
 
 bool SoftShadowRenderer::evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex) {
     ShadowParams &params = ctx.shadowParams;
+    const bool isRBAdaptive = (params.technique == TechniqueId::RBAdaptiveSampling);
     const int level = quadTree.getLevel();
     const int childFactor = 16 / powerOfTwo(level);
     const int parentFactor = powerOfTwo(level);
@@ -585,36 +367,33 @@ bool SoftShadowRenderer::evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLig
         }
         quadTreeShadowMapIndices[x][y] = true;
 
-        lightSource->setEye(quadTree.getEye(index));
-        lightSource->setAt(quadTree.getAt(index));
+        light.eye = quadTree.getEye(index);
+        light.at = quadTree.getAt(index);
 
         quadTreeHash[x][y] = quadTreeShadowMapSamples;
         params.localQuadTreeHash[static_cast<size_t>(index)] = quadTreeShadowMapSamples;
 
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, textureArray[0], 0, quadTreeShadowMapSamples);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                               textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], 0);
+        tempShadowFBO.bind();
+        tempShadowFBO.attachDepthLayer(depthShadowMapArray.id(), quadTreeShadowMapSamples);
+        tempShadowFBO.attachColorTexture(tempShadowMapColor.id());
         glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         displaySceneFromLightPOV(ctx);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        Framebuffer::unbind();
 
-        if (params.revectorizationBasedAdaptiveSampling) {
-            glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                                   textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_DEPTH)], 0);
-            glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, textureArray[1], 0,
-                                      quadTreeShadowMapSamples);
+        if (isRBAdaptive) {
+            hardShadowFBO.bind();
+            hardShadowFBO.attachDepthTexture(hardShadowMapDepth.id());
+            hardShadowFBO.attachColorLayer(discontinuityMapArray.id(), quadTreeShadowMapSamples);
 
             params.currentShadowMapSample = quadTreeShadowMapSamples;
-            params.revectorizationBasedQuadTreeEvaluation = false;
+            params.revectorizationQuadTreeEvaluation = false;
             const bool prevQuadTreeEvaluation = std::exchange(params.quadTreeEvaluation, false);
 
             glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             displaySceneFromGBuffer(ctx, discontinuityShader);
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            Framebuffer::unbind();
             params.quadTreeEvaluation = prevQuadTreeEvaluation;
         }
 
@@ -623,52 +402,48 @@ bool SoftShadowRenderer::evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLig
     }
     glFinish();
 
-    lightSource->setEye(quadTree.getEye());
-    lightSource->setAt(quadTree.getAt());
+    light.eye = quadTree.getEye();
+    light.at = quadTree.getAt();
 
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
 
-    if (params.revectorizationBasedAdaptiveSampling) {
-        params.revectorizationBasedQuadTreeEvaluation = true;
+    if (isRBAdaptive) {
+        params.revectorizationQuadTreeEvaluation = true;
         params.quadTreeLevel = level;
     }
 
     glClearColor(0.63f, 0.82f, 0.96f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::QUAD_TREE_REPROJECTION_FRAMEBUFFER)]);
+    quadTreeReprojFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (params.revectorizationBasedQuadTreeEvaluation) {
+    if (params.revectorizationQuadTreeEvaluation) {
         displaySceneFromGBuffer(ctx, revectorizationBasedQuadTreeReprojectionShader);
     } else {
         displaySceneFromGBuffer(ctx, quadTreeReprojectionShader);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Framebuffer::unbind();
     glFinish();
 
-    if (params.revectorizationBasedAdaptiveSampling) {
-        ctx.textureViewer.setShaderProg(copyImageShader);
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::VISIBILITY_FRAMEBUFFER)]);
+    if (isRBAdaptive) {
+        visibilityFBO.bind();
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-        ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::TEMP_VISIBILITY_MAP_COLOR)],
-                                              ctx.windowWidth, ctx.windowHeight);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        ctx.fullscreenQuad.drawTexture(copyImageShader, tempVisibilityColor.id(), ctx.windowWidth, ctx.windowHeight);
+        Framebuffer::unbind();
         glFinish();
-        params.revectorizationBasedQuadTreeEvaluation = false;
+        params.revectorizationQuadTreeEvaluation = false;
     }
 
-    const int div = computeEvaluationDivisor(level, params.revectorizationBasedAdaptiveSampling, params.RPCF,
-                                             params.adaptiveSamplingLowerAccuracy);
+    const int div = computeEvaluationDivisor(level, isRBAdaptive, params.useRPCF, params.adaptiveSamplingLowerAccuracy);
 
     glBindFramebuffer(GL_FRAMEBUFFER, ctx.outputFBO);
     glBeginQuery(GL_SAMPLES_PASSED, queryObject);
-    ctx.textureViewer.setShaderProg(quadTreeEvaluationShader);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth / div, ctx.windowHeight / div);
-    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::QUAD_TREE_REPROJECTION_COLOR)],
-                                          ctx.windowWidth / div, ctx.windowHeight / div);
+    ctx.fullscreenQuad.drawTexture(quadTreeEvaluationShader, quadTreeReprojColor.id(), ctx.windowWidth / div,
+                                   ctx.windowHeight / div);
     glEndQuery(GL_SAMPLES_PASSED);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Framebuffer::unbind();
 
     GLuint output = 0;
     glGetQueryObjectuiv(queryObject, GL_QUERY_RESULT, &output);
@@ -683,7 +458,7 @@ void SoftShadowRenderer::evaluateAreaLightSource(AppContext &ctx, QuadTreeLightS
 
     const std::array<int, 4> childIndex = computeChildIndices(quadTree.getLevel(), nodeIndex);
 
-    if (ctx.shadowParams.revectorizationBasedAdaptiveSampling && temporalCoherency) {
+    if (ctx.shadowParams.technique == TechniqueId::RBAdaptiveSampling && temporalCoherency) {
         if (quadTree.getLevel() == 0) {
             evaluateSubAreaLightSource(ctx, quadTree, nodeIndex);
         }
@@ -734,17 +509,16 @@ void SoftShadowRenderer::renderSubAreaLightSource(AppContext &ctx, QuadTreeLight
         }
         quadTreeShadowMapIndices[x][y] = true;
 
-        lightSource->setEye(quadTree.getEye(sample));
-        lightSource->setAt(quadTree.getAt(sample));
+        light.eye = quadTree.getEye(sample);
+        light.at = quadTree.getAt(sample);
 
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, textureArray[0], 0, quadTreeShadowMapSamples);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                               textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], 0);
+        tempShadowFBO.bind();
+        tempShadowFBO.attachDepthLayer(depthShadowMapArray.id(), quadTreeShadowMapSamples);
+        tempShadowFBO.attachColorTexture(tempShadowMapColor.id());
         glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         displaySceneFromLightPOV(ctx);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        Framebuffer::unbind();
 
         quadTreeHash[x][y] = quadTreeShadowMapSamples;
         params.lightMVPs[static_cast<size_t>(quadTreeShadowMapSamples)] = lightMVP;
@@ -765,201 +539,177 @@ void SoftShadowRenderer::renderAreaLightSource(AppContext &ctx, QuadTreeLightSou
 }
 
 void SoftShadowRenderer::renderHSM(AppContext &ctx) {
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HIERARCHICAL_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_COLOR)], 0);
-    ctx.textureViewer.setShaderProg(prepareMinMaxShader);
+    hierarchicalShadowFBO.bind();
+    hierarchicalShadowFBO.attachDepthTexture(hierarchicalShadowMapDepth.id());
+    hierarchicalShadowFBO.attachColorTexture(hierarchicalShadowMapColor.id(), 0, 0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, shadowMapWidth, shadowMapHeight);
-    glUseProgram(prepareMinMaxShader);
-    glUniform1f(glGetUniformLocation(prepareMinMaxShader, "HSMAlpha"), ctx.shadowParams.HSMAlpha);
-    glUniform1f(glGetUniformLocation(prepareMinMaxShader, "HSMBeta"), ctx.shadowParams.HSMBeta);
-    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::SHADOW_MAP_DEPTH)], shadowMapWidth,
-                                          shadowMapHeight);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    prepareMinMaxShader.use();
+    prepareMinMaxShader.setUniform("HSMAlpha", ctx.shadowParams.HSMAlpha);
+    prepareMinMaxShader.setUniform("HSMBeta", ctx.shadowParams.HSMBeta);
+    ctx.fullscreenQuad.drawTexture(prepareMinMaxShader, shadowMapDepth.id(), shadowMapWidth, shadowMapHeight);
+    Framebuffer::unbind();
 
     const int m = floorLog2(shadowMapWidth);
     for (int iteration = 1; iteration < m; iteration++) {
         const int factor = powerOfTwo(iteration);
 
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                               textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_DEPTH)], 0);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                               textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], iteration);
-        ctx.textureViewer.setShaderProg(minMaxShader);
+        tempShadowFBO.bind();
+        tempShadowFBO.attachDepthTexture(tempShadowMapDepth.id());
+        tempShadowFBO.attachColorTexture(tempShadowMapColor.id(), 0, iteration);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glViewport(0, 0, shadowMapWidth / factor, shadowMapHeight / factor);
-        glUseProgram(minMaxShader);
-        glUniform1i(glGetUniformLocation(minMaxShader, "iteration"), iteration);
-        ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_COLOR)],
-                                              shadowMapWidth / factor, shadowMapHeight / factor);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        minMaxShader.use();
+        minMaxShader.setUniform("iteration", iteration);
+        ctx.fullscreenQuad.drawTexture(minMaxShader, hierarchicalShadowMapColor.id(), shadowMapWidth / factor,
+                                       shadowMapHeight / factor);
+        Framebuffer::unbind();
 
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HIERARCHICAL_SHADOW_FRAMEBUFFER)]);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                               textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_DEPTH)], 0);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                               textures[slotIndex(SoftTextureSlot::HIERARCHICAL_SHADOW_MAP_COLOR)], iteration);
-        ctx.textureViewer.setShaderProg(copyImageShader);
+        hierarchicalShadowFBO.bind();
+        hierarchicalShadowFBO.attachDepthTexture(hierarchicalShadowMapDepth.id());
+        hierarchicalShadowFBO.attachColorTexture(hierarchicalShadowMapColor.id(), 0, iteration);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glViewport(0, 0, shadowMapWidth / factor, shadowMapHeight / factor);
-        ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)],
-                                              shadowMapWidth / factor, shadowMapHeight / factor);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        ctx.fullscreenQuad.drawTexture(copyImageShader, tempShadowMapColor.id(), shadowMapWidth / factor,
+                                       shadowMapHeight / factor);
+        Framebuffer::unbind();
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    tempShadowFBO.bind();
+    tempShadowFBO.attachDepthTexture(tempShadowMapDepth.id());
+    tempShadowFBO.attachColorTexture(tempShadowMapColor.id(), 0, 0);
+    Framebuffer::unbind();
 }
 
 void SoftShadowRenderer::renderMonteCarlo(AppContext &ctx) {
     ensureAccurateSoftShadowResources(ctx, false);
 
-    ctx.textureViewer.setShaderProg(clearImageShader);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+    softShadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)], ctx.windowWidth,
-                                          ctx.windowHeight);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ctx.fullscreenQuad.drawTexture(clearImageShader, shadowMapColor.id(), ctx.windowWidth, ctx.windowHeight);
+    Framebuffer::unbind();
 
     updateLight(ctx);
-    lightSource->setEye(uniformSampledLightSource->getEye());
-    lightSource->setAt(uniformSampledLightSource->getAt());
+    light.eye = areaLightBase.eye;
+    light.at = areaLightBase.at;
 
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::GBUFFER_FRAMEBUFFER)]);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    displaySceneFromCameraPOV(ctx, ctx.commonGBufferShader);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ctx.shadowParams.renderFromCamera = true;
+    ctx.shadowParams.renderFromGBuffer = true;
+    ctx.renderGBuffer(flipLightForShading(light.eye));
 
-    int pointLightSample = 0;
-    while (pointLightSample < uniformSampledLightSource->getNumberOfPointLights()) {
-        lightSource->setEye(uniformSampledLightSource->getEye(pointLightSample));
-        lightSource->setAt(uniformSampledLightSource->getAt(pointLightSample));
+    for (int pointLightSample = 0; pointLightSample < kUniformSampleCount; pointLightSample++) {
+        light.eye = sampleUniformGrid(areaLightBase, areaLightBase.eye, kUniformSampleCount, pointLightSample);
+        light.at = sampleUniformGrid(areaLightBase, areaLightBase.at, kUniformSampleCount, pointLightSample);
 
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, textureArray[0], 0, pointLightSample);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                               textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], 0);
+        tempShadowFBO.bind();
+        tempShadowFBO.attachDepthLayer(depthShadowMapArray.id(), pointLightSample);
+        tempShadowFBO.attachColorTexture(tempShadowMapColor.id());
         glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         displaySceneFromLightPOV(ctx);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        Framebuffer::unbind();
 
         ctx.shadowParams.lightMVPs[static_cast<size_t>(pointLightSample)] = lightMVP;
-        pointLightSample++;
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    tempShadowFBO.bind();
+    tempShadowFBO.attachDepthTexture(tempShadowMapDepth.id());
+    tempShadowFBO.attachColorTexture(tempShadowMapColor.id());
+    Framebuffer::unbind();
 
-    lightSource->setEye(uniformSampledLightSource->getEye());
-    lightSource->setAt(uniformSampledLightSource->getAt());
+    light.eye = areaLightBase.eye;
+    light.at = areaLightBase.at;
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+    softShadowFBO.bind();
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     displaySceneFromGBuffer(ctx, accurateSoftShadowShader);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Framebuffer::unbind();
     glFinish();
 }
 
 void SoftShadowRenderer::renderAdaptiveLightSourceSampling(AppContext &ctx) {
     ShadowParams &params = ctx.shadowParams;
-    ensureAccurateSoftShadowResources(ctx, params.revectorizationBasedAdaptiveSampling);
+    const bool isRBAdaptive = (params.technique == TechniqueId::RBAdaptiveSampling);
+    ensureAccurateSoftShadowResources(ctx, isRBAdaptive);
 
-    ctx.textureViewer.setShaderProg(clearImageShader);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+    softShadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)], ctx.windowWidth,
-                                          ctx.windowHeight);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ctx.fullscreenQuad.drawTexture(clearImageShader, shadowMapColor.id(), ctx.windowWidth, ctx.windowHeight);
+    Framebuffer::unbind();
 
     updateLight(ctx);
-    if (!(params.revectorizationBasedAdaptiveSampling && temporalCoherency && !firstFrame)) {
-        quadTreeLightSource->buildFirstLevel();
+    if (!quadTreeLightSource) {
+        quadTreeLightSource.emplace(light);
+    }
+    QuadTreeLightSource &qt = *quadTreeLightSource;
+    if (!(isRBAdaptive && temporalCoherency && !firstFrame)) {
+        qt.buildFirstLevel();
         firstFrame = false;
     } else {
-        quadTreeLightSource->updateReferenceSamples(quadTreeLightSource->getEye(), quadTreeLightSource->getAt());
+        qt.updateReferenceSamples(qt.getEye(), qt.getAt());
     }
 
-    lightSource->setEye(quadTreeLightSource->getEye());
-    lightSource->setAt(quadTreeLightSource->getAt());
+    light.eye = qt.getEye();
+    light.at = qt.getAt();
 
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::GBUFFER_FRAMEBUFFER)]);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    displaySceneFromCameraPOV(ctx, ctx.commonGBufferShader);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    params.renderFromCamera = true;
+    params.renderFromGBuffer = true;
+    ctx.renderGBuffer(flipLightForShading(light.eye));
 
     std::ranges::fill(quadTreeShadowMapIndices | std::views::join, false);
     std::ranges::fill(quadTreeHash | std::views::join, -1);
 
     quadTreeShadowMapSamples = 0;
     params.quadTreeEvaluation = true;
-    evaluateAreaLightSource(ctx, *quadTreeLightSource, quadTreeLightSource->getLevel());
+    evaluateAreaLightSource(ctx, qt, qt.getLevel());
     params.quadTreeEvaluation = false;
 
-    renderAreaLightSource(ctx, *quadTreeLightSource, quadTreeLightSource->getLevel());
+    renderAreaLightSource(ctx, qt, qt.getLevel());
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    tempShadowFBO.bind();
+    tempShadowFBO.attachDepthTexture(tempShadowMapDepth.id());
+    tempShadowFBO.attachColorTexture(tempShadowMapColor.id());
+    Framebuffer::unbind();
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_DEPTH)], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_COLOR)], 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    hardShadowFBO.bind();
+    hardShadowFBO.attachDepthTexture(hardShadowMapDepth.id());
+    hardShadowFBO.attachColorTexture(hardShadowMapColor.id());
+    Framebuffer::unbind();
 
-    lightSource->setEye(quadTreeLightSource->getEye());
-    lightSource->setAt(quadTreeLightSource->getAt());
+    light.eye = qt.getEye();
+    light.at = qt.getAt();
 
     params.numberOfSamples = quadTreeShadowMapSamples;
     adaptiveSamplingFinalRendering = true;
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+    softShadowFBO.bind();
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (params.revectorizationBasedAdaptiveSampling) {
-        params.revectorizationBasedQuadTreeEvaluation = true;
+    if (isRBAdaptive) {
+        params.revectorizationQuadTreeEvaluation = true;
         displaySceneFromGBuffer(ctx, revectorizationBasedAccurateSoftShadowShader);
-        params.revectorizationBasedQuadTreeEvaluation = false;
+        params.revectorizationQuadTreeEvaluation = false;
     } else {
         displaySceneFromGBuffer(ctx, accurateSoftShadowShader);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Framebuffer::unbind();
     adaptiveSamplingFinalRendering = false;
     glFinish();
 
-    if (params.revectorizationBasedAdaptiveSampling) {
-        if (params.RPCF && quadTreeShadowMapSamples <= 9) {
-            params.RPCF = false;
-        } else if (!params.RPCF && quadTreeShadowMapSamples >= 81) {
-            params.RPCF = true;
+    if (isRBAdaptive) {
+        if (params.useRPCF && quadTreeShadowMapSamples <= 9) {
+            params.useRPCF = false;
+        } else if (!params.useRPCF && quadTreeShadowMapSamples >= 81) {
+            params.useRPCF = true;
         }
     }
 
-    if (!(params.revectorizationBasedAdaptiveSampling && temporalCoherency)) {
-        quadTreeLightSource = std::make_unique<QuadTreeLightSource>(*lightSource);
+    if (!(isRBAdaptive && temporalCoherency)) {
+        quadTreeLightSource.emplace(light);
     }
 }
 
@@ -972,77 +722,68 @@ void SoftShadowRenderer::computeEDT(AppContext &ctx) {
     pba2DSoftShadowVoronoiDiagram(16, 16, 16, params.shadowIntensity);
     pbaCudaUnbindTexture(cudaResources.data());
 
-    ctx.textureViewer.setShaderProg(meanFilterShader);
-    ctx.geometryViewer.setShaderProg(meanFilterShader);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.configureSeparableFilter(params.kernelSize, true, false, params.shadowIntensity);
-    ctx.geometryViewer.configurePhong(lightSource->getEye(), ctx.cameraEye);
-    ctx.geometryViewer.configureGBuffer(params);
-    ctx.geometryViewer.configureLinearization();
-    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::CUDA_MAP_COLOR)], ctx.windowWidth,
-                                          ctx.windowHeight);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const glm::mat4 proj = ctx.cameraProjectionMatrix();
+    const glm::mat4 view = ctx.cameraViewMatrix();
+    const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+    hardShadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.configureSeparableFilter(params.kernelSize, false, true, params.shadowIntensity);
-    ctx.geometryViewer.configurePhong(lightSource->getEye(), ctx.cameraEye);
-    ctx.geometryViewer.configureGBuffer(params);
-    ctx.geometryViewer.configureLinearization();
-    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::HARD_SHADOW_MAP_COLOR)], ctx.windowWidth,
-                                          ctx.windowHeight);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    ctx.configureSeparableFilterUniforms(meanFilterShader, params.kernelSize, true, false, params.shadowIntensity);
+    ctx.configurePhongUniforms(meanFilterShader, proj, view, model, light.eye, true);
+    ctx.configureGBufferUniforms(meanFilterShader);
+    ctx.configureLinearizationUniforms(meanFilterShader);
+    ctx.fullscreenQuad.drawTexture(meanFilterShader, cudaColor.id(), ctx.windowWidth, ctx.windowHeight);
+    Framebuffer::unbind();
+
+    softShadowFBO.bind();
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
+    ctx.configureSeparableFilterUniforms(meanFilterShader, params.kernelSize, false, true, params.shadowIntensity);
+    ctx.configurePhongUniforms(meanFilterShader, proj, view, model, light.eye, true);
+    ctx.configureGBufferUniforms(meanFilterShader);
+    ctx.configureLinearizationUniforms(meanFilterShader);
+    ctx.fullscreenQuad.drawTexture(meanFilterShader, hardShadowMapColor.id(), ctx.windowWidth, ctx.windowHeight);
+    Framebuffer::unbind();
 }
 #endif
 
 void SoftShadowRenderer::renderSoftShadows(AppContext &ctx) {
-    const ShadowParams &params = ctx.shadowParams;
+    ShadowParams &params = ctx.shadowParams;
 
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::GBUFFER_FRAMEBUFFER)]);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    displaySceneFromCameraPOV(ctx, ctx.commonGBufferShader);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    updateLight(ctx);
+    params.renderFromCamera = true;
+    params.renderFromGBuffer = true;
+    ctx.renderGBuffer(flipLightForShading(light.eye));
 
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SHADOW_FRAMEBUFFER)]);
+    shadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     displaySceneFromLightPOV(ctx);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Framebuffer::unbind();
 
-    glBindTexture(GL_TEXTURE_2D, textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)]);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    shadowMapColor.generateMipmap();
 
-    if (params.SAT) {
+    if (params.useSAT) {
         const int m = floorLog2(shadowMapWidth);
         for (int iteration = 0; iteration < m; iteration++) {
-            glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::TEMP_SHADOW_FRAMEBUFFER)]);
+            tempShadowFBO.bind();
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glViewport(0, 0, shadowMapWidth, shadowMapHeight);
-            ctx.textureViewer.setShaderProg(satHorizontalPassShader);
-            glUseProgram(satHorizontalPassShader);
-            glUniform1i(glGetUniformLocation(satHorizontalPassShader, "iteration"), iteration);
-            if (iteration == 0) {
-                ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)],
-                                                      shadowMapWidth, shadowMapHeight);
-            } else {
-                ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::SAT_SHADOW_MAP_COLOR)],
-                                                      shadowMapWidth, shadowMapHeight);
-            }
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            satHorizontalPassShader.use();
+            satHorizontalPassShader.setUniform("iteration", iteration);
+            const GLuint srcTex = (iteration == 0) ? shadowMapColor.id() : satShadowMapColor.id();
+            ctx.fullscreenQuad.drawTexture(satHorizontalPassShader, srcTex, shadowMapWidth, shadowMapHeight);
+            Framebuffer::unbind();
 
-            glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SAT_SHADOW_FRAMEBUFFER)]);
+            satShadowFBO.bind();
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glViewport(0, 0, shadowMapWidth, shadowMapHeight);
-            ctx.textureViewer.setShaderProg(satVerticalPassShader);
-            glUseProgram(satVerticalPassShader);
-            glUniform1i(glGetUniformLocation(satVerticalPassShader, "iteration"), iteration);
-            ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::TEMP_SHADOW_MAP_COLOR)],
-                                                  shadowMapWidth, shadowMapHeight);
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            satVerticalPassShader.use();
+            satVerticalPassShader.setUniform("iteration", iteration);
+            ctx.fullscreenQuad.drawTexture(satVerticalPassShader, tempShadowMapColor.id(), shadowMapWidth,
+                                           shadowMapHeight);
+            Framebuffer::unbind();
         }
     }
 
@@ -1053,40 +794,39 @@ void SoftShadowRenderer::renderSoftShadows(AppContext &ctx) {
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
 
-    if (params.EDTSSM) {
+    if (params.technique == TechniqueId::EDTSSM) {
 #ifdef RTS_HAS_CUDA
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+        softShadowFBO.bind();
         displaySceneFromGBuffer(ctx, smsrShader);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        Framebuffer::unbind();
 
-        ctx.textureViewer.setShaderProg(edgeFilterShader);
-        ctx.geometryViewer.setShaderProg(edgeFilterShader);
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::CUDA_FRAMEBUFFER)]);
+        const glm::mat4 proj = ctx.cameraProjectionMatrix();
+        const glm::mat4 view = ctx.cameraViewMatrix();
+        const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
+
+        cudaFBO.bind();
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-        ctx.textureViewer.configureSeparableFilter(1, false, false, params.shadowIntensity);
-        ctx.geometryViewer.configurePhong(lightSource->getEye(), ctx.cameraEye);
-        ctx.geometryViewer.configureGBuffer(params);
-        ctx.geometryViewer.configureShadow(params);
-        ctx.geometryViewer.configureLinearization();
-        ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::SOFT_SHADOW_MAP_COLOR)],
-                                              ctx.windowWidth, ctx.windowHeight);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        ctx.configureSeparableFilterUniforms(edgeFilterShader, 1, false, false, params.shadowIntensity);
+        ctx.configurePhongUniforms(edgeFilterShader, proj, view, model, light.eye, true);
+        ctx.configureGBufferUniforms(edgeFilterShader);
+        ctx.configureShadowUniforms(edgeFilterShader);
+        ctx.configureLinearizationUniforms(edgeFilterShader);
+        ctx.fullscreenQuad.drawTexture(edgeFilterShader, softShadowMapColor.id(), ctx.windowWidth, ctx.windowHeight);
+        Framebuffer::unbind();
 
         computeEDT(ctx);
 #endif
     } else {
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+        softShadowFBO.bind();
         glBeginQuery(GL_SAMPLES_PASSED, queryObject);
-        if (params.RBSSM) {
-            displaySceneFromGBuffer(ctx, rbssmShader);
-        } else {
-            displaySceneFromGBuffer(ctx, plausibleSoftShadowShader);
-        }
+        const ShaderProgram &shader =
+            (params.technique == TechniqueId::RBSSM) ? rbssmShader : plausibleSoftShadowShader;
+        displaySceneFromGBuffer(ctx, shader);
         glEndQuery(GL_SAMPLES_PASSED);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        Framebuffer::unbind();
         GLuint output = 0;
         glGetQueryObjectuiv(queryObject, GL_QUERY_RESULT, &output);
     }
@@ -1096,91 +836,87 @@ void SoftShadowRenderer::renderScreenSpaceSoftShadows(AppContext &ctx) {
     ShadowParams &params = ctx.shadowParams;
 
     glBindFramebuffer(GL_FRAMEBUFFER, ctx.outputFBO);
-    ctx.textureViewer.setShaderProg(clearImageShader);
-    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(SoftTextureSlot::SHADOW_MAP_COLOR)], shadowMapWidth,
-                                          shadowMapHeight);
+    ctx.fullscreenQuad.drawTexture(clearImageShader, shadowMapColor.id(), shadowMapWidth, shadowMapHeight);
+
+    updateLight(ctx);
+    params.renderFromCamera = true;
+    params.renderFromGBuffer = true;
+    ctx.renderGBuffer(flipLightForShading(light.eye));
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::GBUFFER_FRAMEBUFFER)]);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    displaySceneFromCameraPOV(ctx, ctx.commonGBufferShader);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SHADOW_FRAMEBUFFER)]);
+    shadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     displaySceneFromLightPOV(ctx);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Framebuffer::unbind();
 
     if (params.useHierarchicalShadowMap) {
         renderHSM(ctx);
     }
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
+    hardShadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (params.SSRBSSM) {
+    if (params.technique == TechniqueId::SSRBSSM) {
         displaySceneFromGBuffer(ctx, rsmssShader);
-    } else if (params.SSEDTSSM) {
+    } else if (params.technique == TechniqueId::SSEDTSSM) {
         displaySceneFromGBuffer(ctx, smsrShader);
     } else {
         displaySceneFromGBuffer(ctx, hardShadowShader);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Framebuffer::unbind();
 
-    if (params.SSEDTSSM) {
+    if (params.technique == TechniqueId::SSEDTSSM) {
 #ifdef RTS_HAS_CUDA
         params.useHardShadowMap = true;
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::CUDA_FRAMEBUFFER)]);
+        cudaFBO.bind();
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         displaySceneFromGBuffer(ctx, screenSpacePenumbraSizeEstimationShader);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        Framebuffer::unbind();
         params.useHardShadowMap = false;
 
         computeEDT(ctx);
 #endif
     } else {
-        if (params.SSPCSS || params.SSSM) {
+        const bool isSSPCSSOrSSSM = (params.technique == TechniqueId::SSPCSS || params.technique == TechniqueId::SSSM);
+        if (isSSPCSSOrSSSM) {
             params.useHardShadowMap = true;
             glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-            glBindFramebuffer(GL_FRAMEBUFFER,
-                              frameBuffer[slotIndex(SoftFramebufferSlot::PARTIAL_BLOCKER_SEARCH_MAP_FRAMEBUFFER)]);
+            partialBlockerFBO.bind();
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             displaySceneFromGBuffer(ctx, partialBlockerSearchShader);
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            Framebuffer::unbind();
             params.useHardShadowMap = false;
         }
 
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        if (params.SSPCSS || params.SSSM) {
+        if (isSSPCSSOrSSSM) {
             params.usePartialAverageBlockerDepthMap = true;
-            glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
+            hardShadowFBO.bind();
         } else {
             params.useHardShadowMap = true;
-            glBindFramebuffer(GL_FRAMEBUFFER,
-                              frameBuffer[slotIndex(SoftFramebufferSlot::PARTIAL_BLOCKER_SEARCH_MAP_FRAMEBUFFER)]);
+            partialBlockerFBO.bind();
         }
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         displaySceneFromGBuffer(ctx, partialShadowFilteringShader);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (params.SSPCSS || params.SSSM) {
+        Framebuffer::unbind();
+        if (isSSPCSSOrSSSM) {
             params.usePartialAverageBlockerDepthMap = false;
         } else {
             params.useHardShadowMap = false;
         }
 
-        if (params.SSPCSS || params.SSSM) {
+        if (isSSPCSSOrSSSM) {
             params.useHardShadowMap = true;
         } else {
             params.usePartialAverageBlockerDepthMap = true;
         }
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(SoftFramebufferSlot::SOFT_SHADOW_FRAMEBUFFER)]);
+        softShadowFBO.bind();
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         displaySceneFromGBuffer(ctx, screenSpaceSoftShadowShader);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (params.SSPCSS || params.SSSM) {
+        Framebuffer::unbind();
+        if (isSSPCSSOrSSSM) {
             params.useHardShadowMap = false;
         } else {
             params.usePartialAverageBlockerDepthMap = false;
@@ -1189,14 +925,6 @@ void SoftShadowRenderer::renderScreenSpaceSoftShadows(AppContext &ctx) {
 
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
-}
-
-void SoftShadowRenderer::deferredShading(AppContext &ctx) {
-    ctx.shadowParams.useSoftShadowMap = true;
-    glBindFramebuffer(GL_FRAMEBUFFER, ctx.outputFBO);
-    glClearColor(0.63f, 0.82f, 0.96f, 1.0f);
-    displaySceneFromGBuffer(ctx, ctx.commonPhongShadingShader);
-    ctx.shadowParams.useSoftShadowMap = false;
 }
 
 void SoftShadowRenderer::render(AppContext &ctx) {
@@ -1208,17 +936,19 @@ void SoftShadowRenderer::render(AppContext &ctx) {
     params.windowWidth = ctx.windowWidth;
     params.windowHeight = ctx.windowHeight;
 
-    if (params.monteCarlo) {
+    if (params.technique == TechniqueId::MonteCarlo) {
         renderMonteCarlo(ctx);
-    } else if (params.adaptiveSampling) {
+    } else if (params.isAdaptiveSampling()) {
         renderAdaptiveLightSourceSampling(ctx);
-    } else if (params.SSPCSS || params.SSABSS || params.SSSM || params.SSRBSSM || params.SSEDTSSM) {
+    } else if (params.isScreenSpace()) {
         renderScreenSpaceSoftShadows(ctx);
     } else {
         renderSoftShadows(ctx);
     }
 
-    deferredShading(ctx);
+    updateLight(ctx);
+    const glm::vec3 shadingLightEye = flipLightForShading(light.eye);
+    ctx.renderDeferredShading(softShadowMapColor.id(), shadingLightEye);
 }
 
 void SoftShadowRenderer::setAdaptiveSamplingLowerAccuracy(AppContext &ctx) {
@@ -1226,7 +956,7 @@ void SoftShadowRenderer::setAdaptiveSamplingLowerAccuracy(AppContext &ctx) {
 }
 
 void SoftShadowRenderer::toggleSAT(AppContext &ctx) {
-    ctx.shadowParams.SAT = !ctx.shadowParams.SAT;
+    ctx.shadowParams.useSAT = !ctx.shadowParams.useSAT;
 }
 
 void SoftShadowRenderer::adjustKernelSize(AppContext &ctx, int delta) {
@@ -1236,11 +966,11 @@ void SoftShadowRenderer::adjustKernelSize(AppContext &ctx, int delta) {
 }
 
 glm::vec3 SoftShadowRenderer::getLightEye(const AppContext &ctx) const {
-    return lightSource ? lightSource->getEye() : ctx.computeLightPosition();
+    return lightInitialized ? light.eye : ctx.computeLightPosition();
 }
 
 glm::vec3 SoftShadowRenderer::getLightAt(const AppContext &ctx) const {
-    return lightSource ? lightSource->getAt() : ctx.lightAt;
+    return lightInitialized ? light.at : ctx.lightAt;
 }
 
 void SoftShadowRenderer::cleanup() {
@@ -1255,27 +985,76 @@ void SoftShadowRenderer::cleanup() {
 #endif
 
     if (std::exchange(initialized, false)) {
-        deleteShaderPrograms(clearImageShader, copyImageShader, hardShadowShader, rsmssShader, smsrShader,
-                             discontinuityShader, momentShader, exponentialShader, satHorizontalPassShader,
-                             satVerticalPassShader, prepareMinMaxShader, minMaxShader, partialBlockerSearchShader,
-                             partialShadowFilteringShader, screenSpacePenumbraSizeEstimationShader,
-                             screenSpaceSoftShadowShader, meanFilterShader, edgeFilterShader,
-                             quadTreeReprojectionShader, quadTreeEvaluationShader,
-                             revectorizationBasedQuadTreeReprojectionShader, plausibleSoftShadowShader, rbssmShader,
-                             accurateSoftShadowShader, revectorizationBasedAccurateSoftShadowShader);
-        deleteGLHandles(textureArray, glDeleteTextures);
-        deleteGLHandles(textures, glDeleteTextures);
-        deleteGLHandles(frameBuffer, glDeleteFramebuffers);
+        clearImageShader.reset();
+        copyImageShader.reset();
+        hardShadowShader.reset();
+        rsmssShader.reset();
+        smsrShader.reset();
+        discontinuityShader.reset();
+        momentShader.reset();
+        exponentialShader.reset();
+        satHorizontalPassShader.reset();
+        satVerticalPassShader.reset();
+        prepareMinMaxShader.reset();
+        minMaxShader.reset();
+        partialBlockerSearchShader.reset();
+        partialShadowFilteringShader.reset();
+        screenSpacePenumbraSizeEstimationShader.reset();
+        screenSpaceSoftShadowShader.reset();
+        meanFilterShader.reset();
+        edgeFilterShader.reset();
+        quadTreeReprojectionShader.reset();
+        quadTreeEvaluationShader.reset();
+        revectorizationBasedQuadTreeReprojectionShader.reset();
+        plausibleSoftShadowShader.reset();
+        rbssmShader.reset();
+        accurateSoftShadowShader.reset();
+        revectorizationBasedAccurateSoftShadowShader.reset();
+
+        shadowFBO.reset();
+        tempShadowFBO.reset();
+        satShadowFBO.reset();
+        hierarchicalShadowFBO.reset();
+        softShadowFBO.reset();
+        hardShadowFBO.reset();
+        partialBlockerFBO.reset();
+        quadTreeReprojFBO.reset();
+        visibilityFBO.reset();
+        cudaFBO.reset();
+
+        depthShadowMapArray.reset();
+        discontinuityMapArray.reset();
+
+        shadowMapDepth.reset();
+        shadowMapColor.reset();
+        tempShadowMapDepth.reset();
+        tempShadowMapColor.reset();
+        satShadowMapDepth.reset();
+        satShadowMapColor.reset();
+        hierarchicalShadowMapDepth.reset();
+        hierarchicalShadowMapColor.reset();
+        softShadowMapDepth.reset();
+        softShadowMapColor.reset();
+        hardShadowMapDepth.reset();
+        hardShadowMapColor.reset();
+        partialBlockerDepth.reset();
+        partialBlockerColor.reset();
+        quadTreeReprojDepth.reset();
+        quadTreeReprojColor.reset();
+        tempVisibilityColor.reset();
+        visibilityDepth.reset();
+        visibilityColor.reset();
+        cudaDepth.reset();
+        cudaColor.reset();
+        cudaPositionColor.reset();
+
         if (queryObject != 0) {
             const GLuint released = std::exchange(queryObject, 0u);
             glDeleteQueries(1, &released);
         }
-        bilateralFilter.reset();
+        bilateralKernel.clear();
     }
 
     quadTreeLightSource.reset();
-    uniformSampledLightSource.reset();
-    lightSource.reset();
-    depthShadowMapArrayAllocated = false;
-    discontinuityMapArrayAllocated = false;
+    lightInitialized = false;
 }

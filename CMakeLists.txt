@@ -77,22 +77,17 @@ else()
     set(RTS_GLUT_TARGET GLUT::GLUT)
 endif()
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
+find_package(glm CONFIG REQUIRED)
+find_package(tinyobjloader CONFIG REQUIRED)
+find_path(STB_INCLUDE_DIRS "stb_image.h" REQUIRED)
 
 # Shared C++/OpenGL library
 add_library(RealTimeShadowsCommon STATIC
-    src/Filter.cpp
-    src/Image.cpp
     src/Apps/AppUtils.cpp
-    src/IO/OBJLoader.cpp
     src/IO/SceneLoader.cpp
     src/Scene/Mesh.cpp
-    src/Scene/LightSource/LightSource.cpp
     src/Scene/LightSource/QuadTreeLightSource.cpp
-    src/Scene/LightSource/UniformSampledLightSource.cpp
-    src/Viewers/MyGLGeometryViewer.cpp
-    src/Viewers/MyGLTextureViewer.cpp
-    src/Viewers/shader.cpp
+    src/Viewers/GLResources.cpp
 )
 
 set_target_properties(RealTimeShadowsCommon PROPERTIES
@@ -104,7 +99,10 @@ rts_configure_static_analysis(RealTimeShadowsCommon)
 
 target_include_directories(RealTimeShadowsCommon PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    ${OpenCV_INCLUDE_DIRS}
+)
+
+target_include_directories(RealTimeShadowsCommon SYSTEM PUBLIC
+    "${STB_INCLUDE_DIRS}"
 )
 
 target_compile_definitions(RealTimeShadowsCommon PUBLIC
@@ -118,7 +116,8 @@ target_link_libraries(RealTimeShadowsCommon PUBLIC
     $<$<TARGET_EXISTS:OpenGL::GLU>:OpenGL::GLU>
     GLEW::GLEW
     ${RTS_GLUT_TARGET}
-    ${OpenCV_LIBS}
+    glm::glm
+    tinyobjloader::tinyobjloader
 )
 
 # Shared CUDA Euclidean Distance Transform library (used by EDTSM, EDTSSM, SSEDTSSM)
@@ -183,7 +182,6 @@ if(RTS_CLANG_FORMAT_EXE)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.h"
     )
-    list(FILTER RTS_FORMAT_FILES EXCLUDE REGEX "include/glm/")
 
     add_custom_target(format
         COMMAND "${RTS_CLANG_FORMAT_EXE}" -i --style=file ${RTS_FORMAT_FILES}

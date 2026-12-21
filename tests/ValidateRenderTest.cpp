@@ -1,8 +1,7 @@
-#include <opencv2/opencv.hpp>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -10,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <print>
 #include <ranges>
@@ -18,6 +18,9 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -559,56 +562,69 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        cv::Mat img = cv::imread(opts.outputPath.string(), cv::IMREAD_COLOR);
-        if (img.empty()) {
-            std::println(stderr, "FAIL: OpenCV failed to decode \"{}\"", opts.outputPath.string());
+        int imgWidth = 0;
+        int imgHeight = 0;
+        int imgChannels = 0;
+        std::unique_ptr<unsigned char, decltype(&stbi_image_free)> imgData(
+            stbi_load(opts.outputPath.string().c_str(), &imgWidth, &imgHeight, &imgChannels, 3), &stbi_image_free);
+        if (!imgData || imgWidth <= 0 || imgHeight <= 0) {
+            std::println(stderr, "FAIL: stb_image failed to decode \"{}\"", opts.outputPath.string());
             return 1;
         }
 
         if (opts.expectedWidth > 0 && opts.expectedHeight > 0) {
-            if (img.cols != opts.expectedWidth || img.rows != opts.expectedHeight || img.channels() != 3) {
+            if (imgWidth != opts.expectedWidth || imgHeight != opts.expectedHeight || imgChannels != 3) {
                 std::println(stderr, "FAIL: Unexpected image dimensions/channels: got {}x{}x{}, expected {}x{}x3",
-                             img.cols, img.rows, img.channels(), opts.expectedWidth, opts.expectedHeight);
+                             imgWidth, imgHeight, imgChannels, opts.expectedWidth, opts.expectedHeight);
                 return 1;
             }
-        } else if (img.cols < 640 || img.rows < 480 || img.channels() != 3) {
-            std::println(stderr, "FAIL: Unexpected image dimensions/channels: {}x{}x{}", img.cols, img.rows,
-                         img.channels());
+        } else if (imgWidth < 640 || imgHeight < 480 || imgChannels != 3) {
+            std::println(stderr, "FAIL: Unexpected image dimensions/channels: {}x{}x{}", imgWidth, imgHeight,
+                         imgChannels);
             return 1;
         }
 
-        cv::Mat gray;
-#if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
-        cv::cvtColor(img, gray, CV_BGR2GRAY);
-#else
-        cv::cvtColor(img, gray, cv::COLOR_BGR2GRAY);
-#endif
-
-        cv::Scalar meanScalar, stddevScalar;
-        cv::meanStdDev(gray, meanScalar, stddevScalar);
-        const double meanVal = meanScalar[0];
-        const double stddevVal = stddevScalar[0];
-
-        double minVal = 0.0;
+        const size_t totalPixels = static_cast<size_t>(imgWidth) * static_cast<size_t>(imgHeight);
+        std::vector<unsigned char> gray(totalPixels);
+        const unsigned char *rgb = imgData.get();
+        double sumVal = 0.0;
+        double minVal = 255.0;
         double maxVal = 0.0;
-        cv::minMaxLoc(gray, &minVal, &maxVal);
+
+        for (size_t i = 0uz; i < totalPixels; i++) {
+            const double r = static_cast<double>(rgb[i * 3uz + 0uz]);
+            const double g = static_cast<double>(rgb[i * 3uz + 1uz]);
+            const double b = static_cast<double>(rgb[i * 3uz + 2uz]);
+            const long luma = std::clamp(std::lround(0.299 * r + 0.587 * g + 0.114 * b), 0L, 255L);
+            const auto value = static_cast<unsigned char>(luma);
+            gray[i] = value;
+            const double dv = static_cast<double>(value);
+            sumVal += dv;
+            minVal = std::min(minVal, dv);
+            maxVal = std::max(maxVal, dv);
+        }
+
+        const double meanVal = sumVal / static_cast<double>(totalPixels);
+        double varianceSum = 0.0;
+        for (unsigned char px : gray) {
+            const double diff = static_cast<double>(px) - meanVal;
+            varianceSum += diff * diff;
+        }
+        const double stddevVal = std::sqrt(varianceSum / static_cast<double>(totalPixels));
 
         const double darkThreshold = meanVal - 0.5 * stddevVal;
         const double litThreshold = meanVal + 0.5 * stddevVal;
 
-        const long long totalPixels = static_cast<long long>(gray.rows) * gray.cols;
         long long darkPixels = 0;
         long long litPixels = 0;
 
-        for (int y = 0; y < gray.rows; y++) {
-            for (int x = 0; x < gray.cols; x++) {
-                const double value = static_cast<double>(gray.at<unsigned char>(y, x));
-                if (value < darkThreshold) {
-                    darkPixels++;
-                }
-                if (value > litThreshold) {
-                    litPixels++;
-                }
+        for (unsigned char px : gray) {
+            const double value = static_cast<double>(px);
+            if (value < darkThreshold) {
+                darkPixels++;
+            }
+            if (value > litThreshold) {
+                litPixels++;
             }
         }
 
@@ -616,7 +632,7 @@ int main(int argc, char **argv) {
         const double litRatio = static_cast<double>(litPixels) / static_cast<double>(totalPixels);
 
         std::println("Output: {} ({}x{}, {} bytes) | mean={} stddev={} min={} max={} darkRatio={}% litRatio={}%",
-                     opts.outputPath.string(), img.cols, img.rows, fileSize, meanVal, stddevVal, minVal, maxVal,
+                     opts.outputPath.string(), imgWidth, imgHeight, fileSize, meanVal, stddevVal, minVal, maxVal,
                      darkRatio * 100.0, litRatio * 100.0);
 
         if (stddevVal < 5.0) {
@@ -658,7 +674,7 @@ int main(int argc, char **argv) {
                 effectiveBudgetMs.transform([](double ms) { return std::format("{:.3f}", ms); }).value_or("disabled");
             const std::string row =
                 std::format("{},{},{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.2f},{},{},{}", effectiveTestName,
-                            opts.technique, img.cols, img.rows, perf->frames, perf->medianFrameMs, perf->avgFrameMs,
+                            opts.technique, imgWidth, imgHeight, perf->frames, perf->medianFrameMs, perf->avgFrameMs,
                             perf->minFrameMs, perf->maxFrameMs, perf->fps, budgetStr, (perfPassed ? "PASS" : "FAIL"),
                             opts.outputPath.filename().string());
 

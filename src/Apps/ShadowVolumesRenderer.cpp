@@ -1,17 +1,15 @@
 #include "Apps/ShadowVolumesRenderer.h"
 
 #include <utility>
-#include "Viewers/shader.h"
 
 void ShadowVolumesRenderer::ensureInitialized(AppContext &ctx) {
     if (initialized) {
         return;
     }
 
-    glGenBuffers(static_cast<GLsizei>(shadowVolumeVBO.size()), shadowVolumeVBO.data());
     shadowVolume = std::make_unique<ShadowVolume>(100);
     shadowVolume->build(*ctx.scene, ctx.computeLightPosition());
-    phongShader = loadShaderProgram("Shaders/ShadowVolumes/Phong");
+    phongShader = ShaderProgram::load("Shaders/ShadowVolumes/Phong.vert", "Shaders/ShadowVolumes/Phong.frag");
     initialized = true;
 }
 
@@ -25,31 +23,22 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
 
     const glm::vec3 lightEye = ctx.computeLightPosition();
     shadowVolume->update(*ctx.scene, lightEye);
+    const glm::vec3 shadingLightEye = flipLightForShading(lightEye);
 
-    const glm::vec3 shadingLightEye = glm::mat3(glm::rotate(180.0f, glm::vec3(0.0f, 1.0f, 0.0f))) * lightEye;
+    phongShader.use();
+    glDisable(GL_LIGHTING);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
 
-    glUseProgram(phongShader);
-    ctx.geometryViewer.setShaderProg(phongShader);
-
-    ctx.geometryViewer.setEye(ctx.cameraEye);
-    ctx.geometryViewer.setLook(ctx.cameraAt);
-    ctx.geometryViewer.setUp(ctx.cameraUp);
-    ctx.geometryViewer.configureAmbient(ctx.windowWidth, ctx.windowHeight);
-    ctx.geometryViewer.setIsCameraViewpoint(false);
-
-    const glm::mat4 projection = ctx.geometryViewer.getProjectionMatrix();
-    const glm::mat4 view = ctx.geometryViewer.getViewMatrix();
-    const glm::mat4 model = ctx.applySceneTransform(ctx.geometryViewer.getModelMatrix());
-
-    ctx.geometryViewer.setProjectionMatrix(projection);
-    ctx.geometryViewer.setViewMatrix(view);
-    ctx.geometryViewer.setModelMatrix(model);
-    ctx.geometryViewer.configurePhong(shadingLightEye, ctx.cameraEye);
+    const glm::mat4 proj = ctx.cameraProjectionMatrix();
+    const glm::mat4 view = ctx.cameraViewMatrix();
+    const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
+    ctx.configurePhongUniforms(phongShader, proj, view, model, shadingLightEye, false);
 
     // Depth pre-pass
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, *ctx.scene);
-    ctx.geometryViewer.drawMesh(ctx.sceneVBO, *ctx.scene, ctx.sceneTextures);
+    ctx.sceneBuffers.draw(phongShader, *ctx.scene, ctx.sceneTextures);
 
     // Stencil shadow volume pass
     glEnable(GL_DEPTH_TEST);
@@ -62,17 +51,15 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_DECR_WRAP);
 
     const Mesh &volumeData = shadowVolume->getData();
-    ctx.geometryViewer.loadVBOs(shadowVolumeVBO, volumeData);
-    ctx.geometryViewer.drawMesh(shadowVolumeVBO, volumeData, ctx.sceneTextures);
+    volumeBuffers.upload(volumeData, GL_DYNAMIC_DRAW);
+    volumeBuffers.draw(phongShader, volumeData, ctx.sceneTextures);
 
     // Lit pass
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glStencilFunc(GL_EQUAL, 0, 0xFF);
-
-    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, *ctx.scene);
-    ctx.geometryViewer.drawMesh(ctx.sceneVBO, *ctx.scene, ctx.sceneTextures);
+    ctx.sceneBuffers.draw(phongShader, *ctx.scene, ctx.sceneTextures);
 
     // Shadowed blended pass
     glEnable(GL_BLEND);
@@ -83,9 +70,7 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     glDepthMask(GL_TRUE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glStencilFunc(GL_NOTEQUAL, 0, 0xFF);
-
-    ctx.geometryViewer.loadVBOs(ctx.sceneVBO, *ctx.scene);
-    ctx.geometryViewer.drawMesh(ctx.sceneVBO, *ctx.scene, ctx.sceneTextures);
+    ctx.sceneBuffers.draw(phongShader, *ctx.scene, ctx.sceneTextures);
 
     // Restore clean GL state for other pipelines
     glDisable(GL_BLEND);
@@ -93,13 +78,13 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glUseProgram(0);
+    ShaderProgram::unbind();
 }
 
 void ShadowVolumesRenderer::cleanup() {
     if (std::exchange(initialized, false)) {
-        deleteShaderProgram(phongShader);
-        deleteGLHandles(shadowVolumeVBO, glDeleteBuffers);
+        phongShader.reset();
+        volumeBuffers.reset();
         shadowVolume.reset();
     }
 }

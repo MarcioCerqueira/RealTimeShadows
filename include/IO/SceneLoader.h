@@ -2,7 +2,7 @@
 #define SCENELOADER_H
 
 #include <filesystem>
-#include "glm/glm.hpp"
+#include <glm/glm.hpp>
 #include "Scene/Mesh.h"
 
 class SceneLoader {
