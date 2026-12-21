@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <span>
 #include <utility>
 #include "Viewers/shader.h"
 #ifdef RTS_HAS_CUDA
@@ -37,9 +38,9 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     if (scene->textureFromImage()) {
         const auto &sceneImages = scene->getTextures();
         const size_t texCount = std::min(sceneImages.size(), sceneTextures.size());
-        for (size_t num = 0; num < texCount; num++) {
-            textureViewer.loadRGBTexture(sceneImages[num].getData(), sceneTextures[num], sceneImages[num].getWidth(),
-                                         sceneImages[num].getHeight());
+        for (size_t num = 0; const Image &image : std::span{sceneImages}.first(texCount)) {
+            textureViewer.loadRGBTexture(image.getData(), sceneTextures[num], image.getWidth(), image.getHeight());
+            ++num;
         }
     }
 
@@ -153,14 +154,8 @@ void AppContext::cleanup() {
     textureViewer.cleanup();
 
     deleteShaderPrograms(commonSceneShader, commonGBufferShader, commonPhongShadingShader);
-    auto deleteHandles = [](auto &handles, auto deleter) {
-        if (handles[0] != 0) {
-            deleter(static_cast<GLsizei>(handles.size()), handles.data());
-            handles.fill(0);
-        }
-    };
-    deleteHandles(sceneVBO, glDeleteBuffers);
-    deleteHandles(sceneTextures, glDeleteTextures);
+    deleteGLHandles(sceneVBO, glDeleteBuffers);
+    deleteGLHandles(sceneTextures, glDeleteTextures);
 
     scene.reset();
     sceneLoader.reset();

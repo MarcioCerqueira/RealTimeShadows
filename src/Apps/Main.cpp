@@ -1,8 +1,11 @@
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
-#include <iomanip>
+#include <format>
 #include <iostream>
+#include <ranges>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -88,8 +91,6 @@ template <typename Technique> struct TechniqueEntry {
     bool requiresCuda = false;
 };
 
-template <typename Technique> TechniqueEntry(std::string_view, Technique, bool = false) -> TechniqueEntry<Technique>;
-
 enum class TechniqueLookupResult : std::uint8_t { NotFound, Activated, Unavailable };
 
 bool selectTechniqueByName(std::string_view name) {
@@ -105,68 +106,74 @@ bool selectTechniqueByName(std::string_view name) {
     }
 
     const auto tryActivateFromTable = [&](const auto &table, const auto &activate) -> TechniqueLookupResult {
-        for (const auto &[entryName, technique, requiresCuda] : table) {
-            if (equalsIgnoreCase(name, entryName)) {
-                if (requiresCuda) {
-                    if constexpr (kHasCuda) {
-                        activate(technique);
-                        return TechniqueLookupResult::Activated;
-                    } else {
-                        std::cerr << "ERROR: Technique " << std::quoted(name)
-                                  << " requires CUDA Toolkit (build with nvcc enabled).\n";
-                        return TechniqueLookupResult::Unavailable;
-                    }
-                }
-                activate(technique);
+        const auto it =
+            std::ranges::find_if(table, [&](const auto &entry) { return equalsIgnoreCase(name, entry.name); });
+        if (it == std::ranges::end(table)) {
+            return TechniqueLookupResult::NotFound;
+        }
+        if (it->requiresCuda) {
+            if constexpr (kHasCuda) {
+                activate(it->technique);
                 return TechniqueLookupResult::Activated;
+            } else {
+                std::cerr << std::format("ERROR: Technique \"{}\" requires CUDA Toolkit (build with nvcc enabled).\n",
+                                         name);
+                return TechniqueLookupResult::Unavailable;
             }
         }
-        return TechniqueLookupResult::NotFound;
+        activate(it->technique);
+        return TechniqueLookupResult::Activated;
     };
 
-    constexpr std::array hardTechniques{
-        TechniqueEntry{"TraditionalSM", HardShadowTechnique::TraditionalSM},
-        TechniqueEntry{"BilinearPCF", HardShadowTechnique::BilinearPCF},
-        TechniqueEntry{"TricubicPCF", HardShadowTechnique::TricubicPCF},
-        TechniqueEntry{"VSM", HardShadowTechnique::VSM},
-        TechniqueEntry{"ESM", HardShadowTechnique::ESM},
-        TechniqueEntry{"EVSM", HardShadowTechnique::EVSM},
-        TechniqueEntry{"MSM", HardShadowTechnique::MSM},
-        TechniqueEntry{"ConservativeSMSR", HardShadowTechnique::ConservativeSMSR},
-        TechniqueEntry{"NonConservativeSMSR", HardShadowTechnique::NonConservativeSMSR},
-        TechniqueEntry{"RSMSS", HardShadowTechnique::RSMSS},
-        TechniqueEntry{"RPCFPlusSMSR", HardShadowTechnique::RPCFPlusSMSR},
-        TechniqueEntry{"RPCFPlusRSMSS", HardShadowTechnique::RPCFPlusRSMSS},
-        TechniqueEntry{"EDTSM", HardShadowTechnique::EDTSM, true},
-    };
+    constexpr auto hardTechniques = [] {
+        using enum HardShadowTechnique;
+        return std::to_array<TechniqueEntry<HardShadowTechnique>>({
+            {.name = "TraditionalSM", .technique = TraditionalSM},
+            {.name = "BilinearPCF", .technique = BilinearPCF},
+            {.name = "TricubicPCF", .technique = TricubicPCF},
+            {.name = "VSM", .technique = VSM},
+            {.name = "ESM", .technique = ESM},
+            {.name = "EVSM", .technique = EVSM},
+            {.name = "MSM", .technique = MSM},
+            {.name = "ConservativeSMSR", .technique = ConservativeSMSR},
+            {.name = "NonConservativeSMSR", .technique = NonConservativeSMSR},
+            {.name = "RSMSS", .technique = RSMSS},
+            {.name = "RPCFPlusSMSR", .technique = RPCFPlusSMSR},
+            {.name = "RPCFPlusRSMSS", .technique = RPCFPlusRSMSS},
+            {.name = "EDTSM", .technique = EDTSM, .requiresCuda = true},
+        });
+    }();
     if (const TechniqueLookupResult hardResult = tryActivateFromTable(hardTechniques, activateHardShadow);
         hardResult != TechniqueLookupResult::NotFound) {
         return hardResult == TechniqueLookupResult::Activated;
     }
 
-    constexpr std::array softTechniques{
-        TechniqueEntry{"PCSS", SoftShadowTechnique::PCSS},
-        TechniqueEntry{"SAVSM", SoftShadowTechnique::SAVSM},
-        TechniqueEntry{"VSSM", SoftShadowTechnique::VSSM},
-        TechniqueEntry{"ESSM", SoftShadowTechnique::ESSM},
-        TechniqueEntry{"MSSM", SoftShadowTechnique::MSSM},
-        TechniqueEntry{"RBSSM", SoftShadowTechnique::RBSSM},
-        TechniqueEntry{"EDTSSM", SoftShadowTechnique::EDTSSM, true},
-        TechniqueEntry{"SSPCSS", SoftShadowTechnique::SSPCSS},
-        TechniqueEntry{"SSABSS", SoftShadowTechnique::SSABSS},
-        TechniqueEntry{"SSSM", SoftShadowTechnique::SSSM},
-        TechniqueEntry{"SSRBSSM", SoftShadowTechnique::SSRBSSM},
-        TechniqueEntry{"SSEDTSSM", SoftShadowTechnique::SSEDTSSM, true},
-        TechniqueEntry{"MonteCarlo", SoftShadowTechnique::MonteCarlo},
-        TechniqueEntry{"AdaptiveSampling", SoftShadowTechnique::AdaptiveSampling},
-        TechniqueEntry{"RBAdaptiveSampling", SoftShadowTechnique::RBAdaptiveSampling},
-    };
+    constexpr auto softTechniques = [] {
+        using enum SoftShadowTechnique;
+        return std::to_array<TechniqueEntry<SoftShadowTechnique>>({
+            {.name = "PCSS", .technique = PCSS},
+            {.name = "SAVSM", .technique = SAVSM},
+            {.name = "VSSM", .technique = VSSM},
+            {.name = "ESSM", .technique = ESSM},
+            {.name = "MSSM", .technique = MSSM},
+            {.name = "RBSSM", .technique = RBSSM},
+            {.name = "EDTSSM", .technique = EDTSSM, .requiresCuda = true},
+            {.name = "SSPCSS", .technique = SSPCSS},
+            {.name = "SSABSS", .technique = SSABSS},
+            {.name = "SSSM", .technique = SSSM},
+            {.name = "SSRBSSM", .technique = SSRBSSM},
+            {.name = "SSEDTSSM", .technique = SSEDTSSM, .requiresCuda = true},
+            {.name = "MonteCarlo", .technique = MonteCarlo},
+            {.name = "AdaptiveSampling", .technique = AdaptiveSampling},
+            {.name = "RBAdaptiveSampling", .technique = RBAdaptiveSampling},
+        });
+    }();
     if (const TechniqueLookupResult softResult = tryActivateFromTable(softTechniques, activateSoftShadow);
         softResult != TechniqueLookupResult::NotFound) {
         return softResult == TechniqueLookupResult::Activated;
     }
 
-    std::cerr << "ERROR: Unknown technique " << std::quoted(name) << ".\n";
+    std::cerr << std::format("ERROR: Unknown technique \"{}\".\n", name);
     printValidTechniques();
     return false;
 }
@@ -190,14 +197,15 @@ void reshape(int w, int h) {
 void display() {
     beginFrameTiming(g_appOptions);
 
+    using enum ShadowCategory;
     switch (g_activeCategory) {
-    case ShadowCategory::ShadowVolumes:
+    case ShadowVolumes:
         g_shadowVolumesRenderer.render(g_ctx);
         break;
-    case ShadowCategory::HardShadowMapping:
+    case HardShadowMapping:
         g_hardShadowRenderer.render(g_ctx);
         break;
-    case ShadowCategory::SoftShadowMapping:
+    case SoftShadowMapping:
         g_softShadowRenderer.render(g_ctx);
         break;
     }
@@ -436,24 +444,25 @@ void shadowVolumesMenu(int id) {
 }
 
 void hardShadowFilteringMenu(int id) {
+    using enum HardShadowTechnique;
     switch (id) {
     case 0:
-        activateHardShadow(HardShadowTechnique::BilinearPCF);
+        activateHardShadow(BilinearPCF);
         break;
     case 1:
-        activateHardShadow(HardShadowTechnique::TricubicPCF);
+        activateHardShadow(TricubicPCF);
         break;
     case 2:
-        activateHardShadow(HardShadowTechnique::VSM);
+        activateHardShadow(VSM);
         break;
     case 3:
-        activateHardShadow(HardShadowTechnique::ESM);
+        activateHardShadow(ESM);
         break;
     case 4:
-        activateHardShadow(HardShadowTechnique::EVSM);
+        activateHardShadow(EVSM);
         break;
     case 5:
-        activateHardShadow(HardShadowTechnique::MSM);
+        activateHardShadow(MSM);
         break;
     default:
         break;
@@ -461,25 +470,26 @@ void hardShadowFilteringMenu(int id) {
 }
 
 void hardShadowRbsmMenu(int id) {
+    using enum HardShadowTechnique;
     switch (id) {
     case 0:
-        activateHardShadow(HardShadowTechnique::ConservativeSMSR);
+        activateHardShadow(ConservativeSMSR);
         break;
     case 1:
-        activateHardShadow(HardShadowTechnique::NonConservativeSMSR);
+        activateHardShadow(NonConservativeSMSR);
         break;
     case 2:
-        activateHardShadow(HardShadowTechnique::RSMSS);
+        activateHardShadow(RSMSS);
         break;
     case 3:
-        activateHardShadow(HardShadowTechnique::RPCFPlusSMSR);
+        activateHardShadow(RPCFPlusSMSR);
         break;
     case 4:
-        activateHardShadow(HardShadowTechnique::RPCFPlusRSMSS);
+        activateHardShadow(RPCFPlusRSMSS);
         break;
 #ifdef RTS_HAS_CUDA
     case 5:
-        activateHardShadow(HardShadowTechnique::EDTSM);
+        activateHardShadow(EDTSM);
         break;
 #endif
     default:
@@ -494,15 +504,16 @@ void hardShadowMainMenu(int id) {
 }
 
 void accurateSoftShadowMenu(int id) {
+    using enum SoftShadowTechnique;
     switch (id) {
     case 0:
-        activateSoftShadow(SoftShadowTechnique::MonteCarlo);
+        activateSoftShadow(MonteCarlo);
         break;
     case 1:
-        activateSoftShadow(SoftShadowTechnique::AdaptiveSampling);
+        activateSoftShadow(AdaptiveSampling);
         break;
     case 2:
-        activateSoftShadow(SoftShadowTechnique::RBAdaptiveSampling);
+        activateSoftShadow(RBAdaptiveSampling);
         break;
     case 3:
         g_softShadowRenderer.setAdaptiveSamplingLowerAccuracy(g_ctx);
@@ -513,28 +524,29 @@ void accurateSoftShadowMenu(int id) {
 }
 
 void plausibleSoftShadowMenu(int id) {
+    using enum SoftShadowTechnique;
     switch (id) {
     case 0:
-        activateSoftShadow(SoftShadowTechnique::PCSS);
+        activateSoftShadow(PCSS);
         break;
     case 1:
-        activateSoftShadow(SoftShadowTechnique::SAVSM);
+        activateSoftShadow(SAVSM);
         break;
     case 2:
-        activateSoftShadow(SoftShadowTechnique::VSSM);
+        activateSoftShadow(VSSM);
         break;
     case 3:
-        activateSoftShadow(SoftShadowTechnique::ESSM);
+        activateSoftShadow(ESSM);
         break;
     case 4:
-        activateSoftShadow(SoftShadowTechnique::MSSM);
+        activateSoftShadow(MSSM);
         break;
     case 5:
-        activateSoftShadow(SoftShadowTechnique::RBSSM);
+        activateSoftShadow(RBSSM);
         break;
 #ifdef RTS_HAS_CUDA
     case 6:
-        activateSoftShadow(SoftShadowTechnique::EDTSSM);
+        activateSoftShadow(EDTSSM);
         break;
 #endif
     default:
@@ -543,22 +555,23 @@ void plausibleSoftShadowMenu(int id) {
 }
 
 void screenSpaceSoftShadowMenu(int id) {
+    using enum SoftShadowTechnique;
     switch (id) {
     case 0:
-        activateSoftShadow(SoftShadowTechnique::SSPCSS);
+        activateSoftShadow(SSPCSS);
         break;
     case 1:
-        activateSoftShadow(SoftShadowTechnique::SSABSS);
+        activateSoftShadow(SSABSS);
         break;
     case 2:
-        activateSoftShadow(SoftShadowTechnique::SSSM);
+        activateSoftShadow(SSSM);
         break;
     case 3:
-        activateSoftShadow(SoftShadowTechnique::SSRBSSM);
+        activateSoftShadow(SSRBSSM);
         break;
 #ifdef RTS_HAS_CUDA
     case 4:
-        activateSoftShadow(SoftShadowTechnique::SSEDTSSM);
+        activateSoftShadow(SSEDTSSM);
         break;
 #endif
     default:
@@ -624,15 +637,17 @@ void otherFunctionsMenu(int id) {
         const glm::vec3 lightAt = (g_activeCategory == ShadowCategory::SoftShadowMapping)
                                       ? g_softShadowRenderer.getLightAt(g_ctx)
                                       : g_ctx.lightAt;
-        std::cout << "LightPosition: " << lightEye[0] << ' ' << lightEye[1] << ' ' << lightEye[2] << '\n';
-        std::cout << "LightAt: " << lightAt[0] << ' ' << lightAt[1] << ' ' << lightAt[2] << '\n';
-        std::cout << "CameraPosition: " << g_ctx.cameraEye[0] << ' ' << g_ctx.cameraEye[1] << ' ' << g_ctx.cameraEye[2]
-                  << '\n';
-        std::cout << "CameraAt: " << g_ctx.cameraAt[0] << ' ' << g_ctx.cameraAt[1] << ' ' << g_ctx.cameraAt[2] << '\n';
-        std::cout << "Global Translation: " << g_ctx.translationVector[0] << ' ' << g_ctx.translationVector[1] << ' '
-                  << g_ctx.translationVector[2] << '\n';
-        std::cout << "Global Rotation: " << g_ctx.rotationAngles[0] << ' ' << g_ctx.rotationAngles[1] << ' '
-                  << g_ctx.rotationAngles[2] << '\n';
+        std::cout << std::format("LightPosition: {} {} {}\n"
+                                 "LightAt: {} {} {}\n"
+                                 "CameraPosition: {} {} {}\n"
+                                 "CameraAt: {} {} {}\n"
+                                 "Global Translation: {} {} {}\n"
+                                 "Global Rotation: {} {} {}\n",
+                                 lightEye[0], lightEye[1], lightEye[2], lightAt[0], lightAt[1], lightAt[2],
+                                 g_ctx.cameraEye[0], g_ctx.cameraEye[1], g_ctx.cameraEye[2], g_ctx.cameraAt[0],
+                                 g_ctx.cameraAt[1], g_ctx.cameraAt[2], g_ctx.translationVector[0],
+                                 g_ctx.translationVector[1], g_ctx.translationVector[2], g_ctx.rotationAngles[0],
+                                 g_ctx.rotationAngles[1], g_ctx.rotationAngles[2]);
         break;
     }
     default:
@@ -730,7 +745,7 @@ void createMenu() {
 
 int main(int argc, char **argv) {
     try {
-        if (!parseAppArguments(argc, argv, g_appOptions)) {
+        if (!parseAppArguments(std::span(argv, static_cast<size_t>(std::max(argc, 0))), g_appOptions)) {
             return 1;
         }
 

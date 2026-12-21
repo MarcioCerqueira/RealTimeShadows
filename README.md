@@ -75,13 +75,13 @@ These Unity shader files are in the public domain. If this work is useful for yo
 
 ## Prerequisites
 
-- **C++17 compiler** (Visual Studio 2022 / MSVC, GCC, or Clang)
+- **C++20 compiler** (Visual Studio 2022 / MSVC, GCC 13+, or Clang 17+)
 - **CMake** 3.18 or newer
 - **OpenGL & GLU**
 - **GLEW**
 - **FreeGLUT** (or GLUT)
 - **OpenCV** 3.x or 4.x (`core`, `imgproc`, `imgcodecs` with PNG and JPEG support)
-- **NVIDIA CUDA Toolkit** 11+ and an NVIDIA GPU *(optional — required only for `EDTSM`, `EDTSSM`, and `SSEDTSSM`; the remaining 26 techniques build and run without CUDA)*
+- **NVIDIA CUDA Toolkit** 12+ and an NVIDIA GPU *(optional — required only for `EDTSM`, `EDTSSM`, and `SSEDTSSM`; the remaining 26 techniques build and run without CUDA)*
 - **GLM 0.9.3.1** is already bundled in `include/glm/` — no separate install needed.
 
 > **GPU / OpenGL Driver Notes**

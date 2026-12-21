@@ -1,6 +1,9 @@
 #include "Viewers/MyGLGeometryViewer.h"
 
 #include <algorithm>
+#include <concepts>
+#include <format>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -19,27 +22,29 @@ auto makeBiasMatrix() {
     return bias;
 }
 
-template <typename> inline constexpr bool kAlwaysFalse = false;
+template <typename T>
+concept UniformValue = std::same_as<T, int> || std::same_as<T, bool> || std::same_as<T, float> ||
+                       std::same_as<T, glm::vec2> || std::same_as<T, glm::vec3> || std::same_as<T, glm::vec4> ||
+                       std::same_as<T, glm::mat3> || std::same_as<T, glm::mat4>;
 
-template <typename T> void setUniformValue(GLint location, const T &value) {
-    if constexpr (std::is_same_v<T, int>) {
+void setUniformValue(GLint location, const UniformValue auto &value) {
+    using T = std::remove_cvref_t<decltype(value)>;
+    if constexpr (std::same_as<T, int>) {
         glUniform1i(location, value);
-    } else if constexpr (std::is_same_v<T, bool>) {
+    } else if constexpr (std::same_as<T, bool>) {
         glUniform1i(location, value ? 1 : 0);
-    } else if constexpr (std::is_same_v<T, float>) {
+    } else if constexpr (std::same_as<T, float>) {
         glUniform1f(location, value);
-    } else if constexpr (std::is_same_v<T, glm::vec2>) {
+    } else if constexpr (std::same_as<T, glm::vec2>) {
         glUniform2f(location, value.x, value.y);
-    } else if constexpr (std::is_same_v<T, glm::vec3>) {
+    } else if constexpr (std::same_as<T, glm::vec3>) {
         glUniform3f(location, value.x, value.y, value.z);
-    } else if constexpr (std::is_same_v<T, glm::vec4>) {
+    } else if constexpr (std::same_as<T, glm::vec4>) {
         glUniform4f(location, value.x, value.y, value.z, value.w);
-    } else if constexpr (std::is_same_v<T, glm::mat3>) {
+    } else if constexpr (std::same_as<T, glm::mat3>) {
         glUniformMatrix3fv(location, 1, GL_FALSE, &value[0][0]);
-    } else if constexpr (std::is_same_v<T, glm::mat4>) {
+    } else if constexpr (std::same_as<T, glm::mat4>) {
         glUniformMatrix4fv(location, 1, GL_FALSE, &value[0][0]);
-    } else {
-        static_assert(kAlwaysFalse<T>, "Unsupported uniform value type");
     }
 }
 
@@ -456,8 +461,8 @@ void MyGLGeometryViewer::drawPlane(float x, [[maybe_unused]] float y, float z) {
     glEnd();
 }
 
-void MyGLGeometryViewer::drawMesh(const std::array<GLuint, 5> &VBOs, const Mesh &mesh,
-                                  const std::array<GLuint, 4> &textures) {
+void MyGLGeometryViewer::drawMesh(std::span<const GLuint, 5> VBOs, const Mesh &mesh,
+                                  std::span<const GLuint, 4> textures) {
     const auto setUniform = [prog = shaderProg](const char *name, const auto &value) {
         setUniformValue(glGetUniformLocation(prog, name), value);
     };
@@ -473,7 +478,7 @@ void MyGLGeometryViewer::drawMesh(const std::array<GLuint, 5> &VBOs, const Mesh 
 
     if (textureFromImage) {
         for (int tex = 0; tex < numberOfTextures; tex++) {
-            const std::string textureName = "texture" + std::to_string(tex);
+            const std::string textureName = std::format("texture{}", tex);
             setUniform(textureName.c_str(), 2 + tex);
             glActiveTexture(GL_TEXTURE2 + tex);
             glBindTexture(GL_TEXTURE_2D, textures[static_cast<size_t>(tex)]);
@@ -539,7 +544,7 @@ std::array<float, 16> MyGLGeometryViewer::getMVMatrix() const {
     return fMV;
 }
 
-void MyGLGeometryViewer::loadVBOs(const std::array<GLuint, 5> &VBOs, const Mesh &scene) {
+void MyGLGeometryViewer::loadVBOs(std::span<const GLuint, 5> VBOs, const Mesh &scene) {
     const auto &pointCloud = scene.getPointCloud();
     const auto &normalVector = scene.getNormalVector();
     const auto &texCoords = scene.getTextureCoords();
@@ -547,10 +552,9 @@ void MyGLGeometryViewer::loadVBOs(const std::array<GLuint, 5> &VBOs, const Mesh 
     const auto &indices = scene.getIndices();
 
     auto uploadBuffer = [](GLenum target, GLuint vbo, const auto &buffer) {
-        using ElementType = typename std::decay_t<decltype(buffer)>::value_type;
+        const auto bytes = std::as_bytes(std::span{buffer});
         glBindBuffer(target, vbo);
-        glBufferData(target, static_cast<GLsizeiptr>(buffer.size() * sizeof(ElementType)), buffer.data(),
-                     GL_DYNAMIC_DRAW);
+        glBufferData(target, static_cast<GLsizeiptr>(bytes.size()), bytes.data(), GL_DYNAMIC_DRAW);
     };
 
     uploadBuffer(GL_ARRAY_BUFFER, VBOs[0], pointCloud);

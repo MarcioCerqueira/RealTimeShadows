@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -27,7 +28,7 @@ struct OffscreenTarget {
 enum class FrameCaptureResult : std::uint8_t { Continue, Captured, Failed };
 
 [[nodiscard]] bool equalsIgnoreCase(std::string_view a, std::string_view b);
-[[nodiscard]] bool parseAppArguments(int argc, char **argv, AppOptions &options);
+[[nodiscard]] bool parseAppArguments(std::span<char *const> args, AppOptions &options);
 [[nodiscard]] bool createOffscreenTarget(int width, int height, OffscreenTarget &target);
 void destroyOffscreenTarget(OffscreenTarget &target);
 void beginFrameTiming(const AppOptions &options);

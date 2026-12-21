@@ -4,13 +4,12 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
-#include <iomanip>
+#include <format>
 #include <iostream>
-#include <iterator>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -47,53 +46,53 @@ std::optional<int> parsePositiveInt(std::string_view text) {
 } // namespace
 
 bool equalsIgnoreCase(std::string_view a, std::string_view b) {
-    return std::equal(std::cbegin(a), std::cend(a), std::cbegin(b), std::cend(b), [](char ca, char cb) {
+    return std::ranges::equal(a, b, [](char ca, char cb) {
         return std::tolower(static_cast<unsigned char>(ca)) == std::tolower(static_cast<unsigned char>(cb));
     });
 }
 
-bool parseAppArguments(int argc, char **argv, AppOptions &options) {
+bool parseAppArguments(std::span<char *const> args, AppOptions &options) {
     using namespace std::string_view_literals;
-    if (argc < 2) {
-        printUsage(argc > 0 ? std::string_view(argv[0]) : "RealTimeShadows"sv);
+    if (args.size() < 2) {
+        printUsage(!args.empty() ? std::string_view(args[0]) : "RealTimeShadows"sv);
         return false;
     }
 
-    const std::string_view progName = argv[0];
-    options.configFile = argv[1];
-    for (int i = 2; i < argc; i++) {
-        const std::string_view arg = argv[i];
+    const std::string_view progName = args[0];
+    options.configFile = args[1];
+    for (size_t i = 2; i < args.size(); i++) {
+        const std::string_view arg = args[i];
         const auto parseIntOption = [&](std::string_view flag, int &target) {
-            const std::string_view val = argv[++i];
+            const std::string_view val = args[++i];
             if (const auto parsed = parsePositiveInt(val); parsed) {
                 target = *parsed;
                 return true;
             }
-            std::cerr << "ERROR: " << flag << " must be a positive integer (got " << std::quoted(val) << ")\n";
+            std::cerr << std::format("ERROR: {} must be a positive integer (got \"{}\")\n", flag, val);
             printUsage(progName);
             return false;
         };
 
-        if (arg == "--output" && i + 1 < argc) {
-            options.outputImagePath = argv[++i];
-        } else if (arg == "--technique" && i + 1 < argc) {
-            options.technique = argv[++i];
-        } else if (arg == "--frames" && i + 1 < argc) {
+        if (arg == "--output" && i + 1 < args.size()) {
+            options.outputImagePath = args[++i];
+        } else if (arg == "--technique" && i + 1 < args.size()) {
+            options.technique = args[++i];
+        } else if (arg == "--frames" && i + 1 < args.size()) {
             if (!parseIntOption("--frames", options.benchmarkFrames)) {
                 return false;
             }
-        } else if (arg == "--width" && i + 1 < argc) {
+        } else if (arg == "--width" && i + 1 < args.size()) {
             if (!parseIntOption("--width", options.width)) {
                 return false;
             }
-        } else if (arg == "--height" && i + 1 < argc) {
+        } else if (arg == "--height" && i + 1 < args.size()) {
             if (!parseIntOption("--height", options.height)) {
                 return false;
             }
         } else if (arg == "--offscreen") {
             options.offscreen = true;
         } else {
-            std::cerr << "Unknown or incomplete option: " << arg << '\n';
+            std::cerr << std::format("Unknown or incomplete option: {}\n", arg);
             printUsage(progName);
             return false;
         }
@@ -112,7 +111,7 @@ bool createOffscreenTarget(int width, int height, OffscreenTarget &target) {
     destroyOffscreenTarget(target);
 
     if (width < 1 || height < 1) {
-        std::cerr << "ERROR: Invalid offscreen target dimensions (" << width << "x" << height << ")\n";
+        std::cerr << std::format("ERROR: Invalid offscreen target dimensions ({}x{})\n", width, height);
         return false;
     }
 
@@ -143,11 +142,12 @@ bool createOffscreenTarget(int width, int height, OffscreenTarget &target) {
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    target = OffscreenTarget{fbo, colorTex, depthStencilRbo, width, height};
+    target = OffscreenTarget{
+        .fbo = fbo, .colorTexture = colorTex, .depthStencilRbo = depthStencilRbo, .width = width, .height = height};
 
     if (status != GL_FRAMEBUFFER_COMPLETE) {
-        std::cerr << "ERROR: Offscreen framebuffer incomplete (status=0x" << std::hex << status << std::dec << ") for "
-                  << width << "x" << height << '\n';
+        std::cerr << std::format("ERROR: Offscreen framebuffer incomplete (status=0x{:x}) for {}x{}\n", status, width,
+                                 height);
         destroyOffscreenTarget(target);
         return false;
     }
@@ -202,22 +202,23 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
     }
 
     g_renderedFrames++;
-    if (static_cast<int>(g_frameTimesMs.size()) < options.benchmarkFrames) {
+    if (std::cmp_less(g_frameTimesMs.size(), options.benchmarkFrames)) {
         return FrameCaptureResult::Continue;
     }
 
     std::vector<double> sorted = g_frameTimesMs;
-    std::sort(sorted.begin(), sorted.end());
+    std::ranges::sort(sorted);
     const size_t n = sorted.size();
-    const double medianFrameMs = (n % 2 == 1) ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
+    const double medianFrameMs = (n % 2 == 1) ? sorted[n / 2] : std::midpoint(sorted[n / 2 - 1], sorted[n / 2]);
     const double sumMs = std::reduce(std::cbegin(sorted), std::cend(sorted), 0.0);
     const double avgFrameMs = sumMs / static_cast<double>(n);
     const double minFrameMs = sorted.front();
     const double maxFrameMs = sorted.back();
     const double fps = (medianFrameMs > 0.0) ? (1000.0 / medianFrameMs) : 0.0;
 
-    std::printf("PERF: frames=%zu medianFrameMs=%.3f avgFrameMs=%.3f minFrameMs=%.3f maxFrameMs=%.3f fps=%.2f\n", n,
-                medianFrameMs, avgFrameMs, minFrameMs, maxFrameMs, fps);
+    std::cout << std::format(
+        "PERF: frames={} medianFrameMs={:.3f} avgFrameMs={:.3f} minFrameMs={:.3f} maxFrameMs={:.3f} fps={:.2f}\n", n,
+        medianFrameMs, avgFrameMs, minFrameMs, maxFrameMs, fps);
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, readFBO);
     if (readFBO != 0) {
@@ -248,7 +249,7 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
         return FrameCaptureResult::Failed;
     }
 
-    std::cout << "Saved rendered frame to " << outputPathStr << " (" << windowWidth << "x" << windowHeight << ")\n";
+    std::cout << std::format("Saved rendered frame to {} ({}x{})\n", outputPathStr, windowWidth, windowHeight);
     std::cout.flush();
     if (!options.offscreen) {
         std::exit(0);

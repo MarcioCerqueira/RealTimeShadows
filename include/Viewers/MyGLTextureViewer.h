@@ -2,7 +2,7 @@
 #define MYGLTEXTUREVIEWER_H
 
 #include <array>
-#include <vector>
+#include <span>
 #include <GL/glew.h>
 #include <GL/glut.h>
 
@@ -23,7 +23,7 @@ class MyGLTextureViewer {
     void loadFrameBufferTexture(int x, int y, int width, int height, unsigned char *frameBuffer);
     void loadQuad();
     void cleanup();
-    void configureSeparableFilter(const std::vector<float> &kernel, bool horizontal, bool vertical,
+    void configureSeparableFilter(std::span<const float> kernel, bool horizontal, bool vertical,
                                   float sigmaSpace = 0.0f, float sigmaColor = 0.0f);
     void configureSeparableFilter(int order, bool horizontal, bool vertical, float shadowIntensity = 0.0f);
     void drawTextureQuad();

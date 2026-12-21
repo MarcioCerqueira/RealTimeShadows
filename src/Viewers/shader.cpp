@@ -1,7 +1,9 @@
 #include "Viewers/shader.h"
 
 #include <charconv>
+#include <concepts>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -11,7 +13,8 @@
 
 namespace {
 
-template <typename GetIvFn, typename GetLogFn>
+template <std::invocable<GLuint, GLenum, GLint *> GetIvFn,
+          std::invocable<GLuint, GLsizei, GLsizei *, GLchar *> GetLogFn>
 void printInfoLog(GLuint handle, std::string_view label, GetIvFn getIv, GetLogFn getLog) {
     GLint infologLength = 0;
     GLsizei charsWritten = 0;
@@ -29,10 +32,11 @@ void printInfoLog(GLuint handle, std::string_view label, GetIvFn getIv, GetLogFn
 }
 
 constexpr std::string_view shaderExtension(ShaderType shaderType) noexcept {
+    using enum ShaderType;
     switch (shaderType) {
-    case ShaderType::Vertex:
+    case Vertex:
         return ".vert";
-    case ShaderType::Fragment:
+    case Fragment:
         return ".frag";
     }
     return "";
@@ -139,15 +143,17 @@ std::optional<ShaderSources> readShaderSource(std::string_view fileName) {
         return std::nullopt;
     }
 
-    return ShaderSources{std::move(*vertex), std::move(*fragment)};
+    return ShaderSources{.vertex = std::move(*vertex), .fragment = std::move(*fragment)};
 }
 
-int printOglError(const char *file, int line) {
+int printOpenGLError(std::source_location location) {
     GLenum glErr = glGetError();
     int retCode = 0;
 
     while (glErr != GL_NO_ERROR) {
-        std::cout << "glError in file " << file << " @ line " << line << ": " << gluErrorString(glErr) << '\n';
+        const GLubyte *errStr = gluErrorString(glErr);
+        std::cout << std::format("glError in file {} @ line {}: {}\n", location.file_name(), location.line(),
+                                 errStr != nullptr ? reinterpret_cast<const char *>(errStr) : "unknown error");
         retCode = 1;
         glErr = glGetError();
     }
@@ -185,8 +191,8 @@ GLuint loadShaderProgram(std::string_view shaderName) {
     if (!versionChecked) {
         if (const auto version = getGlVersion(); version) {
             const auto [glMajor, glMinor] = *version;
-            std::cout << "GL_VERSION major=" << glMajor << " minor=" << glMinor << '\n';
-            if (glMajor < 2) {
+            std::cout << std::format("GL_VERSION major={} minor={}\n", glMajor, glMinor);
+            if (*version < GLVersion{.major = 2, .minor = 0}) {
                 throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
             }
         } else {
@@ -197,13 +203,13 @@ GLuint loadShaderProgram(std::string_view shaderName) {
 
     const auto sources = readShaderSource(shaderName);
     if (!sources) {
-        throw std::runtime_error("Failed to read shader: " + std::string(shaderName));
+        throw std::runtime_error(std::format("Failed to read shader: {}", shaderName));
     }
 
     const auto &[vertexShaderSource, fragmentShaderSource] = *sources;
     const GLuint program = compileAndLinkProgram(vertexShaderSource, fragmentShaderSource);
     if (program == 0) {
-        throw std::runtime_error("Failed to compile/link shader: " + std::string(shaderName));
+        throw std::runtime_error(std::format("Failed to compile/link shader: {}", shaderName));
     }
 
     glUseProgram(0);

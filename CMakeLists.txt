@@ -96,7 +96,7 @@ add_library(RealTimeShadowsCommon STATIC
 )
 
 set_target_properties(RealTimeShadowsCommon PROPERTIES
-    CXX_STANDARD 17
+    CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )
@@ -127,7 +127,7 @@ if(RTS_HAS_CUDA)
         src/EDT/pba2DHost.cu
     )
     set_target_properties(RealTimeShadowsEDT PROPERTIES
-        CUDA_STANDARD 17
+        CUDA_STANDARD 20
         CUDA_STANDARD_REQUIRED ON
     )
     target_include_directories(RealTimeShadowsEDT PUBLIC
@@ -149,7 +149,7 @@ add_executable(RealTimeShadows
 )
 
 set_target_properties(RealTimeShadows PROPERTIES
-    CXX_STANDARD 17
+    CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

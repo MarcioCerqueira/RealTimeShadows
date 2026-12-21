@@ -100,8 +100,8 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[VERTEX_MAP_COLOR], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, textures[NORMAL_MAP_COLOR], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, textures[TEXTURE_MAP_COLOR], 0);
-    constexpr std::array<GLenum, 3> gBufferAttachments{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
-                                                       GL_COLOR_ATTACHMENT2};
+    constexpr auto gBufferAttachments =
+        std::to_array<GLenum>({GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2});
     glDrawBuffers(static_cast<GLsizei>(gBufferAttachments.size()), gBufferAttachments.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -109,7 +109,7 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[HARD_SHADOW_DEPTH], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[HARD_SHADOW_COLOR], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, textures[POSITION_MAP_COLOR], 0);
-    constexpr std::array<GLenum, 2> shadowBufferAttachments{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    constexpr auto shadowBufferAttachments = std::to_array<GLenum>({GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1});
     glDrawBuffers(static_cast<GLsizei>(shadowBufferAttachments.size()), shadowBufferAttachments.data());
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
         std::cout << "FBO OK\n";
@@ -158,46 +158,47 @@ void HardShadowRenderer::selectTechnique(AppContext &ctx, HardShadowTechnique te
     params.shadowIntensity = ctx.shadowIntensity;
     params.conservative = false;
 
+    using enum HardShadowTechnique;
     switch (technique) {
-    case HardShadowTechnique::TraditionalSM:
+    case TraditionalSM:
         params.naive = true;
         break;
-    case HardShadowTechnique::BilinearPCF:
+    case BilinearPCF:
         params.bilinearPCF = true;
         break;
-    case HardShadowTechnique::TricubicPCF:
+    case TricubicPCF:
         params.tricubicPCF = true;
         break;
-    case HardShadowTechnique::VSM:
+    case VSM:
         params.VSM = true;
         break;
-    case HardShadowTechnique::ESM:
+    case ESM:
         params.ESM = true;
         break;
-    case HardShadowTechnique::EVSM:
+    case EVSM:
         params.EVSM = true;
         break;
-    case HardShadowTechnique::MSM:
+    case MSM:
         params.MSM = true;
         break;
-    case HardShadowTechnique::ConservativeSMSR:
+    case ConservativeSMSR:
         params.SMSR = true;
         params.conservative = true;
         break;
-    case HardShadowTechnique::NonConservativeSMSR:
+    case NonConservativeSMSR:
         params.SMSR = true;
         params.conservative = false;
         break;
-    case HardShadowTechnique::RSMSS:
+    case RSMSS:
         params.RSMSS = true;
         break;
-    case HardShadowTechnique::RPCFPlusSMSR:
+    case RPCFPlusSMSR:
         params.RPCFPlusSMSR = true;
         break;
-    case HardShadowTechnique::RPCFPlusRSMSS:
+    case RPCFPlusRSMSS:
         params.RPCFPlusRSMSS = true;
         break;
-    case HardShadowTechnique::EDTSM:
+    case EDTSM:
         params.EDTSM = true;
         break;
     }
@@ -480,14 +481,8 @@ void HardShadowRenderer::cleanup() {
         deleteShaderPrograms(shadowMappingShader, momentsShader, exponentialShader, exponentialMomentShader,
                              gaussianFilterShader, logGaussianFilterShader, meanFilterShader, morphologyFilterShader,
                              conservativeRbsmShader, nonConservativeRbsmShader, filteredRbsmShader);
-        auto deleteHandles = [](auto &handles, auto deleter) {
-            if (handles[0] != 0) {
-                deleter(static_cast<GLsizei>(handles.size()), handles.data());
-                handles.fill(0);
-            }
-        };
-        deleteHandles(textures, glDeleteTextures);
-        deleteHandles(frameBuffer, glDeleteFramebuffers);
+        deleteGLHandles(textures, glDeleteTextures);
+        deleteGLHandles(frameBuffer, glDeleteFramebuffers);
         gaussianFilter.reset();
     }
 }

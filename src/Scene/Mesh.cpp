@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iterator>
+#include <ranges>
+#include <span>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include "glm/gtc/matrix_transform.hpp"
 #include "glm/gtx/transform2.hpp"
 #include "IO/OBJLoader.h"
@@ -29,9 +33,8 @@ void Mesh::addObject(const Mesh &mesh) {
     appendAll(colors, mesh.colors);
 
     indices.reserve(indices.size() + mesh.indices.size());
-    for (int idx : mesh.indices) {
-        indices.push_back(idx + vertexOffset);
-    }
+    std::ranges::transform(mesh.indices, std::back_inserter(indices),
+                           [vertexOffset](int idx) { return idx + vertexOffset; });
 
     appendAll(textures, mesh.textures);
 }
@@ -59,8 +62,7 @@ void Mesh::computeNormals() {
         const glm::vec3 pc(pointCloud[sc * 3 + 0], pointCloud[sc * 3 + 1], pointCloud[sc * 3 + 2]);
         const glm::vec3 normal = glm::normalize(glm::cross(pb - pa, pc - pa));
 
-        const std::array v{a, b, c};
-        for (int curV : v) {
+        for (const std::array vertices{a, b, c}; int curV : vertices) {
             const size_t idx = static_cast<size_t>(curV);
             nbSeen[idx]++;
             if (nbSeen[idx] == 1) {
@@ -69,10 +71,9 @@ void Mesh::computeNormals() {
                 normalVector[idx * 3 + 2] = normal.z;
             } else {
                 const float invCount = 1.0f / static_cast<float>(nbSeen[idx]);
-                const float prevWeight = 1.0f - invCount;
-                normalVector[idx * 3 + 0] = normalVector[idx * 3 + 0] * prevWeight + normal.x * invCount;
-                normalVector[idx * 3 + 1] = normalVector[idx * 3 + 1] * prevWeight + normal.y * invCount;
-                normalVector[idx * 3 + 2] = normalVector[idx * 3 + 2] * prevWeight + normal.z * invCount;
+                normalVector[idx * 3 + 0] = std::lerp(normalVector[idx * 3 + 0], normal.x, invCount);
+                normalVector[idx * 3 + 1] = std::lerp(normalVector[idx * 3 + 1], normal.y, invCount);
+                normalVector[idx * 3 + 2] = std::lerp(normalVector[idx * 3 + 2], normal.z, invCount);
             }
         }
     }
@@ -104,7 +105,7 @@ void Mesh::loadOBJFile(const std::filesystem::path &filename) {
     normalVector.assign(pointCloud.size(), 0.0f);
     if (!model.normals.empty()) {
         const size_t copyCount = std::min(pointCloud.size(), model.normals.size());
-        std::copy_n(std::cbegin(model.normals), copyCount, std::begin(normalVector));
+        std::ranges::copy(std::span{model.normals}.first(copyCount), normalVector.begin());
     }
 
     indices.resize(numTriangles * 3);
@@ -123,8 +124,7 @@ void Mesh::loadOBJFile(const std::filesystem::path &filename) {
             for (size_t k = 0; k < 3; k++) {
                 const int tIdx = tri.tIndices[k];
                 const int vIdx = tri.vIndices[k];
-                if (tIdx >= 0 && static_cast<size_t>(tIdx) < numTexcoords && vIdx >= 0 &&
-                    static_cast<size_t>(vIdx) < numVertices) {
+                if (tIdx >= 0 && std::cmp_less(tIdx, numTexcoords) && vIdx >= 0 && std::cmp_less(vIdx, numVertices)) {
                     const size_t tcBase = static_cast<size_t>(tIdx) * 2;
                     const size_t dstBase = static_cast<size_t>(vIdx) * 3;
                     textureCoords[dstBase + 0] = model.texcoords[tcBase + 0];
@@ -210,18 +210,18 @@ void Mesh::rotate(float x, float y, float z) {
     glm::mat4 rotationMatrix = glm::rotate(x, glm::vec3(1.0f, 0.0f, 0.0f));
     rotationMatrix *= glm::rotate(y, glm::vec3(0.0f, 1.0f, 0.0f));
     rotationMatrix *= glm::rotate(z, glm::vec3(0.0f, 0.0f, 1.0f));
-    auto rotateTuple = [rot = glm::mat3(rotationMatrix)](std::vector<float> &buffer, size_t offset) {
-        const glm::vec3 v = rot * glm::vec3(buffer[offset + 0], buffer[offset + 1], buffer[offset + 2]);
-        buffer[offset + 0] = v.x;
-        buffer[offset + 1] = v.y;
-        buffer[offset + 2] = v.z;
+    auto rotateTuple = [rot = glm::mat3(rotationMatrix)](std::span<float, 3> vec) {
+        const glm::vec3 v = rot * glm::vec3(vec[0], vec[1], vec[2]);
+        vec[0] = v.x;
+        vec[1] = v.y;
+        vec[2] = v.z;
     };
 
     const bool hasNormals = normalVector.size() >= pointCloud.size();
     for (size_t point = 0; point + 2 < pointCloud.size(); point += 3) {
-        rotateTuple(pointCloud, point);
+        rotateTuple(std::span{pointCloud}.subspan(point).first<3>());
         if (hasNormals) {
-            rotateTuple(normalVector, point);
+            rotateTuple(std::span{normalVector}.subspan(point).first<3>());
         }
     }
 }

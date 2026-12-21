@@ -1,11 +1,15 @@
 #ifndef SHADER_H
 #define SHADER_H
 
+#include <algorithm>
+#include <compare>
+#include <concepts>
 #include <cstdint>
 #include <optional>
+#include <source_location>
+#include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <GL/glew.h>
 
 #if defined(__APPLE__) || defined(MACOSX)
@@ -27,20 +31,26 @@ struct ShaderSources {
 struct GLVersion {
     int major = 0;
     int minor = 0;
+
+    auto operator<=>(const GLVersion &) const = default;
 };
 
-int printOglError(const char *file, int line);
-
-#define printOpenGLError() printOglError(__FILE__, __LINE__)
+int printOpenGLError(std::source_location location = std::source_location::current());
 
 [[nodiscard]] std::optional<ShaderSources> readShaderSource(std::string_view fileName);
 [[nodiscard]] std::optional<GLVersion> getGlVersion();
 [[nodiscard]] GLuint loadShaderProgram(std::string_view shaderName);
 void deleteShaderProgram(GLuint &program);
 
-template <typename... Programs> void deleteShaderPrograms(Programs &...programs) {
-    static_assert((std::is_same_v<Programs, GLuint> && ...), "deleteShaderPrograms requires GLuint arguments");
+template <std::same_as<GLuint>... Programs> void deleteShaderPrograms(Programs &...programs) {
     (deleteShaderProgram(programs), ...);
+}
+
+inline void deleteGLHandles(std::span<GLuint> handles, std::invocable<GLsizei, const GLuint *> auto deleter) {
+    if (!handles.empty() && handles.front() != 0) {
+        deleter(static_cast<GLsizei>(handles.size()), handles.data());
+        std::ranges::fill(handles, 0u);
+    }
 }
 
 #endif

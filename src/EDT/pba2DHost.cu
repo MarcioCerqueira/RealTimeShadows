@@ -45,7 +45,9 @@ DAMAGE.
 #include <cuda_runtime.h>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 
 #include "EDT/pba2D.h"
@@ -75,7 +77,10 @@ cudaTextureObject_t pbaTexGlobalPosition = 0;
 std::array<cudaArray *, 2> arrayDevice{nullptr, nullptr};
 static float *GPUNormalizedEDTImage = nullptr;
 
-template <typename... TexObjs> void destroyTextureObjects(TexObjs &...texObjs) {
+template <typename T>
+concept DevicePointer = std::is_pointer_v<T>;
+
+template <std::same_as<cudaTextureObject_t>... TexObjs> void destroyTextureObjects(TexObjs &...texObjs) {
     (
         [&](cudaTextureObject_t &texObj) {
             if (texObj) {
@@ -85,7 +90,7 @@ template <typename... TexObjs> void destroyTextureObjects(TexObjs &...texObjs) {
         ...);
 }
 
-template <typename... Ptrs> void freeDevicePointers(Ptrs &...ptrs) {
+template <DevicePointer... Ptrs> void freeDevicePointers(Ptrs &...ptrs) {
     (
         [&](auto *&ptr) {
             if (ptr != nullptr) {

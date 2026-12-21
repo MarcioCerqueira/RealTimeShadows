@@ -1,6 +1,7 @@
 #ifndef FILTER_H
 #define FILTER_H
 
+#include <span>
 #include <vector>
 
 class Filter {
@@ -9,7 +10,7 @@ class Filter {
     void buildBilateralKernel(int order);
 
     [[nodiscard]] int getOrder() const { return order; }
-    [[nodiscard]] const std::vector<float> &getKernel() const { return kernel; }
+    [[nodiscard]] std::span<const float> getKernel() const noexcept { return kernel; }
     [[nodiscard]] float getSigmaSpace() const { return sigmaSpace; }
     [[nodiscard]] float getSigmaColor() const { return sigmaColor; }
     [[nodiscard]] int getIterations() const { return iterations; }

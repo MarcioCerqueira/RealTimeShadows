@@ -1,6 +1,6 @@
 #include "Viewers/MyGLTextureViewer.h"
 
-#include <type_traits>
+#include <span>
 #include <utility>
 
 void MyGLTextureViewer::createDepthComponentTextureArray(GLuint texture, int imageWidth, int imageHeight, int size) {
@@ -99,16 +99,16 @@ void MyGLTextureViewer::loadFrameBufferTexture(int x, int y, int width, int heig
 
 void MyGLTextureViewer::loadQuad() {
     auto createStaticBuffer = [](GLuint &buffer, GLenum target, const auto &data) {
-        using ElementType = typename std::decay_t<decltype(data)>::value_type;
+        const auto bytes = std::as_bytes(std::span{data});
         glGenBuffers(1, &buffer);
         glBindBuffer(target, buffer);
-        glBufferData(target, static_cast<GLsizeiptr>(data.size() * sizeof(ElementType)), data.data(), GL_STATIC_DRAW);
+        glBufferData(target, static_cast<GLsizeiptr>(bytes.size()), bytes.data(), GL_STATIC_DRAW);
     };
 
     constexpr std::array cubeTexcoords{-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
     createStaticBuffer(vbo_cube_texcoords, GL_ARRAY_BUFFER, cubeTexcoords);
 
-    constexpr std::array<GLuint, 6> cubeElements{3, 1, 0, 2, 3, 0};
+    constexpr auto cubeElements = std::to_array<GLuint>({3, 1, 0, 2, 3, 0});
     createStaticBuffer(ibo_cube_elements, GL_ELEMENT_ARRAY_BUFFER, cubeElements);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
@@ -122,7 +122,7 @@ void MyGLTextureViewer::cleanup() {
     }
 }
 
-void MyGLTextureViewer::configureSeparableFilter(const std::vector<float> &kernel, bool horizontal, bool vertical,
+void MyGLTextureViewer::configureSeparableFilter(std::span<const float> kernel, bool horizontal, bool vertical,
                                                  float sigmaSpace, float sigmaColor) {
     glUseProgram(shaderProg);
 

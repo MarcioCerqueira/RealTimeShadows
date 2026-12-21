@@ -1,6 +1,7 @@
 #include "Filter.h"
 
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 void Filter::buildGaussianKernel(int order) {
@@ -43,7 +44,7 @@ void Filter::buildBilateralKernel(int order) {
     kernel.assign(static_cast<size_t>(order), 0.0f);
     const int kernelCenter = order / 2;
 
-    constexpr float kInvSqrt2Pi = 0.39894f;
+    constexpr float kInvSqrt2Pi = std::numbers::inv_sqrtpi_v<float> / std::numbers::sqrt2_v<float>;
     for (int i = 0; i <= kernelCenter; i++) {
         const float value =
             kInvSqrt2Pi * std::exp((-0.5f * static_cast<float>(i * i)) / (sigmaSpace * sigmaSpace)) / sigmaSpace;

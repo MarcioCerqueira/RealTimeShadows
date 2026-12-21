@@ -61,6 +61,6 @@ extern "C" void pbaNormalizeEDT(float *normalizedEDTImage, float penumbraSize, f
 // MARKER is used to mark blank pixels in the texture.
 // Any uncolored pixels will have x = MARKER.
 // Input texture should have x = MARKER for all pixels other than sites
-#define MARKER (-32768)
+inline constexpr int MARKER = -32768;
 
 #endif

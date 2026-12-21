@@ -2,6 +2,7 @@
 #define MYGLGEOMETRYVIEWER_H
 
 #include <array>
+#include <span>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include "Viewers/ShadowParams.h"
@@ -24,13 +25,13 @@ class MyGLGeometryViewer {
     void configureShadow(const ShadowParams &shadowParams);
     void configureRevectorization(const ShadowParams &shadowParams, int imageWidth, int imageHeight);
     void drawPlane(float x, float y, float z);
-    void drawMesh(const std::array<GLuint, 5> &VBOs, const Mesh &mesh, const std::array<GLuint, 4> &textures);
+    void drawMesh(std::span<const GLuint, 5> VBOs, const Mesh &mesh, std::span<const GLuint, 4> textures);
     [[nodiscard]] const glm::mat4 &getProjectionMatrix() const { return projection; }
     [[nodiscard]] const glm::mat4 &getViewMatrix() const { return view; }
     [[nodiscard]] const glm::mat4 &getModelMatrix() const { return model; }
     [[nodiscard]] const glm::mat4 &getPSRMatrix() const { return psr; }
     [[nodiscard]] std::array<float, 16> getMVMatrix() const;
-    void loadVBOs(const std::array<GLuint, 5> &VBOs, const Mesh &scene);
+    void loadVBOs(std::span<const GLuint, 5> VBOs, const Mesh &scene);
     void setEye(const glm::vec3 &eye) { this->eye = eye; }
     void setLook(const glm::vec3 &look) { this->look = look; }
     void setUp(const glm::vec3 &up) { this->up = up; }

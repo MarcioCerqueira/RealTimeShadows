@@ -1,10 +1,11 @@
 #include "ShadowVolume.h"
 
 #include <array>
+#include <span>
 
 namespace {
 
-void writeQuadIndices(std::vector<int> &indices, int triangle, bool frontFacing) {
+void writeQuadIndices(std::span<int> indices, int triangle, bool frontFacing) {
     constexpr std::array frontOffsets{1, 0, 3, 1, 3, 4, 2, 1, 4, 2, 4, 5, 0, 2, 5, 0, 5, 3};
     constexpr std::array backOffsets{4, 3, 0, 4, 0, 1, 5, 4, 1, 5, 1, 2, 3, 5, 2, 3, 2, 0};
 
@@ -16,7 +17,7 @@ void writeQuadIndices(std::vector<int> &indices, int triangle, bool frontFacing)
     }
 }
 
-glm::vec3 readVec3(const std::vector<float> &buffer, size_t vertexIndex) {
+glm::vec3 readVec3(std::span<const float> buffer, size_t vertexIndex) {
     const size_t base = vertexIndex * 3;
     return glm::vec3(buffer[base + 0], buffer[base + 1], buffer[base + 2]);
 }

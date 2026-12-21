@@ -99,10 +99,7 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
 void ShadowVolumesRenderer::cleanup() {
     if (std::exchange(initialized, false)) {
         deleteShaderProgram(phongShader);
-        if (shadowVolumeVBO[0] != 0) {
-            glDeleteBuffers(static_cast<GLsizei>(shadowVolumeVBO.size()), shadowVolumeVBO.data());
-            shadowVolumeVBO.fill(0);
-        }
+        deleteGLHandles(shadowVolumeVBO, glDeleteBuffers);
         shadowVolume.reset();
     }
 }

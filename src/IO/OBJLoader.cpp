@@ -169,9 +169,10 @@ OBJModel loadOBJ(const std::filesystem::path &filename) {
 
             if (corners.size() >= 3) {
                 for (std::size_t i = 2; i < corners.size(); i++) {
-                    model.triangles.push_back(OBJTriangle{std::array{corners[0].v, corners[i - 1].v, corners[i].v},
-                                                          std::array{corners[0].t, corners[i - 1].t, corners[i].t},
-                                                          std::array{corners[0].n, corners[i - 1].n, corners[i].n}});
+                    model.triangles.push_back(
+                        OBJTriangle{.vIndices = std::array{corners[0].v, corners[i - 1].v, corners[i].v},
+                                    .tIndices = std::array{corners[0].t, corners[i - 1].t, corners[i].t},
+                                    .nIndices = std::array{corners[0].n, corners[i - 1].n, corners[i].n}});
                 }
             }
         }

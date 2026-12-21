@@ -6,13 +6,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
-#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -97,62 +98,62 @@ std::optional<int> parseIntArg(std::string_view value) {
     return std::nullopt;
 }
 
-bool parseArgs(int argc, char **argv, TestOptions &opts) {
-    if (argc < 4) {
-        printUsage(argv[0]);
+bool parseArgs(std::span<char *const> args, TestOptions &opts) {
+    if (args.size() < 4) {
+        printUsage(args[0]);
         return false;
     }
 
-    opts.appExecutable = argv[1];
-    opts.sceneConfig = argv[2];
-    opts.outputPath = argv[3];
+    opts.appExecutable = args[1];
+    opts.sceneConfig = args[2];
+    opts.outputPath = args[3];
 
-    for (int i = 4; i < argc; i++) {
-        const std::string_view arg = argv[i];
+    for (size_t i = 4; i < args.size(); i++) {
+        const std::string_view arg = args[i];
         const auto parseOption = [&](std::string_view flag, auto parseFn, auto &target, auto minValue) {
-            const char *rawValue = argv[++i];
+            const char *rawValue = args[++i];
             const auto parsed = parseFn(rawValue);
             if (!parsed || *parsed < minValue) {
-                std::cerr << "FAIL: Invalid " << flag << " value: " << rawValue << "\n";
+                std::cerr << std::format("FAIL: Invalid {} value: {}\n", flag, rawValue);
                 return false;
             }
             target = *parsed;
             return true;
         };
 
-        if (arg == "--technique" && i + 1 < argc) {
-            opts.technique = argv[++i];
-        } else if (arg == "--frames" && i + 1 < argc) {
+        if (arg == "--technique" && i + 1 < args.size()) {
+            opts.technique = args[++i];
+        } else if (arg == "--frames" && i + 1 < args.size()) {
             if (!parseOption("--frames", parseIntArg, opts.frames, 1)) {
                 return false;
             }
-        } else if (arg == "--width" && i + 1 < argc) {
+        } else if (arg == "--width" && i + 1 < args.size()) {
             if (!parseOption("--width", parseIntArg, opts.expectedWidth, 1)) {
                 return false;
             }
-        } else if (arg == "--height" && i + 1 < argc) {
+        } else if (arg == "--height" && i + 1 < args.size()) {
             if (!parseOption("--height", parseIntArg, opts.expectedHeight, 1)) {
                 return false;
             }
         } else if (arg == "--offscreen") {
             opts.offscreen = true;
-        } else if (arg == "--max-frame-ms" && i + 1 < argc) {
+        } else if (arg == "--max-frame-ms" && i + 1 < args.size()) {
             double maxMs = 0.0;
             if (!parseOption("--max-frame-ms", parseDoubleArg, maxMs, 0.0)) {
                 return false;
             }
             opts.maxFrameMs = maxMs;
-        } else if (arg == "--perf-scale" && i + 1 < argc) {
+        } else if (arg == "--perf-scale" && i + 1 < args.size()) {
             if (!parseOption("--perf-scale", parseDoubleArg, opts.perfScale, 0.0)) {
                 return false;
             }
-        } else if (arg == "--test-name" && i + 1 < argc) {
-            opts.testName = argv[++i];
-        } else if (arg == "--metrics-file" && i + 1 < argc) {
-            opts.metricsFile = argv[++i];
+        } else if (arg == "--test-name" && i + 1 < args.size()) {
+            opts.testName = args[++i];
+        } else if (arg == "--metrics-file" && i + 1 < args.size()) {
+            opts.metricsFile = args[++i];
         } else {
-            std::cerr << "FAIL: Unknown or incomplete option: " << arg << "\n";
-            printUsage(argv[0]);
+            std::cerr << std::format("FAIL: Unknown or incomplete option: {}\n", arg);
+            printUsage(args[0]);
             return false;
         }
     }
@@ -325,7 +326,7 @@ std::optional<PerfMetrics> parsePerfMetrics(const std::string &output) {
     std::istringstream iss(output);
     std::string line;
     while (std::getline(iss, line)) {
-        if (line.rfind("PERF:", 0) == 0) {
+        if (line.starts_with("PERF:")) {
             PerfMetrics metrics;
             if (const int parsed = std::sscanf(
                     line.c_str(),
@@ -350,10 +351,10 @@ std::string buildUpdatedMetricsCsv(std::string_view existingContent, std::string
     std::istringstream iss{std::string(existingContent)};
     std::string line;
     while (std::getline(iss, line)) {
-        if (!line.empty() && line.back() == '\r') {
+        if (line.ends_with('\r')) {
             line.pop_back();
         }
-        if (line.empty() || line.rfind("test_name,", 0) == 0) {
+        if (line.empty() || line.starts_with("test_name,")) {
             continue;
         }
         const size_t commaPos = line.find(',');
@@ -509,7 +510,7 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
 int main(int argc, char **argv) {
     try {
         TestOptions opts;
-        if (!parseArgs(argc, argv, opts)) {
+        if (!parseArgs(std::span(argv, static_cast<size_t>(std::max(argc, 0))), opts)) {
             return 1;
         }
 
@@ -536,7 +537,7 @@ int main(int argc, char **argv) {
         const int exitCode = runProcess(opts, capturedOutput);
         if (!capturedOutput.empty()) {
             std::cout << capturedOutput;
-            if (capturedOutput.back() != '\n') {
+            if (!capturedOutput.ends_with('\n')) {
                 std::cout << "\n";
             }
         }
@@ -649,19 +650,14 @@ int main(int argc, char **argv) {
         if (!opts.metricsFile.empty() && perf) {
             const std::string effectiveTestName =
                 !opts.testName.empty() ? opts.testName : opts.outputPath.stem().string();
-            std::ostringstream row;
-            row << effectiveTestName << "," << opts.technique << "," << img.cols << "," << img.rows << ","
-                << perf->frames << "," << std::fixed << std::setprecision(3) << perf->medianFrameMs << ","
-                << perf->avgFrameMs << "," << perf->minFrameMs << "," << perf->maxFrameMs << "," << std::setprecision(2)
-                << perf->fps << ",";
-            if (checkPerf) {
-                row << std::setprecision(3) << effectiveBudgetMs;
-            } else {
-                row << "disabled";
-            }
-            row << "," << (perfPassed ? "PASS" : "FAIL") << "," << opts.outputPath.filename().string();
+            const std::string budgetStr = checkPerf ? std::format("{:.3f}", effectiveBudgetMs) : "disabled";
+            const std::string row =
+                std::format("{},{},{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.2f},{},{},{}", effectiveTestName,
+                            opts.technique, img.cols, img.rows, perf->frames, perf->medianFrameMs, perf->avgFrameMs,
+                            perf->minFrameMs, perf->maxFrameMs, perf->fps, budgetStr, (perfPassed ? "PASS" : "FAIL"),
+                            opts.outputPath.filename().string());
 
-            if (!upsertMetricsRow(opts.metricsFile, effectiveTestName, row.str())) {
+            if (!upsertMetricsRow(opts.metricsFile, effectiveTestName, row)) {
                 return 1;
             }
             std::cout << "Metrics written to " << opts.metricsFile.string() << "\n";

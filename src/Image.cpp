@@ -1,5 +1,7 @@
 #include "Image.h"
 
+#include <algorithm>
+#include <ranges>
 #include <stdexcept>
 #include <opencv2/opencv.hpp>
 
@@ -41,20 +43,10 @@ void Image::computeBoundingBoxFromOpenGLImage() {
     };
 
     const auto rowHasRedPixel = [&](int y) {
-        for (int x = 0; x < width; x++) {
-            if (isRedPixel(x, y)) {
-                return true;
-            }
-        }
-        return false;
+        return std::ranges::any_of(std::views::iota(0, width), [&](int x) { return isRedPixel(x, y); });
     };
     const auto columnHasRedPixel = [&](int x) {
-        for (int y = 0; y < height; y++) {
-            if (isRedPixel(x, y)) {
-                return true;
-            }
-        }
-        return false;
+        return std::ranges::any_of(std::views::iota(0, height), [&](int y) { return isRedPixel(x, y); });
     };
 
     for (int y = 0; y < height; y++) {
