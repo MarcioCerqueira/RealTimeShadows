@@ -1,6 +1,7 @@
 #include "Apps/HardShadowRenderer.h"
 
-#include <iostream>
+#include <print>
+#include <type_traits>
 #include <utility>
 #include "Viewers/shader.h"
 #ifdef RTS_HAS_CUDA
@@ -9,7 +10,7 @@
 
 namespace {
 
-enum HardTextureSlot : std::uint8_t {
+enum class HardTextureSlot : std::uint8_t {
     SHADOW_MAP_DEPTH = 0,
     SHADOW_MAP_COLOR = 1,
     FILTER_X_MAP_DEPTH = 2,
@@ -25,13 +26,19 @@ enum HardTextureSlot : std::uint8_t {
     POSITION_MAP_COLOR = 12
 };
 
-enum HardFramebufferSlot : std::uint8_t {
+enum class HardFramebufferSlot : std::uint8_t {
     SHADOW_FRAMEBUFFER = 0,
     FILTER_X_FRAMEBUFFER = 1,
     FILTER_Y_FRAMEBUFFER = 2,
     GBUFFER_FRAMEBUFFER = 3,
     HARD_SHADOW_FRAMEBUFFER = 4
 };
+
+template <typename Enum>
+    requires std::is_scoped_enum_v<Enum>
+constexpr size_t slotIndex(Enum slot) noexcept {
+    return static_cast<size_t>(std::to_underlying(slot));
+}
 
 } // namespace
 
@@ -47,72 +54,89 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
     gaussianFilter->buildGaussianKernel(7);
 
     const float *nullFloat = nullptr;
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[SHADOW_MAP_COLOR], shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[FILTER_X_MAP_COLOR], ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[FILTER_Y_MAP_COLOR], ctx.windowWidth, ctx.windowHeight);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[VERTEX_MAP_COLOR], ctx.windowWidth, ctx.windowHeight,
-                                      GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[NORMAL_MAP_COLOR], ctx.windowWidth, ctx.windowHeight,
-                                      GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[TEXTURE_MAP_COLOR], ctx.windowWidth, ctx.windowHeight,
-                                      GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[HARD_SHADOW_COLOR], ctx.windowWidth, ctx.windowHeight,
-                                      GL_NEAREST);
-    ctx.textureViewer.loadRGBATexture(nullFloat, textures[POSITION_MAP_COLOR], ctx.windowWidth, ctx.windowHeight,
-                                      GL_NEAREST);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::SHADOW_MAP_COLOR)], shadowMapWidth,
+                                      shadowMapHeight);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::FILTER_X_MAP_COLOR)],
+                                      ctx.windowWidth, ctx.windowHeight);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::FILTER_Y_MAP_COLOR)],
+                                      ctx.windowWidth, ctx.windowHeight);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::VERTEX_MAP_COLOR)],
+                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::NORMAL_MAP_COLOR)],
+                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::TEXTURE_MAP_COLOR)],
+                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::HARD_SHADOW_COLOR)],
+                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
+    ctx.textureViewer.loadRGBATexture(nullFloat, textures[slotIndex(HardTextureSlot::POSITION_MAP_COLOR)],
+                                      ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
 
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[SHADOW_MAP_DEPTH], shadowMapWidth, shadowMapHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[FILTER_X_MAP_DEPTH], ctx.windowWidth,
-                                                ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[FILTER_Y_MAP_DEPTH], ctx.windowWidth,
-                                                ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[GBUFFER_MAP_DEPTH], ctx.windowWidth,
-                                                ctx.windowHeight);
-    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[HARD_SHADOW_DEPTH], ctx.windowWidth,
-                                                ctx.windowHeight);
+    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(HardTextureSlot::SHADOW_MAP_DEPTH)],
+                                                shadowMapWidth, shadowMapHeight);
+    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(HardTextureSlot::FILTER_X_MAP_DEPTH)],
+                                                ctx.windowWidth, ctx.windowHeight);
+    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(HardTextureSlot::FILTER_Y_MAP_DEPTH)],
+                                                ctx.windowWidth, ctx.windowHeight);
+    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(HardTextureSlot::GBUFFER_MAP_DEPTH)],
+                                                ctx.windowWidth, ctx.windowHeight);
+    ctx.textureViewer.loadDepthComponentTexture(nullFloat, textures[slotIndex(HardTextureSlot::HARD_SHADOW_DEPTH)],
+                                                ctx.windowWidth, ctx.windowHeight);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[SHADOW_FRAMEBUFFER]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[SHADOW_MAP_DEPTH], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[SHADOW_MAP_COLOR], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::SHADOW_FRAMEBUFFER)]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::SHADOW_MAP_DEPTH)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::SHADOW_MAP_COLOR)], 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        std::cout << "FBO OK\n";
+        std::println("FBO OK");
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[FILTER_X_FRAMEBUFFER]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[FILTER_X_MAP_DEPTH], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[FILTER_X_MAP_COLOR], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::FILTER_X_FRAMEBUFFER)]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::FILTER_X_MAP_DEPTH)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::FILTER_X_MAP_COLOR)], 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        std::cout << "FBO OK\n";
+        std::println("FBO OK");
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[FILTER_Y_FRAMEBUFFER]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[FILTER_Y_MAP_DEPTH], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[FILTER_Y_MAP_COLOR], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::FILTER_Y_FRAMEBUFFER)]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::FILTER_Y_MAP_DEPTH)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::FILTER_Y_MAP_COLOR)], 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        std::cout << "FBO OK\n";
+        std::println("FBO OK");
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[GBUFFER_FRAMEBUFFER]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[GBUFFER_MAP_DEPTH], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[VERTEX_MAP_COLOR], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, textures[NORMAL_MAP_COLOR], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, textures[TEXTURE_MAP_COLOR], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::GBUFFER_FRAMEBUFFER)]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::GBUFFER_MAP_DEPTH)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::VERTEX_MAP_COLOR)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::NORMAL_MAP_COLOR)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::TEXTURE_MAP_COLOR)], 0);
     constexpr auto gBufferAttachments =
         std::to_array<GLenum>({GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2});
     glDrawBuffers(static_cast<GLsizei>(gBufferAttachments.size()), gBufferAttachments.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[HARD_SHADOW_FRAMEBUFFER]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[HARD_SHADOW_DEPTH], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[HARD_SHADOW_COLOR], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, textures[POSITION_MAP_COLOR], 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::HARD_SHADOW_DEPTH)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::HARD_SHADOW_COLOR)], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
+                           textures[slotIndex(HardTextureSlot::POSITION_MAP_COLOR)], 0);
     constexpr auto shadowBufferAttachments = std::to_array<GLenum>({GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1});
     glDrawBuffers(static_cast<GLsizei>(shadowBufferAttachments.size()), shadowBufferAttachments.data());
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        std::cout << "FBO OK\n";
+        std::println("FBO OK");
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -138,8 +162,10 @@ void HardShadowRenderer::ensureCudaInitialized(AppContext &ctx) {
     }
 
     ctx.ensureCudaPbaInitialized();
-    cudaGraphicsGLRegisterImage(&cudaResources[0], textures[HARD_SHADOW_COLOR], GL_TEXTURE_2D, 0);
-    cudaGraphicsGLRegisterImage(&cudaResources[1], textures[POSITION_MAP_COLOR], GL_TEXTURE_2D, 0);
+    cudaGraphicsGLRegisterImage(&cudaResources[0], textures[slotIndex(HardTextureSlot::HARD_SHADOW_COLOR)],
+                                GL_TEXTURE_2D, 0);
+    cudaGraphicsGLRegisterImage(&cudaResources[1], textures[slotIndex(HardTextureSlot::POSITION_MAP_COLOR)],
+                                GL_TEXTURE_2D, 0);
     cudaMalloc(reinterpret_cast<void **>(&gpuNormalizedEDTImage),
                static_cast<size_t>(ctx.windowWidth) * static_cast<size_t>(ctx.windowHeight) * 4 * sizeof(float));
     cudaInitialized = true;
@@ -288,16 +314,16 @@ void HardShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, GLuint shader)
 
     ShadowParams &params = ctx.shadowParams;
     if (params.useHardShadowMap) {
-        params.hardShadowMap = textures[HARD_SHADOW_COLOR];
+        params.hardShadowMap = textures[slotIndex(HardTextureSlot::HARD_SHADOW_COLOR)];
     }
     if (params.VSM || params.ESM || params.EVSM || params.MSM) {
-        params.shadowMap = textures[FILTER_Y_MAP_COLOR];
+        params.shadowMap = textures[slotIndex(HardTextureSlot::FILTER_Y_MAP_COLOR)];
     } else {
-        params.shadowMap = textures[SHADOW_MAP_DEPTH];
+        params.shadowMap = textures[slotIndex(HardTextureSlot::SHADOW_MAP_DEPTH)];
     }
-    params.vertexMap = textures[VERTEX_MAP_COLOR];
-    params.normalMap = textures[NORMAL_MAP_COLOR];
-    params.colorMap = textures[TEXTURE_MAP_COLOR];
+    params.vertexMap = textures[slotIndex(HardTextureSlot::VERTEX_MAP_COLOR)];
+    params.normalMap = textures[slotIndex(HardTextureSlot::NORMAL_MAP_COLOR)];
+    params.colorMap = textures[slotIndex(HardTextureSlot::TEXTURE_MAP_COLOR)];
     params.kernelOrder = gaussianFilter->getOrder();
     params.lightMVP = lightMVP;
     params.lightMV = lightMV;
@@ -324,7 +350,7 @@ void HardShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, GLuint shader)
 
 void HardShadowRenderer::renderShadowMap(AppContext &ctx) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[SHADOW_FRAMEBUFFER]);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::SHADOW_FRAMEBUFFER)]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     displaySceneFromLightPOV(ctx);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -332,7 +358,7 @@ void HardShadowRenderer::renderShadowMap(AppContext &ctx) {
 
 void HardShadowRenderer::renderGBuffer(AppContext &ctx) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[GBUFFER_FRAMEBUFFER]);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::GBUFFER_FRAMEBUFFER)]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     displaySceneFromCameraPOV(ctx, ctx.commonGBufferShader);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -346,28 +372,30 @@ void HardShadowRenderer::filterShadowMap(AppContext &ctx) {
         ctx.textureViewer.setShaderProg(logGaussianFilterShader);
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[FILTER_X_FRAMEBUFFER]);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::FILTER_X_FRAMEBUFFER)]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.textureViewer.configureSeparableFilter(gaussianFilter->getKernel(), true, false);
-    ctx.textureViewer.drawTextureOnShader(textures[SHADOW_MAP_COLOR], ctx.windowWidth, ctx.windowHeight, true);
+    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(HardTextureSlot::SHADOW_MAP_COLOR)], ctx.windowWidth,
+                                          ctx.windowHeight, true);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[FILTER_Y_FRAMEBUFFER]);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::FILTER_Y_FRAMEBUFFER)]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.textureViewer.configureSeparableFilter(gaussianFilter->getKernel(), false, true);
-    ctx.textureViewer.drawTextureOnShader(textures[FILTER_X_MAP_COLOR], ctx.windowWidth, ctx.windowHeight, true);
+    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(HardTextureSlot::FILTER_X_MAP_COLOR)], ctx.windowWidth,
+                                          ctx.windowHeight, true);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    glBindTexture(GL_TEXTURE_2D, textures[FILTER_Y_MAP_COLOR]);
+    glBindTexture(GL_TEXTURE_2D, textures[slotIndex(HardTextureSlot::FILTER_Y_MAP_COLOR)]);
     glGenerateMipmap(GL_TEXTURE_2D);
 }
 
 void HardShadowRenderer::computeHardShadows(AppContext &ctx) {
     const ShadowParams &params = ctx.shadowParams;
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[HARD_SHADOW_FRAMEBUFFER]);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (params.SMSR || params.RPCFPlusSMSR || params.EDTSM) {
         if (params.conservative) {
@@ -399,24 +427,26 @@ void HardShadowRenderer::filterHardShadowsUsingEDT(AppContext &ctx) {
     // Remove skeleton artifacts using screen-space Gaussian blur
     ctx.textureViewer.setShaderProg(meanFilterShader);
     ctx.geometryViewer.setShaderProg(meanFilterShader);
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[FILTER_X_FRAMEBUFFER]);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::FILTER_X_FRAMEBUFFER)]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.textureViewer.configureSeparableFilter(gaussianFilter->getOrder(), true, false, params.shadowIntensity);
     ctx.geometryViewer.configurePhong(lightEye, ctx.cameraEye);
     ctx.geometryViewer.configureGBuffer(params);
     ctx.geometryViewer.configureLinearization();
-    ctx.textureViewer.drawTextureOnShader(textures[HARD_SHADOW_COLOR], ctx.windowWidth, ctx.windowHeight, true);
+    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(HardTextureSlot::HARD_SHADOW_COLOR)], ctx.windowWidth,
+                                          ctx.windowHeight, true);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[HARD_SHADOW_FRAMEBUFFER]);
+    glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[slotIndex(HardFramebufferSlot::HARD_SHADOW_FRAMEBUFFER)]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.textureViewer.configureSeparableFilter(gaussianFilter->getOrder(), false, true, params.shadowIntensity);
     ctx.geometryViewer.configurePhong(lightEye, ctx.cameraEye);
     ctx.geometryViewer.configureGBuffer(params);
     ctx.geometryViewer.configureLinearization();
-    ctx.textureViewer.drawTextureOnShader(textures[FILTER_X_MAP_COLOR], ctx.windowWidth, ctx.windowHeight, true);
+    ctx.textureViewer.drawTextureOnShader(textures[slotIndex(HardTextureSlot::FILTER_X_MAP_COLOR)], ctx.windowWidth,
+                                          ctx.windowHeight, true);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 #endif

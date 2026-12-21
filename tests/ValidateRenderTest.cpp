@@ -9,12 +9,11 @@
 #include <format>
 #include <fstream>
 #include <functional>
-#include <iostream>
-#include <iterator>
 #include <map>
 #include <optional>
+#include <print>
+#include <ranges>
 #include <span>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -72,10 +71,12 @@ std::string quoteWindowsArg(std::string_view arg) {
 #endif
 
 void printUsage(const char *progName) {
-    std::cerr << "Usage: " << progName << " <app_executable> <scene_config> <output_image_path>"
-              << " [--technique <name>] [--frames <N>] [--width <W>] [--height <H>] [--offscreen]"
-              << " [--max-frame-ms <ms>] [--perf-scale <scale>]"
-              << " [--test-name <name>] [--metrics-file <path>]\n";
+    std::println(stderr,
+                 "Usage: {} <app_executable> <scene_config> <output_image_path>"
+                 " [--technique <name>] [--frames <N>] [--width <W>] [--height <H>] [--offscreen]"
+                 " [--max-frame-ms <ms>] [--perf-scale <scale>]"
+                 " [--test-name <name>] [--metrics-file <path>]",
+                 progName);
 }
 
 std::optional<double> parseDoubleArg(const char *value) {
@@ -114,7 +115,7 @@ bool parseArgs(std::span<char *const> args, TestOptions &opts) {
             const char *rawValue = args[++i];
             const auto parsed = parseFn(rawValue);
             if (!parsed || *parsed < minValue) {
-                std::cerr << std::format("FAIL: Invalid {} value: {}\n", flag, rawValue);
+                std::println(stderr, "FAIL: Invalid {} value: {}", flag, rawValue);
                 return false;
             }
             target = *parsed;
@@ -152,7 +153,7 @@ bool parseArgs(std::span<char *const> args, TestOptions &opts) {
         } else if (arg == "--metrics-file" && i + 1 < args.size()) {
             opts.metricsFile = args[++i];
         } else {
-            std::cerr << std::format("FAIL: Unknown or incomplete option: {}\n", arg);
+            std::println(stderr, "FAIL: Unknown or incomplete option: {}", arg);
             printUsage(args[0]);
             return false;
         }
@@ -193,12 +194,12 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
     HANDLE readPipe = nullptr;
     HANDLE writePipe = nullptr;
     if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) {
-        std::cerr << "FAIL: CreatePipe failed with error " << GetLastError() << "\n";
+        std::println(stderr, "FAIL: CreatePipe failed with error {}", GetLastError());
         return -1;
     }
 
     if (!SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0)) {
-        std::cerr << "FAIL: SetHandleInformation failed with error " << GetLastError() << "\n";
+        std::println(stderr, "FAIL: SetHandleInformation failed with error {}", GetLastError());
         CloseHandle(readPipe);
         CloseHandle(writePipe);
         return -1;
@@ -214,11 +215,11 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
 
-    std::vector<char> mutableCmd(std::cbegin(cmdLine), std::cend(cmdLine));
+    auto mutableCmd = cmdLine | std::ranges::to<std::vector<char>>();
     mutableCmd.push_back('\0');
 
     if (!CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
-        std::cerr << "FAIL: CreateProcessA failed with error " << GetLastError() << " for command: " << cmdLine << "\n";
+        std::println(stderr, "FAIL: CreateProcessA failed with error {} for command: {}", GetLastError(), cmdLine);
         CloseHandle(readPipe);
         CloseHandle(writePipe);
         return -1;
@@ -238,7 +239,7 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
 
     DWORD exitCode = 1;
     if (!GetExitCodeProcess(pi.hProcess, &exitCode)) {
-        std::cerr << "FAIL: GetExitCodeProcess failed with error " << GetLastError() << "\n";
+        std::println(stderr, "FAIL: GetExitCodeProcess failed with error {}", GetLastError());
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         return -1;
@@ -250,13 +251,13 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
 #else
     int fds[2];
     if (pipe(fds) != 0) {
-        std::cerr << "FAIL: pipe() failed\n";
+        std::println(stderr, "FAIL: pipe() failed");
         return -1;
     }
 
     pid_t pid = fork();
     if (pid < 0) {
-        std::cerr << "FAIL: fork() failed\n";
+        std::println(stderr, "FAIL: fork() failed");
         close(fds[0]);
         close(fds[1]);
         return -1;
@@ -310,7 +311,7 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
 
     int status = 0;
     if (waitpid(pid, &status, 0) < 0) {
-        std::cerr << "FAIL: waitpid() failed\n";
+        std::println(stderr, "FAIL: waitpid() failed");
         return -1;
     }
 
@@ -321,15 +322,15 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
 #endif
 }
 
-std::optional<PerfMetrics> parsePerfMetrics(const std::string &output) {
+std::optional<PerfMetrics> parsePerfMetrics(std::string_view output) {
     std::optional<PerfMetrics> result;
-    std::istringstream iss(output);
-    std::string line;
-    while (std::getline(iss, line)) {
+    for (const auto lineRange : output | std::views::split('\n')) {
+        const std::string_view line(lineRange);
         if (line.starts_with("PERF:")) {
+            const std::string lineStr(line);
             PerfMetrics metrics;
             if (const int parsed = std::sscanf(
-                    line.c_str(),
+                    lineStr.c_str(),
                     "PERF: frames=%d medianFrameMs=%lf avgFrameMs=%lf minFrameMs=%lf maxFrameMs=%lf fps=%lf",
                     &metrics.frames, &metrics.medianFrameMs, &metrics.avgFrameMs, &metrics.minFrameMs,
                     &metrics.maxFrameMs, &metrics.fps);
@@ -348,30 +349,31 @@ std::string buildUpdatedMetricsCsv(std::string_view existingContent, std::string
         "max_frame_ms,fps,budget_ms,status,output_image";
 
     std::map<std::string, std::string, std::less<>> rows;
-    std::istringstream iss{std::string(existingContent)};
-    std::string line;
-    while (std::getline(iss, line)) {
+    for (const auto lineRange : existingContent | std::views::split('\n')) {
+        std::string_view line(lineRange);
         if (line.ends_with('\r')) {
-            line.pop_back();
+            line.remove_suffix(1uz);
         }
         if (line.empty() || line.starts_with("test_name,")) {
             continue;
         }
         const size_t commaPos = line.find(',');
-        if (commaPos == std::string::npos || commaPos == 0) {
+        if (commaPos == std::string_view::npos || commaPos == 0uz) {
             continue;
         }
-        rows.insert_or_assign(line.substr(0, commaPos), line);
+        rows.insert_or_assign(std::string(line.substr(0uz, commaPos)), std::string(line));
     }
 
     rows.insert_or_assign(std::string(testName), std::string(csvRow));
 
-    std::ostringstream oss;
-    oss << kHeader << "\n";
-    for ([[maybe_unused]] const auto &[name, row] : rows) {
-        oss << row << "\n";
+    std::string result;
+    result.append(kHeader);
+    result.push_back('\n');
+    for (const auto &row : rows | std::views::values) {
+        result.append(row);
+        result.push_back('\n');
     }
-    return oss.str();
+    return result;
 }
 
 bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view testName, std::string_view csvRow) {
@@ -379,8 +381,8 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
     if (metricsPath.has_parent_path()) {
         std::filesystem::create_directories(metricsPath.parent_path(), ec);
         if (ec) {
-            std::cerr << "FAIL: Could not create metrics directory \"" << metricsPath.parent_path().string()
-                      << "\": " << ec.message() << "\n";
+            std::println(stderr, "FAIL: Could not create metrics directory \"{}\": {}",
+                         metricsPath.parent_path().string(), ec.message());
             return false;
         }
     }
@@ -390,16 +392,16 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
         CreateFileA(metricsPath.string().c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                     nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (fileHandle == INVALID_HANDLE_VALUE) {
-        std::cerr << "FAIL: Could not open metrics file \"" << metricsPath.string() << "\" (error " << GetLastError()
-                  << ")\n";
+        std::println(stderr, "FAIL: Could not open metrics file \"{}\" (error {})", metricsPath.string(),
+                     GetLastError());
         return false;
     }
 
     OVERLAPPED overlapped;
     ZeroMemory(&overlapped, sizeof(overlapped));
     if (!LockFileEx(fileHandle, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlapped)) {
-        std::cerr << "FAIL: Could not lock metrics file \"" << metricsPath.string() << "\" (error " << GetLastError()
-                  << ")\n";
+        std::println(stderr, "FAIL: Could not lock metrics file \"{}\" (error {})", metricsPath.string(),
+                     GetLastError());
         CloseHandle(fileHandle);
         return false;
     }
@@ -410,8 +412,8 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
     bool readOk = true;
     while (true) {
         if (!ReadFile(fileHandle, buffer.data(), static_cast<DWORD>(buffer.size()), &bytesRead, nullptr)) {
-            std::cerr << "FAIL: Could not read metrics file \"" << metricsPath.string() << "\" (error "
-                      << GetLastError() << ")\n";
+            std::println(stderr, "FAIL: Could not read metrics file \"{}\" (error {})", metricsPath.string(),
+                         GetLastError());
             readOk = false;
             break;
         }
@@ -428,9 +430,9 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
         zeroOffset.QuadPart = 0;
         if (SetFilePointerEx(fileHandle, zeroOffset, nullptr, FILE_BEGIN) && SetEndOfFile(fileHandle)) {
             writeOk = true;
-            size_t totalWritten = 0;
+            size_t totalWritten = 0uz;
             while (totalWritten < updated.size()) {
-                const DWORD chunkSize = static_cast<DWORD>(std::min<size_t>(updated.size() - totalWritten, 65'536));
+                const DWORD chunkSize = static_cast<DWORD>(std::min(updated.size() - totalWritten, 65'536uz));
                 DWORD bytesWritten = 0;
                 if (!WriteFile(fileHandle, updated.data() + totalWritten, chunkSize, &bytesWritten, nullptr) ||
                     bytesWritten == 0) {
@@ -444,8 +446,8 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
             }
         }
         if (!writeOk) {
-            std::cerr << "FAIL: Could not write metrics file \"" << metricsPath.string() << "\" (error "
-                      << GetLastError() << ")\n";
+            std::println(stderr, "FAIL: Could not write metrics file \"{}\" (error {})", metricsPath.string(),
+                         GetLastError());
         }
     }
 
@@ -455,11 +457,11 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
 #else
     int fd = open(metricsPath.c_str(), O_RDWR | O_CREAT, 0644);
     if (fd < 0) {
-        std::cerr << "FAIL: Could not open metrics file \"" << metricsPath.string() << "\"\n";
+        std::println(stderr, "FAIL: Could not open metrics file \"{}\"", metricsPath.string());
         return false;
     }
     if (flock(fd, LOCK_EX) != 0) {
-        std::cerr << "FAIL: Could not lock metrics file \"" << metricsPath.string() << "\"\n";
+        std::println(stderr, "FAIL: Could not lock metrics file \"{}\"", metricsPath.string());
         close(fd);
         return false;
     }
@@ -472,7 +474,7 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
         existing.append(buffer.data(), static_cast<size_t>(bytesRead));
     }
     if (bytesRead < 0) {
-        std::cerr << "FAIL: Could not read metrics file \"" << metricsPath.string() << "\"\n";
+        std::println(stderr, "FAIL: Could not read metrics file \"{}\"", metricsPath.string());
         readOk = false;
     }
 
@@ -481,7 +483,7 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
         const std::string updated = buildUpdatedMetricsCsv(existing, testName, csvRow);
         if (lseek(fd, 0, SEEK_SET) == 0 && ftruncate(fd, 0) == 0) {
             writeOk = true;
-            size_t totalWritten = 0;
+            size_t totalWritten = 0uz;
             while (totalWritten < updated.size()) {
                 ssize_t written = write(fd, updated.data() + totalWritten, updated.size() - totalWritten);
                 if (written <= 0) {
@@ -495,7 +497,7 @@ bool upsertMetricsRow(const std::filesystem::path &metricsPath, std::string_view
             }
         }
         if (!writeOk) {
-            std::cerr << "FAIL: Could not write metrics file \"" << metricsPath.string() << "\"\n";
+            std::println(stderr, "FAIL: Could not write metrics file \"{}\"", metricsPath.string());
         }
     }
 
@@ -518,8 +520,8 @@ int main(int argc, char **argv) {
         if (opts.outputPath.has_parent_path()) {
             std::filesystem::create_directories(opts.outputPath.parent_path(), ec);
             if (ec) {
-                std::cerr << "FAIL: Could not create output directory \"" << opts.outputPath.parent_path().string()
-                          << "\": " << ec.message() << "\n";
+                std::println(stderr, "FAIL: Could not create output directory \"{}\": {}",
+                             opts.outputPath.parent_path().string(), ec.message());
                 return 1;
             }
         }
@@ -527,8 +529,8 @@ int main(int argc, char **argv) {
         if (std::filesystem::exists(opts.outputPath, ec)) {
             std::filesystem::remove(opts.outputPath, ec);
             if (ec) {
-                std::cerr << "FAIL: Could not remove stale output file \"" << opts.outputPath.string()
-                          << "\": " << ec.message() << "\n";
+                std::println(stderr, "FAIL: Could not remove stale output file \"{}\": {}", opts.outputPath.string(),
+                             ec.message());
                 return 1;
             }
         }
@@ -536,43 +538,42 @@ int main(int argc, char **argv) {
         std::string capturedOutput;
         const int exitCode = runProcess(opts, capturedOutput);
         if (!capturedOutput.empty()) {
-            std::cout << capturedOutput;
+            std::print("{}", capturedOutput);
             if (!capturedOutput.ends_with('\n')) {
-                std::cout << "\n";
+                std::println("");
             }
         }
         if (exitCode != 0) {
-            std::cerr << "FAIL: Application exited with code " << exitCode << "\n";
+            std::println(stderr, "FAIL: Application exited with code {}", exitCode);
             return 1;
         }
 
         if (!std::filesystem::exists(opts.outputPath, ec) || ec) {
-            std::cerr << "FAIL: Output image was not created at \"" << opts.outputPath.string() << "\"\n";
+            std::println(stderr, "FAIL: Output image was not created at \"{}\"", opts.outputPath.string());
             return 1;
         }
 
         const auto fileSize = std::filesystem::file_size(opts.outputPath, ec);
         if (ec || fileSize == 0) {
-            std::cerr << "FAIL: Output image is empty at \"" << opts.outputPath.string() << "\"\n";
+            std::println(stderr, "FAIL: Output image is empty at \"{}\"", opts.outputPath.string());
             return 1;
         }
 
         cv::Mat img = cv::imread(opts.outputPath.string(), cv::IMREAD_COLOR);
         if (img.empty()) {
-            std::cerr << "FAIL: OpenCV failed to decode \"" << opts.outputPath.string() << "\"\n";
+            std::println(stderr, "FAIL: OpenCV failed to decode \"{}\"", opts.outputPath.string());
             return 1;
         }
 
         if (opts.expectedWidth > 0 && opts.expectedHeight > 0) {
             if (img.cols != opts.expectedWidth || img.rows != opts.expectedHeight || img.channels() != 3) {
-                std::cerr << "FAIL: Unexpected image dimensions/channels: got " << img.cols << "x" << img.rows << "x"
-                          << img.channels() << ", expected " << opts.expectedWidth << "x" << opts.expectedHeight
-                          << "x3\n";
+                std::println(stderr, "FAIL: Unexpected image dimensions/channels: got {}x{}x{}, expected {}x{}x3",
+                             img.cols, img.rows, img.channels(), opts.expectedWidth, opts.expectedHeight);
                 return 1;
             }
         } else if (img.cols < 640 || img.rows < 480 || img.channels() != 3) {
-            std::cerr << "FAIL: Unexpected image dimensions/channels: " << img.cols << "x" << img.rows << "x"
-                      << img.channels() << "\n";
+            std::println(stderr, "FAIL: Unexpected image dimensions/channels: {}x{}x{}", img.cols, img.rows,
+                         img.channels());
             return 1;
         }
 
@@ -614,43 +615,47 @@ int main(int argc, char **argv) {
         const double darkRatio = static_cast<double>(darkPixels) / static_cast<double>(totalPixels);
         const double litRatio = static_cast<double>(litPixels) / static_cast<double>(totalPixels);
 
-        std::cout << "Output: " << opts.outputPath.string() << " (" << img.cols << "x" << img.rows << ", " << fileSize
-                  << " bytes)"
-                  << " | mean=" << meanVal << " stddev=" << stddevVal << " min=" << minVal << " max=" << maxVal
-                  << " darkRatio=" << (darkRatio * 100.0) << "%"
-                  << " litRatio=" << (litRatio * 100.0) << "%\n";
+        std::println("Output: {} ({}x{}, {} bytes) | mean={} stddev={} min={} max={} darkRatio={}% litRatio={}%",
+                     opts.outputPath.string(), img.cols, img.rows, fileSize, meanVal, stddevVal, minVal, maxVal,
+                     darkRatio * 100.0, litRatio * 100.0);
 
         if (stddevVal < 5.0) {
-            std::cerr << "FAIL: Rendered frame appears flat/blank (stddev < 5.0)\n";
+            std::println(stderr, "FAIL: Rendered frame appears flat/blank (stddev < 5.0)");
             return 1;
         }
 
         if ((maxVal - minVal) < 30.0) {
-            std::cerr << "FAIL: Insufficient dynamic range between lit and shadowed regions (max - min < 30.0)\n";
+            std::println(stderr,
+                         "FAIL: Insufficient dynamic range between lit and shadowed regions (max - min < 30.0)");
             return 1;
         }
 
         if (meanVal <= 5.0 || meanVal >= 250.0) {
-            std::cerr << "FAIL: Frame mean intensity is out of range (all-black or all-white)\n";
+            std::println(stderr, "FAIL: Frame mean intensity is out of range (all-black or all-white)");
             return 1;
         }
 
         if (darkRatio < 0.005 || litRatio < 0.005) {
-            std::cerr << "FAIL: Insufficient contrast distribution (dark and lit regions must each be >= 0.5%)\n";
+            std::println(stderr,
+                         "FAIL: Insufficient contrast distribution (dark and lit regions must each be >= 0.5%)");
             return 1;
         }
 
-        std::cout << "PASS: Valid non-blank shadow render confirmed.\n";
+        std::println("PASS: Valid non-blank shadow render confirmed.");
 
         const std::optional<PerfMetrics> perf = parsePerfMetrics(capturedOutput);
-        const bool checkPerf = opts.maxFrameMs.has_value() && opts.perfScale > 0.0;
-        const double effectiveBudgetMs = checkPerf ? (*opts.maxFrameMs * opts.perfScale) : 0.0;
-        const bool perfPassed = !checkPerf || (perf.has_value() && perf->medianFrameMs <= effectiveBudgetMs);
+        const std::optional<double> effectiveBudgetMs =
+            opts.maxFrameMs.and_then([&](double maxMs) -> std::optional<double> {
+                return opts.perfScale > 0.0 ? std::optional<double>{maxMs * opts.perfScale} : std::nullopt;
+            });
+        const bool checkPerf = effectiveBudgetMs.has_value();
+        const bool perfPassed = !checkPerf || (perf.has_value() && perf->medianFrameMs <= *effectiveBudgetMs);
 
         if (!opts.metricsFile.empty() && perf) {
             const std::string effectiveTestName =
                 !opts.testName.empty() ? opts.testName : opts.outputPath.stem().string();
-            const std::string budgetStr = checkPerf ? std::format("{:.3f}", effectiveBudgetMs) : "disabled";
+            const std::string budgetStr =
+                effectiveBudgetMs.transform([](double ms) { return std::format("{:.3f}", ms); }).value_or("disabled");
             const std::string row =
                 std::format("{},{},{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.2f},{},{},{}", effectiveTestName,
                             opts.technique, img.cols, img.rows, perf->frames, perf->medianFrameMs, perf->avgFrameMs,
@@ -660,28 +665,27 @@ int main(int argc, char **argv) {
             if (!upsertMetricsRow(opts.metricsFile, effectiveTestName, row)) {
                 return 1;
             }
-            std::cout << "Metrics written to " << opts.metricsFile.string() << "\n";
+            std::println("Metrics written to {}", opts.metricsFile.string());
         }
 
         if (checkPerf) {
             if (!perf) {
-                std::cerr << "FAIL: Missing PERF timing metrics in application output.\n";
+                std::println(stderr, "FAIL: Missing PERF timing metrics in application output.");
                 return 1;
             }
-            std::cout << "Perf: medianFrameMs=" << perf->medianFrameMs << " avgFrameMs=" << perf->avgFrameMs
-                      << " minFrameMs=" << perf->minFrameMs << " maxFrameMs=" << perf->maxFrameMs
-                      << " fps=" << perf->fps << " (budget <= " << effectiveBudgetMs << " ms)\n";
+            std::println("Perf: medianFrameMs={} avgFrameMs={} minFrameMs={} maxFrameMs={} fps={} (budget <= {} ms)",
+                         perf->medianFrameMs, perf->avgFrameMs, perf->minFrameMs, perf->maxFrameMs, perf->fps,
+                         *effectiveBudgetMs);
             if (!perfPassed) {
-                std::cerr << "FAIL: Performance regression detected (medianFrameMs " << perf->medianFrameMs
-                          << " ms > budget " << effectiveBudgetMs << " ms).\n";
+                std::println(stderr, "FAIL: Performance regression detected (medianFrameMs {} ms > budget {} ms).",
+                             perf->medianFrameMs, *effectiveBudgetMs);
                 return 1;
             }
-            std::cout << "PASS: Performance within budget (" << perf->medianFrameMs << " ms <= " << effectiveBudgetMs
-                      << " ms).\n";
+            std::println("PASS: Performance within budget ({} ms <= {} ms).", perf->medianFrameMs, *effectiveBudgetMs);
         } else if (perf) {
-            std::cout << "Perf: medianFrameMs=" << perf->medianFrameMs << " avgFrameMs=" << perf->avgFrameMs
-                      << " minFrameMs=" << perf->minFrameMs << " maxFrameMs=" << perf->maxFrameMs
-                      << " fps=" << perf->fps << " (budget check disabled)\n";
+            std::println("Perf: medianFrameMs={} avgFrameMs={} minFrameMs={} maxFrameMs={} fps={} (budget check "
+                         "disabled)",
+                         perf->medianFrameMs, perf->avgFrameMs, perf->minFrameMs, perf->maxFrameMs, perf->fps);
         }
 
         return 0;

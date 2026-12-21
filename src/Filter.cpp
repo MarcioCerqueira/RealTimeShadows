@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <ranges>
 #include <vector>
 
 void Filter::buildGaussianKernel(int order) {
@@ -13,23 +14,17 @@ void Filter::buildGaussianKernel(int order) {
 
     this->order = order;
     kernel.resize(static_cast<size_t>(order));
-    std::vector<int> gaussianWeights(static_cast<size_t>(order));
     const float norm = std::pow(2.0f, static_cast<float>(order - 1));
     int coef = 1;
 
-    // first, we compute the gaussian kernel weights based on the Pascal's triangle
-    for (int j = 0; j < order; j++) {
+    // compute normalized Gaussian kernel weights based on Pascal's triangle
+    for (auto [j, weight] : std::views::enumerate(kernel)) {
         if (j == 0) {
             coef = 1;
         } else {
-            coef = coef * (order - 1 - j + 1) / j;
+            coef = coef * (order - static_cast<int>(j)) / static_cast<int>(j);
         }
-        gaussianWeights[static_cast<size_t>(j)] = coef;
-    }
-
-    // next, we normalize them based on the kernel size
-    for (int k = 0; k < order; k++) {
-        kernel[static_cast<size_t>(k)] = static_cast<float>(gaussianWeights[static_cast<size_t>(k)]) / norm;
+        weight = static_cast<float>(coef) / norm;
     }
 }
 

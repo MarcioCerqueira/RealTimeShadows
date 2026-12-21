@@ -1,6 +1,8 @@
 #include "Image.h"
 
 #include <algorithm>
+#include <format>
+#include <mdspan>
 #include <ranges>
 #include <stdexcept>
 #include <opencv2/opencv.hpp>
@@ -12,7 +14,7 @@ Image::Image(int width, int height, int channels)
 Image::Image(const std::filesystem::path &filename) {
     cv::Mat img = cv::imread(filename.string(), cv::IMREAD_COLOR);
     if (img.empty()) {
-        throw std::runtime_error("Failed to load image: " + filename.string());
+        throw std::runtime_error(std::format("Failed to load image: {}", filename.string()));
     }
 
 #if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3
@@ -35,42 +37,33 @@ void Image::computeBoundingBoxFromOpenGLImage() {
         return;
     }
 
-    auto isRedPixel = [this](int x, int y) {
-        const int row = height - 1 - y;
-        const size_t base = (static_cast<size_t>(row) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 3;
-        return static_cast<int>(data[base + 0]) == 255 && static_cast<int>(data[base + 1]) == 0 &&
-               static_cast<int>(data[base + 2]) == 0;
+    const std::mdspan<const unsigned char, std::dextents<size_t, 3>> pixels(data.data(), static_cast<size_t>(height),
+                                                                            static_cast<size_t>(width), 3uz);
+    auto isRedPixel = [this, pixels](int x, int y) {
+        const auto row = static_cast<size_t>(height - 1 - y);
+        const auto col = static_cast<size_t>(x);
+        return pixels[row, col, 0uz] == 255 && pixels[row, col, 1uz] == 0 && pixels[row, col, 2uz] == 0;
     };
 
+    const auto rows = std::views::iota(0, height);
+    const auto cols = std::views::iota(0, width);
     const auto rowHasRedPixel = [&](int y) {
-        return std::ranges::any_of(std::views::iota(0, width), [&](int x) { return isRedPixel(x, y); });
+        return std::ranges::any_of(cols, [&](int x) { return isRedPixel(x, y); });
     };
     const auto columnHasRedPixel = [&](int x) {
-        return std::ranges::any_of(std::views::iota(0, height), [&](int y) { return isRedPixel(x, y); });
+        return std::ranges::any_of(rows, [&](int y) { return isRedPixel(x, y); });
     };
 
-    for (int y = 0; y < height; y++) {
-        if (rowHasRedPixel(y)) {
-            ymin = y;
-            break;
-        }
+    if (const auto it = std::ranges::find_if(rows, rowHasRedPixel); it != rows.end()) {
+        ymin = *it;
     }
-    for (int y = height - 1; y > 0; y--) {
-        if (rowHasRedPixel(y)) {
-            ymax = y;
-            break;
-        }
+    if (const auto found = std::ranges::find_last_if(std::views::iota(1, height), rowHasRedPixel); !found.empty()) {
+        ymax = found.front();
     }
-    for (int x = 0; x < width; x++) {
-        if (columnHasRedPixel(x)) {
-            xmin = x;
-            break;
-        }
+    if (const auto it = std::ranges::find_if(cols, columnHasRedPixel); it != cols.end()) {
+        xmin = *it;
     }
-    for (int x = width - 1; x > 0; x--) {
-        if (columnHasRedPixel(x)) {
-            xmax = x;
-            break;
-        }
+    if (const auto found = std::ranges::find_last_if(std::views::iota(1, width), columnHasRedPixel); !found.empty()) {
+        xmax = found.front();
     }
 }

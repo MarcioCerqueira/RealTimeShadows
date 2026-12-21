@@ -2,10 +2,11 @@
 
 #include <charconv>
 #include <concepts>
+#include <cstdio>
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iostream>
+#include <print>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -26,7 +27,7 @@ void printInfoLog(GLuint handle, std::string_view label, GetIvFn getIv, GetLogFn
     if (infologLength > 0) {
         std::string infoLog(static_cast<size_t>(infologLength), '\0');
         getLog(handle, infologLength, &charsWritten, infoLog.data());
-        std::cout << label << " InfoLog:\n" << infoLog.c_str() << "\n\n";
+        std::println("{} InfoLog:\n{}\n", label, infoLog.c_str());
     }
     printOpenGLError();
 }
@@ -39,7 +40,7 @@ constexpr std::string_view shaderExtension(ShaderType shaderType) noexcept {
     case Fragment:
         return ".frag";
     }
-    return "";
+    std::unreachable();
 }
 
 std::filesystem::path resolveShaderPath(std::string_view fileName, ShaderType shaderType) {
@@ -63,21 +64,23 @@ std::filesystem::path resolveShaderPath(std::string_view fileName, ShaderType sh
     return localCandidate;
 }
 
-std::optional<std::string> readShaderFile(std::string_view fileName, ShaderType shaderType) {
+std::expected<std::string, std::string> readShaderFile(std::string_view fileName, ShaderType shaderType) {
     const std::filesystem::path path = resolveShaderPath(fileName, shaderType);
-    if (std::ifstream file(path); file.is_open()) {
-        std::ostringstream buffer;
-        buffer << file.rdbuf();
-        if (file.bad()) {
-            return std::nullopt;
-        }
-        std::string source = buffer.str();
-        if (source.empty()) {
-            return std::nullopt;
-        }
-        return source;
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        return std::unexpected(std::format("Cannot read shader file {}{}", fileName, shaderExtension(shaderType)));
     }
-    return std::nullopt;
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    if (file.bad()) {
+        return std::unexpected(
+            std::format("Error while reading shader file {}{}", fileName, shaderExtension(shaderType)));
+    }
+    std::string source = buffer.str();
+    if (source.empty()) {
+        return std::unexpected(std::format("Shader file {}{} is empty", fileName, shaderExtension(shaderType)));
+    }
+    return source;
 }
 
 GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shFragment) {
@@ -131,19 +134,12 @@ GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shF
 
 } // namespace
 
-std::optional<ShaderSources> readShaderSource(std::string_view fileName) {
-    auto vertex = readShaderFile(fileName, ShaderType::Vertex);
-    if (!vertex) {
-        std::cerr << "ERROR: Cannot read shader file " << fileName << ".vert\n";
-        return std::nullopt;
-    }
-    auto fragment = readShaderFile(fileName, ShaderType::Fragment);
-    if (!fragment) {
-        std::cerr << "ERROR: Cannot read shader file " << fileName << ".frag\n";
-        return std::nullopt;
-    }
-
-    return ShaderSources{.vertex = std::move(*vertex), .fragment = std::move(*fragment)};
+std::expected<ShaderSources, std::string> readShaderSource(std::string_view fileName) {
+    return readShaderFile(fileName, ShaderType::Vertex).and_then([fileName](std::string vertex) {
+        return readShaderFile(fileName, ShaderType::Fragment).transform([&vertex](std::string fragment) {
+            return ShaderSources{.vertex = std::move(vertex), .fragment = std::move(fragment)};
+        });
+    });
 }
 
 int printOpenGLError(std::source_location location) {
@@ -152,19 +148,18 @@ int printOpenGLError(std::source_location location) {
 
     while (glErr != GL_NO_ERROR) {
         const GLubyte *errStr = gluErrorString(glErr);
-        std::cout << std::format("glError in file {} @ line {}: {}\n", location.file_name(), location.line(),
-                                 errStr != nullptr ? reinterpret_cast<const char *>(errStr) : "unknown error");
+        std::println("glError in file {} @ line {}: {}", location.file_name(), location.line(),
+                     errStr != nullptr ? reinterpret_cast<const char *>(errStr) : "unknown error");
         retCode = 1;
         glErr = glGetError();
     }
     return retCode;
 }
 
-std::optional<GLVersion> getGlVersion() {
+std::expected<GLVersion, std::string> getGlVersion() {
     const auto *verstr = reinterpret_cast<const char *>(glGetString(GL_VERSION));
     if (verstr == nullptr) {
-        std::cerr << "Invalid GL_VERSION format!!!\n";
-        return std::nullopt;
+        return std::unexpected("Invalid GL_VERSION format!!!");
     }
 
     const std::string_view versionView(verstr);
@@ -174,13 +169,11 @@ std::optional<GLVersion> getGlVersion() {
     const auto [majorEnd, majorEc] =
         std::from_chars(versionView.data(), end, version.major); // NOLINT(bugprone-suspicious-stringview-data-usage)
     if (majorEc != std::errc{} || majorEnd == end || *majorEnd != '.') {
-        std::cerr << "Invalid GL_VERSION format!!!\n";
-        return std::nullopt;
+        return std::unexpected("Invalid GL_VERSION format!!!");
     }
 
     if (const auto [minorEnd, minorEc] = std::from_chars(majorEnd + 1, end, version.minor); minorEc != std::errc{}) {
-        std::cerr << "Invalid GL_VERSION format!!!\n";
-        return std::nullopt;
+        return std::unexpected("Invalid GL_VERSION format!!!");
     }
 
     return version;
@@ -191,11 +184,12 @@ GLuint loadShaderProgram(std::string_view shaderName) {
     if (!versionChecked) {
         if (const auto version = getGlVersion(); version) {
             const auto [glMajor, glMinor] = *version;
-            std::cout << std::format("GL_VERSION major={} minor={}\n", glMajor, glMinor);
+            std::println("GL_VERSION major={} minor={}", glMajor, glMinor);
             if (*version < GLVersion{.major = 2, .minor = 0}) {
                 throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
             }
         } else {
+            std::println(stderr, "{}", version.error());
             throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
         }
         versionChecked = true;
@@ -203,6 +197,7 @@ GLuint loadShaderProgram(std::string_view shaderName) {
 
     const auto sources = readShaderSource(shaderName);
     if (!sources) {
+        std::println(stderr, "ERROR: {}", sources.error());
         throw std::runtime_error(std::format("Failed to read shader: {}", shaderName));
     }
 

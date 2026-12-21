@@ -1,8 +1,10 @@
 #include "IO/OBJLoader.h"
 
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstdlib>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <stdexcept>
@@ -76,19 +78,16 @@ std::optional<FaceCorner> parseFaceCorner(const char *&p, const char *end, std::
         if (*p == '/') {
             // v//n
             ++p;
-            if (const auto rawN = parseInt(p, end); rawN) {
-                corner.n = resolveIndex(*rawN, numNormals);
-            }
+            corner.n =
+                parseInt(p, end).transform([&](int rawN) { return resolveIndex(rawN, numNormals); }).value_or(-1);
         } else if (*p != '\0' && std::isspace(static_cast<unsigned char>(*p)) == 0) {
             // v/t or v/t/n
-            if (const auto rawT = parseInt(p, end); rawT) {
-                corner.t = resolveIndex(*rawT, numTexcoords);
-            }
+            corner.t =
+                parseInt(p, end).transform([&](int rawT) { return resolveIndex(rawT, numTexcoords); }).value_or(-1);
             if (*p == '/') {
                 ++p;
-                if (const auto rawN = parseInt(p, end); rawN) {
-                    corner.n = resolveIndex(*rawN, numNormals);
-                }
+                corner.n =
+                    parseInt(p, end).transform([&](int rawN) { return resolveIndex(rawN, numNormals); }).value_or(-1);
             }
         }
     }
@@ -106,7 +105,7 @@ std::optional<FaceCorner> parseFaceCorner(const char *&p, const char *end, std::
 OBJModel loadOBJ(const std::filesystem::path &filename) {
     std::ifstream file(filename);
     if (!file.is_open()) {
-        throw std::runtime_error("loadOBJ() failed: can't open data file \"" + filename.string() + "\".");
+        throw std::runtime_error(std::format("loadOBJ() failed: can't open data file \"{}\".", filename.string()));
     }
 
     OBJModel model;
@@ -131,9 +130,7 @@ OBJModel loadOBJ(const std::filesystem::path &filename) {
                 const auto y = parseFloat(p);
                 const auto z = parseFloat(p);
                 if (x && y && z) {
-                    model.vertices.push_back(*x);
-                    model.vertices.push_back(*y);
-                    model.vertices.push_back(*z);
+                    model.vertices.append_range(std::array{*x, *y, *z});
                 }
             } else if (p[1] == 'n' && std::isspace(static_cast<unsigned char>(p[2])) != 0) {
                 // Vertex normal
@@ -142,9 +139,7 @@ OBJModel loadOBJ(const std::filesystem::path &filename) {
                 const auto ny = parseFloat(p);
                 const auto nz = parseFloat(p);
                 if (nx && ny && nz) {
-                    model.normals.push_back(*nx);
-                    model.normals.push_back(*ny);
-                    model.normals.push_back(*nz);
+                    model.normals.append_range(std::array{*nx, *ny, *nz});
                 }
             } else if (p[1] == 't' && std::isspace(static_cast<unsigned char>(p[2])) != 0) {
                 // Texture coordinate
@@ -152,8 +147,7 @@ OBJModel loadOBJ(const std::filesystem::path &filename) {
                 const auto u = parseFloat(p);
                 const auto v = parseFloat(p);
                 if (u && v) {
-                    model.texcoords.push_back(*u);
-                    model.texcoords.push_back(*v);
+                    model.texcoords.append_range(std::array{*u, *v});
                 }
             }
         } else if (p[0] == 'f' && std::isspace(static_cast<unsigned char>(p[1])) != 0) {

@@ -1,8 +1,7 @@
 #include "Apps/AppContext.h"
 
-#include <algorithm>
-#include <iostream>
-#include <span>
+#include <print>
+#include <ranges>
 #include <utility>
 #include "Viewers/shader.h"
 #ifdef RTS_HAS_CUDA
@@ -25,7 +24,7 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     scene = std::make_unique<Mesh>();
     sceneLoader = std::make_unique<SceneLoader>(configurationFile, *scene);
     sceneLoader->load();
-    std::cout << scene->getNumberOfTriangles() << " triangles" << '\n';
+    std::println("{} triangles", scene->getNumberOfTriangles());
 
     cameraEye = sceneLoader->getCameraPosition();
     cameraAt = sceneLoader->getCameraAt();
@@ -36,11 +35,8 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     textureViewer.loadQuad();
 
     if (scene->textureFromImage()) {
-        const auto &sceneImages = scene->getTextures();
-        const size_t texCount = std::min(sceneImages.size(), sceneTextures.size());
-        for (size_t num = 0; const Image &image : std::span{sceneImages}.first(texCount)) {
-            textureViewer.loadRGBTexture(image.getData(), sceneTextures[num], image.getWidth(), image.getHeight());
-            ++num;
+        for (const auto &[image, texture] : std::views::zip(scene->getTextures(), sceneTextures)) {
+            textureViewer.loadRGBTexture(image.getData(), texture, image.getWidth(), image.getHeight());
         }
     }
 

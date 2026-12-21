@@ -12,8 +12,7 @@ class Image {
 
     void computeBoundingBoxFromOpenGLImage();
 
-    [[nodiscard]] unsigned char *getData() { return data.data(); }
-    [[nodiscard]] const unsigned char *getData() const { return data.data(); }
+    [[nodiscard]] auto *getData(this auto &self) noexcept { return self.data.data(); }
     [[nodiscard]] int getWidth() const { return width; }
     [[nodiscard]] int getHeight() const { return height; }
     [[nodiscard]] int getXMin() const { return xmin; }

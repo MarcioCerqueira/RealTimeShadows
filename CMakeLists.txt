@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.18)
+cmake_minimum_required(VERSION 3.20)
 
 if(POLICY CMP0072)
     cmake_policy(SET CMP0072 NEW)
@@ -96,7 +96,7 @@ add_library(RealTimeShadowsCommon STATIC
 )
 
 set_target_properties(RealTimeShadowsCommon PROPERTIES
-    CXX_STANDARD 20
+    CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )
@@ -126,6 +126,8 @@ if(RTS_HAS_CUDA)
     add_library(RealTimeShadowsEDT STATIC
         src/EDT/pba2DHost.cu
     )
+    # Keep CUDA on C++20 for CUDA Toolkit 12+ and CMake 3.20-3.31 compatibility
+    # (CMake 3.31 caps CMAKE_CUDA_STANDARD_LATEST at 20 for NVIDIA nvcc).
     set_target_properties(RealTimeShadowsEDT PROPERTIES
         CUDA_STANDARD 20
         CUDA_STANDARD_REQUIRED ON
@@ -149,7 +151,7 @@ add_executable(RealTimeShadows
 )
 
 set_target_properties(RealTimeShadows PROPERTIES
-    CXX_STANDARD 20
+    CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

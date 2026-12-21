@@ -1,6 +1,8 @@
 #include "ShadowVolume.h"
 
+#include <algorithm>
 #include <array>
+#include <ranges>
 #include <span>
 
 namespace {
@@ -10,16 +12,14 @@ void writeQuadIndices(std::span<int> indices, int triangle, bool frontFacing) {
     constexpr std::array backOffsets{4, 3, 0, 4, 0, 1, 5, 4, 1, 5, 1, 2, 3, 5, 2, 3, 2, 0};
 
     const auto &offsets = frontFacing ? frontOffsets : backOffsets;
-    const size_t base = static_cast<size_t>(triangle) * offsets.size();
+    const auto dst = indices.subspan(static_cast<size_t>(triangle) * offsets.size(), offsets.size());
     const int vBase = triangle * 6;
-    for (size_t i = 0; i < offsets.size(); i++) {
-        indices[base + i] = vBase + offsets[i];
-    }
+    std::ranges::transform(offsets, dst.begin(), [vBase](int offset) { return vBase + offset; });
 }
 
 glm::vec3 readVec3(std::span<const float> buffer, size_t vertexIndex) {
-    const size_t base = vertexIndex * 3;
-    return glm::vec3(buffer[base + 0], buffer[base + 1], buffer[base + 2]);
+    const size_t base = vertexIndex * 3uz;
+    return glm::vec3(buffer[base + 0uz], buffer[base + 1uz], buffer[base + 2uz]);
 }
 
 } // namespace
@@ -42,33 +42,33 @@ void ShadowVolume::build(const Mesh &scene, const glm::vec3 &lightPosition) {
     const float inf = static_cast<float>(infinity);
 
     for (int triangle = 0; triangle < numTriangles; triangle++) {
-        const size_t triBase = static_cast<size_t>(triangle) * 3;
-        const size_t v0 = static_cast<size_t>(sceneIndices[triBase + 0]);
-        const size_t v1 = static_cast<size_t>(sceneIndices[triBase + 1]);
-        const size_t v2 = static_cast<size_t>(sceneIndices[triBase + 2]);
-        const size_t quadBase = static_cast<size_t>(triangle) * 18;
+        const size_t triBase = static_cast<size_t>(triangle) * 3uz;
+        const size_t v0 = static_cast<size_t>(sceneIndices[triBase + 0uz]);
+        const size_t v1 = static_cast<size_t>(sceneIndices[triBase + 1uz]);
+        const size_t v2 = static_cast<size_t>(sceneIndices[triBase + 2uz]);
+        const size_t quadBase = static_cast<size_t>(triangle) * 18uz;
 
         // define default color for every vertex
-        for (size_t vertex = 0; vertex < 6; vertex++) {
-            quadColors[quadBase + vertex * 3 + 0] = 1.0f;
-            quadColors[quadBase + vertex * 3 + 1] = 0.0f;
-            quadColors[quadBase + vertex * 3 + 2] = 0.0f;
+        for (size_t vertex = 0uz; vertex < 6uz; vertex++) {
+            quadColors[quadBase + vertex * 3uz + 0uz] = 1.0f;
+            quadColors[quadBase + vertex * 3uz + 1uz] = 0.0f;
+            quadColors[quadBase + vertex * 3uz + 2uz] = 0.0f;
         }
 
         // define edges
-        for (size_t axis = 0; axis < 3; axis++) {
-            quadPoints[quadBase + 0 * 3 + axis] = scenePoints[v0 * 3 + axis];
-            quadPoints[quadBase + 1 * 3 + axis] = scenePoints[v1 * 3 + axis];
-            quadPoints[quadBase + 2 * 3 + axis] = scenePoints[v2 * 3 + axis];
-            quadPoints[quadBase + 3 * 3 + axis] = (scenePoints[v0 * 3 + axis] - lightPosition[axis]) * inf;
-            quadPoints[quadBase + 4 * 3 + axis] = (scenePoints[v1 * 3 + axis] - lightPosition[axis]) * inf;
-            quadPoints[quadBase + 5 * 3 + axis] = (scenePoints[v2 * 3 + axis] - lightPosition[axis]) * inf;
+        for (size_t axis = 0uz; axis < 3uz; axis++) {
+            quadPoints[quadBase + 0uz * 3uz + axis] = scenePoints[v0 * 3uz + axis];
+            quadPoints[quadBase + 1uz * 3uz + axis] = scenePoints[v1 * 3uz + axis];
+            quadPoints[quadBase + 2uz * 3uz + axis] = scenePoints[v2 * 3uz + axis];
+            quadPoints[quadBase + 3uz * 3uz + axis] = (scenePoints[v0 * 3uz + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 4uz * 3uz + axis] = (scenePoints[v1 * 3uz + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 5uz * 3uz + axis] = (scenePoints[v2 * 3uz + axis] - lightPosition[axis]) * inf;
         }
 
         // normal per point
-        for (size_t vertex = 0; vertex < 6; vertex++) {
-            for (size_t axis = 0; axis < 3; axis++) {
-                quadNormals[quadBase + vertex * 3 + axis] = quadPoints[quadBase + vertex * 3 + axis];
+        for (size_t vertex = 0uz; vertex < 6uz; vertex++) {
+            for (size_t axis = 0uz; axis < 3uz; axis++) {
+                quadNormals[quadBase + vertex * 3uz + axis] = quadPoints[quadBase + vertex * 3uz + axis];
             }
         }
 
@@ -90,17 +90,17 @@ void ShadowVolume::update(const Mesh &scene, const glm::vec3 &lightPosition) {
     const float inf = static_cast<float>(infinity);
 
     for (int triangle = 0; triangle < numTriangles; triangle++) {
-        const size_t triBase = static_cast<size_t>(triangle) * 3;
-        const size_t v0 = static_cast<size_t>(sceneIndices[triBase + 0]);
-        const size_t v1 = static_cast<size_t>(sceneIndices[triBase + 1]);
-        const size_t v2 = static_cast<size_t>(sceneIndices[triBase + 2]);
-        const size_t quadBase = static_cast<size_t>(triangle) * 18;
+        const size_t triBase = static_cast<size_t>(triangle) * 3uz;
+        const size_t v0 = static_cast<size_t>(sceneIndices[triBase + 0uz]);
+        const size_t v1 = static_cast<size_t>(sceneIndices[triBase + 1uz]);
+        const size_t v2 = static_cast<size_t>(sceneIndices[triBase + 2uz]);
+        const size_t quadBase = static_cast<size_t>(triangle) * 18uz;
 
         // define edges
-        for (size_t axis = 0; axis < 3; axis++) {
-            quadPoints[quadBase + 3 * 3 + axis] = (scenePoints[v0 * 3 + axis] - lightPosition[axis]) * inf;
-            quadPoints[quadBase + 4 * 3 + axis] = (scenePoints[v1 * 3 + axis] - lightPosition[axis]) * inf;
-            quadPoints[quadBase + 5 * 3 + axis] = (scenePoints[v2 * 3 + axis] - lightPosition[axis]) * inf;
+        for (size_t axis = 0uz; axis < 3uz; axis++) {
+            quadPoints[quadBase + 3uz * 3uz + axis] = (scenePoints[v0 * 3uz + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 4uz * 3uz + axis] = (scenePoints[v1 * 3uz + axis] - lightPosition[axis]) * inf;
+            quadPoints[quadBase + 5uz * 3uz + axis] = (scenePoints[v2 * 3uz + axis] - lightPosition[axis]) * inf;
         }
 
         const glm::vec3 n =

@@ -2,6 +2,7 @@
 #define APP_UTILS_H
 
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -28,8 +29,8 @@ struct OffscreenTarget {
 enum class FrameCaptureResult : std::uint8_t { Continue, Captured, Failed };
 
 [[nodiscard]] bool equalsIgnoreCase(std::string_view a, std::string_view b);
-[[nodiscard]] bool parseAppArguments(std::span<char *const> args, AppOptions &options);
-[[nodiscard]] bool createOffscreenTarget(int width, int height, OffscreenTarget &target);
+[[nodiscard]] std::expected<AppOptions, std::string> parseAppArguments(std::span<char *const> args);
+[[nodiscard]] std::expected<OffscreenTarget, std::string> createOffscreenTarget(int width, int height);
 void destroyOffscreenTarget(OffscreenTarget &target);
 void beginFrameTiming(const AppOptions &options);
 [[nodiscard]] FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int windowWidth, int windowHeight,

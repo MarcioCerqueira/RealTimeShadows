@@ -3,12 +3,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <format>
-#include <iostream>
+#include <print>
 #include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include "Apps/AppUtils.h"
@@ -54,14 +55,14 @@ bool g_changePenumbraSizeOn = false;
 bool g_changeBlockerSearchSizeOn = false;
 
 void printValidTechniques() {
-    std::cerr << "Valid techniques:\n"
-                 "  Shadow Volumes:      HardShadow (alias: ShadowVolumes)\n"
-                 "  Hard Shadow Mapping: TraditionalSM, BilinearPCF, TricubicPCF, VSM, ESM, EVSM, MSM,\n"
-                 "                       ConservativeSMSR, NonConservativeSMSR, RSMSS, RPCFPlusSMSR,\n"
-                 "                       RPCFPlusRSMSS, EDTSM\n"
-                 "  Soft Shadow Mapping: PCSS, SAVSM, VSSM, ESSM, MSSM, RBSSM, EDTSSM,\n"
-                 "                       SSPCSS, SSABSS, SSSM, SSRBSSM, SSEDTSSM,\n"
-                 "                       MonteCarlo, AdaptiveSampling, RBAdaptiveSampling\n";
+    std::println(stderr, "Valid techniques:\n"
+                         "  Shadow Volumes:      HardShadow (alias: ShadowVolumes)\n"
+                         "  Hard Shadow Mapping: TraditionalSM, BilinearPCF, TricubicPCF, VSM, ESM, EVSM, MSM,\n"
+                         "                       ConservativeSMSR, NonConservativeSMSR, RSMSS, RPCFPlusSMSR,\n"
+                         "                       RPCFPlusRSMSS, EDTSM\n"
+                         "  Soft Shadow Mapping: PCSS, SAVSM, VSSM, ESSM, MSSM, RBSSM, EDTSSM,\n"
+                         "                       SSPCSS, SSABSS, SSSM, SSRBSSM, SSEDTSSM,\n"
+                         "                       MonteCarlo, AdaptiveSampling, RBAdaptiveSampling");
 }
 
 void activateShadowVolumes() {
@@ -116,8 +117,7 @@ bool selectTechniqueByName(std::string_view name) {
                 activate(it->technique);
                 return TechniqueLookupResult::Activated;
             } else {
-                std::cerr << std::format("ERROR: Technique \"{}\" requires CUDA Toolkit (build with nvcc enabled).\n",
-                                         name);
+                std::println(stderr, "ERROR: Technique \"{}\" requires CUDA Toolkit (build with nvcc enabled).", name);
                 return TechniqueLookupResult::Unavailable;
             }
         }
@@ -173,7 +173,7 @@ bool selectTechniqueByName(std::string_view name) {
         return softResult == TechniqueLookupResult::Activated;
     }
 
-    std::cerr << std::format("ERROR: Unknown technique \"{}\".\n", name);
+    std::println(stderr, "ERROR: Unknown technique \"{}\".", name);
     printValidTechniques();
     return false;
 }
@@ -246,16 +246,16 @@ void keyboard(unsigned char key, [[maybe_unused]] int x, [[maybe_unused]] int y)
         break;
     case 'k':
         if (g_activeCategory == ShadowCategory::HardShadowMapping) {
-            std::cout << g_hardShadowRenderer.getGaussianKernelOrder() << '\n';
+            std::println("{}", g_hardShadowRenderer.getGaussianKernelOrder());
         } else {
-            std::cout << g_ctx.shadowParams.kernelSize << '\n';
+            std::println("{}", g_ctx.shadowParams.kernelSize);
         }
         break;
     case 'b':
-        std::cout << g_ctx.blockerSearchSize << '\n';
+        std::println("{}", g_ctx.blockerSearchSize);
         break;
     case 'q':
-        std::cout << g_softShadowRenderer.getQuadTreeShadowMapSamples() << '\n';
+        std::println("{}", g_softShadowRenderer.getQuadTreeShadowMapSamples());
         break;
     default:
         break;
@@ -625,7 +625,7 @@ void otherFunctionsMenu(int id) {
     case 0:
         if (g_ctx.animationOn) {
             g_ctx.stop = true;
-            std::cout << g_ctx.animation << '\n';
+            std::println("{}", g_ctx.animation);
         } else {
             g_ctx.animationOn = true;
         }
@@ -637,17 +637,16 @@ void otherFunctionsMenu(int id) {
         const glm::vec3 lightAt = (g_activeCategory == ShadowCategory::SoftShadowMapping)
                                       ? g_softShadowRenderer.getLightAt(g_ctx)
                                       : g_ctx.lightAt;
-        std::cout << std::format("LightPosition: {} {} {}\n"
-                                 "LightAt: {} {} {}\n"
-                                 "CameraPosition: {} {} {}\n"
-                                 "CameraAt: {} {} {}\n"
-                                 "Global Translation: {} {} {}\n"
-                                 "Global Rotation: {} {} {}\n",
-                                 lightEye[0], lightEye[1], lightEye[2], lightAt[0], lightAt[1], lightAt[2],
-                                 g_ctx.cameraEye[0], g_ctx.cameraEye[1], g_ctx.cameraEye[2], g_ctx.cameraAt[0],
-                                 g_ctx.cameraAt[1], g_ctx.cameraAt[2], g_ctx.translationVector[0],
-                                 g_ctx.translationVector[1], g_ctx.translationVector[2], g_ctx.rotationAngles[0],
-                                 g_ctx.rotationAngles[1], g_ctx.rotationAngles[2]);
+        std::println("LightPosition: {} {} {}\n"
+                     "LightAt: {} {} {}\n"
+                     "CameraPosition: {} {} {}\n"
+                     "CameraAt: {} {} {}\n"
+                     "Global Translation: {} {} {}\n"
+                     "Global Rotation: {} {} {}",
+                     lightEye[0], lightEye[1], lightEye[2], lightAt[0], lightAt[1], lightAt[2], g_ctx.cameraEye[0],
+                     g_ctx.cameraEye[1], g_ctx.cameraEye[2], g_ctx.cameraAt[0], g_ctx.cameraAt[1], g_ctx.cameraAt[2],
+                     g_ctx.translationVector[0], g_ctx.translationVector[1], g_ctx.translationVector[2],
+                     g_ctx.rotationAngles[0], g_ctx.rotationAngles[1], g_ctx.rotationAngles[2]);
         break;
     }
     default:
@@ -745,9 +744,12 @@ void createMenu() {
 
 int main(int argc, char **argv) {
     try {
-        if (!parseAppArguments(std::span(argv, static_cast<size_t>(std::max(argc, 0))), g_appOptions)) {
+        auto parsedOptions = parseAppArguments(std::span(argv, static_cast<size_t>(std::max(argc, 0))));
+        if (!parsedOptions) {
+            std::println(stderr, "{}", parsedOptions.error());
             return 1;
         }
+        g_appOptions = std::move(*parsedOptions);
 
         if (g_appOptions.width > 0) {
             g_ctx.windowWidth = g_appOptions.width;
@@ -776,9 +778,12 @@ int main(int argc, char **argv) {
 
         glewInit();
         if (g_appOptions.offscreen) {
-            if (!createOffscreenTarget(g_ctx.windowWidth, g_ctx.windowHeight, g_offscreenTarget)) {
+            auto offscreen = createOffscreenTarget(g_ctx.windowWidth, g_ctx.windowHeight);
+            if (!offscreen) {
+                std::println(stderr, "{}", offscreen.error());
                 return 1;
             }
+            g_offscreenTarget = *offscreen;
             g_ctx.outputFBO = g_offscreenTarget.fbo;
         }
 

@@ -1,7 +1,7 @@
 add_executable(ValidateRenderTest ValidateRenderTest.cpp)
 
 set_target_properties(ValidateRenderTest PROPERTIES
-    CXX_STANDARD 20
+    CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )

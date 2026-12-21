@@ -3,6 +3,7 @@
 
 #include <array>
 #include <memory>
+#include <type_traits>
 #include "glm/glm.hpp"
 #include "Scene/LightSource/LightSource.h"
 
@@ -20,9 +21,10 @@ class QuadTreeLightSource : public LightSource {
     void configureLeafNodes();
     [[nodiscard]] glm::vec3 getEye(int sampleIndex) const;
     [[nodiscard]] glm::vec3 getAt(int sampleIndex) const;
-    [[nodiscard]] QuadTreeLightSource *getChildNode(int index) { return nodes[static_cast<size_t>(index)].get(); }
-    [[nodiscard]] const QuadTreeLightSource *getChildNode(int index) const {
-        return nodes[static_cast<size_t>(index)].get();
+    template <typename Self>
+    [[nodiscard]] auto getChildNode(this Self &self, int index) noexcept
+        -> std::conditional_t<std::is_const_v<Self>, const QuadTreeLightSource *, QuadTreeLightSource *> {
+        return self.nodes[static_cast<size_t>(index)].get();
     }
     [[nodiscard]] int getLevel() const { return level; }
     [[nodiscard]] float getWeight() const { return weight; }

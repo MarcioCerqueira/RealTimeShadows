@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <concepts>
 #include <format>
+#include <mdspan>
+#include <ranges>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -234,13 +236,12 @@ void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams) {
         const GLint indexID = glGetUniformLocation(shaderProg, "shadowMapIndices");
         glUniform1iv(indexID, ShadowParams::kQuadTreeCorners, shadowParams.localQuadTreeHash.data());
         const GLint lightMVPsID = glGetUniformLocation(shaderProg, "lightMVPs");
-        std::array<glm::mat4, ShadowParams::kQuadTreeCorners> quadTreeLightMVPs;
-        for (size_t index = 0; index < quadTreeLightMVPs.size(); index++) {
-            if (const int hashIndex = shadowParams.localQuadTreeHash[index];
-                hashIndex >= 0 && hashIndex < ShadowParams::kMaxLightSamples) {
-                quadTreeLightMVPs[index] = bias * shadowParams.lightMVPs[static_cast<size_t>(hashIndex)];
+        std::array<glm::mat4, ShadowParams::kQuadTreeCorners> quadTreeLightMVPs{};
+        for (auto &&[mvp, hashIndex] : std::views::zip(quadTreeLightMVPs, shadowParams.localQuadTreeHash)) {
+            if (hashIndex >= 0 && hashIndex < ShadowParams::kMaxLightSamples) {
+                mvp = bias * shadowParams.lightMVPs[static_cast<size_t>(hashIndex)];
             } else {
-                quadTreeLightMVPs[index] = glm::mat4(1.0f);
+                mvp = glm::mat4(1.0f);
             }
         }
         glUniformMatrix4fv(lightMVPsID, ShadowParams::kQuadTreeCorners, GL_FALSE, &quadTreeLightMVPs[0][0][0]);
@@ -248,14 +249,19 @@ void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams) {
         const GLint lightMVPTransID = glGetUniformLocation(shaderProg, "lightMVPTrans");
         if (const int sampleCount = std::clamp(shadowParams.numberOfSamples, 0, ShadowParams::kMaxLightSamples);
             sampleCount > 0) {
-            std::vector<glm::vec4> lightTrans(static_cast<size_t>(sampleCount));
-            for (size_t index = 0; index < static_cast<size_t>(sampleCount); index++) {
-                const glm::mat4 sampleMVP = bias * shadowParams.lightMVPs[index];
-                lightTrans[index] = glm::vec4(sampleMVP[3][0], sampleMVP[3][1], sampleMVP[3][2], sampleMVP[3][3]);
-                if (shadowParams.adaptiveSampling) {
-                    lightTrans[index][3] += shadowParams.accFactor[index] * 10'000.0f;
-                }
-            }
+            const auto count = static_cast<size_t>(sampleCount);
+            auto lightTrans = std::views::zip(std::span{shadowParams.lightMVPs}.first(count),
+                                              std::span{shadowParams.accFactor}.first(count)) |
+                              std::views::transform([&](const auto &sample) {
+                                  const auto &[lightMvp, acc] = sample;
+                                  const glm::mat4 sampleMVP = bias * lightMvp;
+                                  glm::vec4 trans(sampleMVP[3][0], sampleMVP[3][1], sampleMVP[3][2], sampleMVP[3][3]);
+                                  if (shadowParams.adaptiveSampling) {
+                                      trans[3] += acc * 10'000.0f;
+                                  }
+                                  return trans;
+                              }) |
+                              std::ranges::to<std::vector>();
             glUniform4fv(lightMVPTransID, sampleCount, &lightTrans[0][0]);
         }
     }
@@ -534,12 +540,10 @@ void MyGLGeometryViewer::drawMesh(std::span<const GLuint, 5> VBOs, const Mesh &m
 
 std::array<float, 16> MyGLGeometryViewer::getMVMatrix() const {
     const glm::mat4 MV = view * model;
-    std::array<float, 16> fMV;
-    for (int col = 0; col < 4; col++) {
-        for (int row = 0; row < 4; row++) {
-            const size_t idx = static_cast<size_t>(col) * 4 + static_cast<size_t>(row);
-            fMV[idx] = MV[col][row];
-        }
+    std::array<float, 16> fMV{};
+    const std::mdspan<float, std::extents<size_t, 4, 4>> out(fMV.data());
+    for (const auto [col, row] : std::views::cartesian_product(std::views::iota(0, 4), std::views::iota(0, 4))) {
+        out[static_cast<size_t>(col), static_cast<size_t>(row)] = MV[col][row];
     }
     return fMV;
 }
@@ -551,7 +555,7 @@ void MyGLGeometryViewer::loadVBOs(std::span<const GLuint, 5> VBOs, const Mesh &s
     const auto &colors = scene.getColors();
     const auto &indices = scene.getIndices();
 
-    auto uploadBuffer = [](GLenum target, GLuint vbo, const auto &buffer) {
+    auto uploadBuffer = [](GLenum target, GLuint vbo, const auto &buffer) static {
         const auto bytes = std::as_bytes(std::span{buffer});
         glBindBuffer(target, vbo);
         glBufferData(target, static_cast<GLsizeiptr>(bytes.size()), bytes.data(), GL_DYNAMIC_DRAW);

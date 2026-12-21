@@ -23,16 +23,11 @@ class Mesh {
 
     void setBaseColor(float r, float g, float b);
 
-    [[nodiscard]] std::vector<float> &getPointCloud() { return pointCloud; }
-    [[nodiscard]] const std::vector<float> &getPointCloud() const { return pointCloud; }
-    [[nodiscard]] std::vector<float> &getNormalVector() { return normalVector; }
-    [[nodiscard]] const std::vector<float> &getNormalVector() const { return normalVector; }
-    [[nodiscard]] std::vector<float> &getTextureCoords() { return textureCoords; }
-    [[nodiscard]] const std::vector<float> &getTextureCoords() const { return textureCoords; }
-    [[nodiscard]] std::vector<float> &getColors() { return colors; }
-    [[nodiscard]] const std::vector<float> &getColors() const { return colors; }
-    [[nodiscard]] std::vector<int> &getIndices() { return indices; }
-    [[nodiscard]] const std::vector<int> &getIndices() const { return indices; }
+    [[nodiscard]] auto &getPointCloud(this auto &self) noexcept { return self.pointCloud; }
+    [[nodiscard]] auto &getNormalVector(this auto &self) noexcept { return self.normalVector; }
+    [[nodiscard]] auto &getTextureCoords(this auto &self) noexcept { return self.textureCoords; }
+    [[nodiscard]] auto &getColors(this auto &self) noexcept { return self.colors; }
+    [[nodiscard]] auto &getIndices(this auto &self) noexcept { return self.indices; }
     [[nodiscard]] const std::vector<Image> &getTextures() const { return textures; }
 
     [[nodiscard]] int getPointCloudSize() const { return static_cast<int>(pointCloud.size()); }

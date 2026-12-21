@@ -98,7 +98,7 @@ void MyGLTextureViewer::loadFrameBufferTexture(int x, int y, int width, int heig
 }
 
 void MyGLTextureViewer::loadQuad() {
-    auto createStaticBuffer = [](GLuint &buffer, GLenum target, const auto &data) {
+    auto createStaticBuffer = [](GLuint &buffer, GLenum target, const auto &data) static {
         const auto bytes = std::as_bytes(std::span{data});
         glGenBuffers(1, &buffer);
         glBindBuffer(target, buffer);

@@ -1,5 +1,6 @@
 #include "IO/SceneLoader.h"
 
+#include <format>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -12,7 +13,8 @@ SceneLoader::SceneLoader(std::filesystem::path filename, Mesh &mesh) : filename(
 void SceneLoader::load() {
     std::ifstream file(filename);
     if (!file.is_open()) {
-        throw std::runtime_error("SceneLoader::load() failed: can't open config file \"" + filename.string() + "\".");
+        throw std::runtime_error(
+            std::format("SceneLoader::load() failed: can't open config file \"{}\".", filename.string()));
     }
 
     std::optional<Mesh> temp;

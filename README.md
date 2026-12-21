@@ -75,8 +75,8 @@ These Unity shader files are in the public domain. If this work is useful for yo
 
 ## Prerequisites
 
-- **C++20 compiler** (Visual Studio 2022 / MSVC, GCC 13+, or Clang 17+)
-- **CMake** 3.18 or newer
+- **C++23 compiler** (Visual Studio 2022 17.10+ / MSVC, GCC 14+, or Clang 18+)
+- **CMake** 3.20 or newer
 - **OpenGL & GLU**
 - **GLEW**
 - **FreeGLUT** (or GLUT)

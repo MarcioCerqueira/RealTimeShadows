@@ -1,5 +1,7 @@
 #include "Scene/LightSource/QuadTreeLightSource.h"
 
+#include <ranges>
+
 namespace {
 
 constexpr int powerOfTwo(int exponent) noexcept {
@@ -55,11 +57,10 @@ void QuadTreeLightSource::configureLeafNodes() {
 }
 
 void QuadTreeLightSource::subdivide() {
-    for (int index = 0; auto &node : nodes) {
-        const glm::vec3 childNodeEye = computeReferenceSamples(referenceSampleEye, index);
-        const glm::vec3 childNodeAt = computeReferenceSamples(referenceSampleAt, index);
+    for (auto [index, node] : std::views::enumerate(nodes)) {
+        const glm::vec3 childNodeEye = computeReferenceSamples(referenceSampleEye, static_cast<int>(index));
+        const glm::vec3 childNodeAt = computeReferenceSamples(referenceSampleAt, static_cast<int>(index));
         node = std::make_unique<QuadTreeLightSource>(*this, childNodeEye, childNodeAt);
-        ++index;
     }
 
     hasChildren = true;
@@ -103,11 +104,10 @@ void QuadTreeLightSource::updateReferenceSamples(const glm::vec3 &referenceSampl
     this->referenceSampleAt = referenceSampleAt;
 
     if (hasChildren) {
-        for (int index = 0; auto &node : nodes) {
-            const glm::vec3 childNodeEye = computeReferenceSamples(referenceSampleEye, index);
-            const glm::vec3 childNodeAt = computeReferenceSamples(referenceSampleAt, index);
+        for (const auto &[index, node] : std::views::enumerate(nodes)) {
+            const glm::vec3 childNodeEye = computeReferenceSamples(referenceSampleEye, static_cast<int>(index));
+            const glm::vec3 childNodeAt = computeReferenceSamples(referenceSampleAt, static_cast<int>(index));
             node->updateReferenceSamples(childNodeEye, childNodeAt);
-            ++index;
         }
     }
 }

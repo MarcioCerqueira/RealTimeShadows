@@ -5,7 +5,7 @@
 #include <compare>
 #include <concepts>
 #include <cstdint>
-#include <optional>
+#include <expected>
 #include <source_location>
 #include <span>
 #include <string>
@@ -37,8 +37,8 @@ struct GLVersion {
 
 int printOpenGLError(std::source_location location = std::source_location::current());
 
-[[nodiscard]] std::optional<ShaderSources> readShaderSource(std::string_view fileName);
-[[nodiscard]] std::optional<GLVersion> getGlVersion();
+[[nodiscard]] std::expected<ShaderSources, std::string> readShaderSource(std::string_view fileName);
+[[nodiscard]] std::expected<GLVersion, std::string> getGlVersion();
 [[nodiscard]] GLuint loadShaderProgram(std::string_view shaderName);
 void deleteShaderProgram(GLuint &program);
 
