@@ -8,10 +8,6 @@
 #include "Apps/AppContext.h"
 #include "Scene/LightSource/QuadTreeLightSource.h"
 #include "Viewers/GLResources.h"
-#ifdef RTS_HAS_CUDA
-#include <cuda_gl_interop.h>
-#include <cuda_runtime_api.h>
-#endif
 
 class SoftShadowRenderer {
   public:
@@ -31,10 +27,7 @@ class SoftShadowRenderer {
   private:
     void ensureLightCreated(const AppContext &ctx);
     void ensureAccurateSoftShadowResources(const AppContext &ctx, bool needDiscontinuityArray);
-#ifdef RTS_HAS_CUDA
-    void ensureCudaInitialized(AppContext &ctx);
     void computeEDT(AppContext &ctx);
-#endif
     void updateLight(const AppContext &ctx);
     void displaySceneFromLightPOV(AppContext &ctx);
     void displaySceneFromGBuffer(AppContext &ctx, const ShaderProgram &shader);
@@ -44,6 +37,7 @@ class SoftShadowRenderer {
     void renderSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
     void renderAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
     void renderHSM(AppContext &ctx);
+    void renderSAT(AppContext &ctx);
     void renderMonteCarlo(AppContext &ctx);
     void renderAdaptiveLightSourceSampling(AppContext &ctx);
     void renderSoftShadows(AppContext &ctx);
@@ -68,37 +62,28 @@ class SoftShadowRenderer {
     Texture2D shadowMapColor;
     Texture2D tempShadowMapDepth;
     Texture2D tempShadowMapColor;
-    Texture2D satShadowMapDepth;
     Texture2D satShadowMapColor;
-    Texture2D hierarchicalShadowMapDepth;
     Texture2D hierarchicalShadowMapColor;
-    Texture2D softShadowMapDepth;
     Texture2D softShadowMapColor;
-    Texture2D hardShadowMapDepth;
     Texture2D hardShadowMapColor;
-    Texture2D partialBlockerDepth;
     Texture2D partialBlockerColor;
-    Texture2D quadTreeReprojDepth;
     Texture2D quadTreeReprojColor;
     Texture2D tempVisibilityColor;
-    Texture2D visibilityDepth;
     Texture2D visibilityColor;
-    Texture2D cudaDepth;
-    Texture2D cudaColor;
-    Texture2D cudaPositionColor;
+    Texture2D edtInputColor;
+    Texture2D edtPositionColor;
 
     Framebuffer shadowFBO;
     Framebuffer tempShadowFBO;
-    Framebuffer satShadowFBO;
-    Framebuffer hierarchicalShadowFBO;
+    Framebuffer layeredShadowFBO;
     Framebuffer softShadowFBO;
     Framebuffer hardShadowFBO;
     Framebuffer partialBlockerFBO;
     Framebuffer quadTreeReprojFBO;
-    Framebuffer visibilityFBO;
-    Framebuffer cudaFBO;
+    Framebuffer edtFBO;
 
     GLuint queryObject = 0;
+    GLuint lightMvpSsbo = 0;
 
     glm::mat4 lightMVP{1.0f};
 
@@ -110,18 +95,17 @@ class SoftShadowRenderer {
     int maxLevel = 4;
     int quadTreeShadowMapSamples = 0;
 
-    ShaderProgram clearImageShader;
-    ShaderProgram copyImageShader;
+    ShaderProgram layeredShadowMapShader;
     ShaderProgram hardShadowShader;
     ShaderProgram rsmssShader;
     ShaderProgram smsrShader;
     ShaderProgram discontinuityShader;
     ShaderProgram momentShader;
     ShaderProgram exponentialShader;
-    ShaderProgram satHorizontalPassShader;
-    ShaderProgram satVerticalPassShader;
+    ShaderProgram satRowScanShader;
+    ShaderProgram satTransposeShader;
     ShaderProgram prepareMinMaxShader;
-    ShaderProgram minMaxShader;
+    ShaderProgram minMaxDownsampleShader;
     ShaderProgram partialBlockerSearchShader;
     ShaderProgram partialShadowFilteringShader;
     ShaderProgram screenSpacePenumbraSizeEstimationShader;
@@ -137,11 +121,6 @@ class SoftShadowRenderer {
     ShaderProgram revectorizationBasedAccurateSoftShadowShader;
 
     bool initialized = false;
-
-#ifdef RTS_HAS_CUDA
-    std::array<cudaGraphicsResource_t, 2> cudaResources = {};
-    bool cudaInitialized = false;
-#endif
 };
 
 #endif

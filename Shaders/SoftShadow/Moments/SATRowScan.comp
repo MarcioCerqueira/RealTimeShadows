@@ -1,0 +1,50 @@
+#version 450 core
+
+layout(local_size_x = 512) in;
+
+layout(rgba32f, binding = 0) readonly uniform image2D srcImage;
+layout(rgba32f, binding = 1) writeonly uniform image2D dstImage;
+
+shared vec4 sdata[1024];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    int row = int(gl_WorkGroupID.x);
+
+    vec4 v0 = imageLoad(srcImage, ivec2(int(2u * tid), row));
+    vec4 v1 = imageLoad(srcImage, ivec2(int(2u * tid + 1u), row));
+    sdata[2u * tid] = v0;
+    sdata[2u * tid + 1u] = v1;
+    barrier();
+
+    uint offset = 1u;
+    for (uint d = 512u; d > 0u; d >>= 1u) {
+        if (tid < d) {
+            uint ai = offset * (2u * tid + 1u) - 1u;
+            uint bi = offset * (2u * tid + 2u) - 1u;
+            sdata[bi] += sdata[ai];
+        }
+        offset <<= 1u;
+        barrier();
+    }
+
+    if (tid == 0u) {
+        sdata[1023u] = vec4(0.0);
+    }
+    barrier();
+
+    for (uint d = 1u; d < 1024u; d <<= 1u) {
+        offset >>= 1u;
+        if (tid < d) {
+            uint ai = offset * (2u * tid + 1u) - 1u;
+            uint bi = offset * (2u * tid + 2u) - 1u;
+            vec4 tmp = sdata[ai];
+            sdata[ai] = sdata[bi];
+            sdata[bi] += tmp;
+        }
+        barrier();
+    }
+
+    imageStore(dstImage, ivec2(int(2u * tid), row), sdata[2u * tid] + v0);
+    imageStore(dstImage, ivec2(int(2u * tid + 1u), row), sdata[2u * tid + 1u] + v1);
+}

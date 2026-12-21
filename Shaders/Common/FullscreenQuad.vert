@@ -1,7 +1,9 @@
-attribute vec2 texcoord;
-varying vec2 f_texcoord;
+#version 450 core
 
-void main(void) {
-    gl_Position = vec4(texcoord, 0, 1);
-    f_texcoord = texcoord * 0.5 + 0.5;
+out vec2 f_texcoord;
+
+void main() {
+    vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+    gl_Position = vec4(pos, 0.0, 1.0);
+    f_texcoord = pos * 0.5 + 0.5;
 }

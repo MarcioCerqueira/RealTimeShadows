@@ -1,0 +1,48 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) buffer LinksBuffer {
+    int links[];
+};
+
+uniform int width;
+uniform int bandSize;
+
+const int MARKER = -32768;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+int packSite(ivec2 v) {
+    return (v.x & 0xFFFF) | (v.y << 16);
+}
+
+void main() {
+    int tx = int(gl_GlobalInvocationID.x);
+    if (tx >= width) {
+        return;
+    }
+    int ty = (int(gl_WorkGroupID.y) + 1) * bandSize - 1;
+    int id = ty * width + tx;
+    int lasty = -1;
+
+    ivec2 current = unpackSite(links[id]);
+    int nexty = (current.x == MARKER) ? current.y : ty;
+
+    for (int i = 0; i < bandSize; i++, id -= width) {
+        if (ty - i == nexty) {
+            current = ivec2(lasty, unpackSite(links[id]).y);
+            links[id] = packSite(current);
+
+            lasty = nexty;
+            nexty = current.y;
+        }
+    }
+
+    // Store the pointer to the head at the first pixel of this band
+    if (lasty != ty - bandSize + 1) {
+        links[id + width] = packSite(ivec2(lasty, MARKER));
+    }
+}

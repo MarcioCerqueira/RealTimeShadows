@@ -1,0 +1,65 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer InBuffer {
+    int inSites[];
+};
+
+layout(std430, binding = 1) writeonly buffer OutBuffer {
+    int outSites[];
+};
+
+uniform int width;
+uniform int height;
+uniform int bandSize;
+
+const int MARKER = -32768;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+void main() {
+    int tx = int(gl_GlobalInvocationID.x);
+    if (tx >= width) {
+        return;
+    }
+    int inc = bandSize * width;
+    int ty = int(gl_WorkGroupID.y) * bandSize;
+    int topId = ty * width + tx;
+    int bottomId = (ty + bandSize - 1) * width + tx;
+
+    // Top row, look upward across previous bands
+    int bestTop = inSites[topId];
+    int myDist = abs(unpackSite(bestTop).y - ty);
+    for (int nid = bottomId - inc; nid >= 0; nid -= inc) {
+        int cand = inSites[nid];
+        ivec2 pixel = unpackSite(cand);
+        if (pixel.x != MARKER) {
+            int nDist = abs(pixel.y - ty);
+            if (nDist < myDist) {
+                bestTop = cand;
+            }
+            break;
+        }
+    }
+    outSites[topId] = bestTop;
+
+    // Bottom row, look downward across subsequent bands
+    int bottomY = ty + bandSize - 1;
+    int bestBottom = inSites[bottomId];
+    myDist = abs(unpackSite(bestBottom).y - bottomY);
+    for (int ny = bottomY + 1, nid = topId + inc; ny < height; ny += bandSize, nid += inc) {
+        int cand = inSites[nid];
+        ivec2 pixel = unpackSite(cand);
+        if (pixel.x != MARKER) {
+            int nDist = abs(pixel.y - bottomY);
+            if (nDist < myDist) {
+                bestBottom = cand;
+            }
+            break;
+        }
+    }
+    outSites[bottomId] = bestBottom;
+}

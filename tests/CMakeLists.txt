@@ -43,7 +43,7 @@ function(rts_add_render_test test_name target technique output_filename frames m
     )
 endfunction()
 
-# ShadowMapping (13 hard shadow mapping techniques; EDTSM requires CUDA)
+# ShadowMapping (13 hard shadow mapping techniques)
 if(TARGET RealTimeShadows)
     rts_add_render_test(ShadowMapping_TraditionalSM       RealTimeShadows TraditionalSM       shadow_mapping_traditional.png           5 500 "ShadowMapping;HardShadow")
     rts_add_render_test(ShadowMapping_BilinearPCF         RealTimeShadows BilinearPCF         shadow_mapping_bilinear_pcf.png          5 500 "ShadowMapping;HardShadow;PCF")
@@ -57,14 +57,12 @@ if(TARGET RealTimeShadows)
     rts_add_render_test(ShadowMapping_RSMSS               RealTimeShadows RSMSS               shadow_mapping_rsmss.png                 5 500 "ShadowMapping;HardShadow;RBSM")
     rts_add_render_test(ShadowMapping_RPCFPlusSMSR        RealTimeShadows RPCFPlusSMSR        shadow_mapping_rpcf_plus_smsr.png        5 500 "ShadowMapping;HardShadow;RBSM;PCF")
     rts_add_render_test(ShadowMapping_RPCFPlusRSMSS       RealTimeShadows RPCFPlusRSMSS       shadow_mapping_rpcf_plus_rsmss.png       5 500 "ShadowMapping;HardShadow;RBSM;PCF")
-    if(RTS_HAS_CUDA)
-        rts_add_render_test(ShadowMapping_EDTSM           RealTimeShadows EDTSM               shadow_mapping_edtsm.png                 5 500 "ShadowMapping;HardShadow;RBSM;EDTSM")
-    endif()
+    rts_add_render_test(ShadowMapping_EDTSM               RealTimeShadows EDTSM               shadow_mapping_edtsm.png                 5 500 "ShadowMapping;HardShadow;RBSM;EDTSM")
 
     # ShadowVolumes (1 ground-truth stencil shadow volume technique)
     rts_add_render_test(ShadowVolumes_HardShadow RealTimeShadows HardShadow shadow_volumes_hard.png 5 500 "ShadowVolumes;HardShadow")
 
-    # SoftShadowMapping (15 soft shadow mapping techniques; EDTSSM and SSEDTSSM require CUDA)
+    # SoftShadowMapping (15 soft shadow mapping techniques)
     # Plausible soft shadows
     rts_add_render_test(SoftShadowMapping_PCSS   RealTimeShadows PCSS   soft_shadow_mapping_pcss.png   5 750 "SoftShadowMapping;PlausibleSoftShadow")
     rts_add_render_test(SoftShadowMapping_SAVSM  RealTimeShadows SAVSM  soft_shadow_mapping_savsm.png  5 750 "SoftShadowMapping;PlausibleSoftShadow")
@@ -72,18 +70,14 @@ if(TARGET RealTimeShadows)
     rts_add_render_test(SoftShadowMapping_ESSM   RealTimeShadows ESSM   soft_shadow_mapping_essm.png   5 750 "SoftShadowMapping;PlausibleSoftShadow")
     rts_add_render_test(SoftShadowMapping_MSSM   RealTimeShadows MSSM   soft_shadow_mapping_mssm.png   5 750 "SoftShadowMapping;PlausibleSoftShadow")
     rts_add_render_test(SoftShadowMapping_RBSSM  RealTimeShadows RBSSM  soft_shadow_mapping_rbssm.png  5 750 "SoftShadowMapping;PlausibleSoftShadow")
-    if(RTS_HAS_CUDA)
-        rts_add_render_test(SoftShadowMapping_EDTSSM RealTimeShadows EDTSSM soft_shadow_mapping_edtssm.png 5 750 "SoftShadowMapping;PlausibleSoftShadow")
-    endif()
+    rts_add_render_test(SoftShadowMapping_EDTSSM RealTimeShadows EDTSSM soft_shadow_mapping_edtssm.png 5 750 "SoftShadowMapping;PlausibleSoftShadow")
 
     # Screen-space soft shadows
     rts_add_render_test(SoftShadowMapping_SSPCSS   RealTimeShadows SSPCSS   soft_shadow_mapping_sspcss.png   5 750 "SoftShadowMapping;ScreenSpaceSoftShadow")
     rts_add_render_test(SoftShadowMapping_SSABSS   RealTimeShadows SSABSS   soft_shadow_mapping_ssabss.png   5 750 "SoftShadowMapping;ScreenSpaceSoftShadow")
     rts_add_render_test(SoftShadowMapping_SSSM     RealTimeShadows SSSM     soft_shadow_mapping_sssm.png     5 750 "SoftShadowMapping;ScreenSpaceSoftShadow")
     rts_add_render_test(SoftShadowMapping_SSRBSSM  RealTimeShadows SSRBSSM  soft_shadow_mapping_ssrbssm.png  5 750 "SoftShadowMapping;ScreenSpaceSoftShadow")
-    if(RTS_HAS_CUDA)
-        rts_add_render_test(SoftShadowMapping_SSEDTSSM RealTimeShadows SSEDTSSM soft_shadow_mapping_ssedtssm.png 5 750 "SoftShadowMapping;ScreenSpaceSoftShadow")
-    endif()
+    rts_add_render_test(SoftShadowMapping_SSEDTSSM RealTimeShadows SSEDTSSM soft_shadow_mapping_ssedtssm.png 5 750 "SoftShadowMapping;ScreenSpaceSoftShadow")
 
     # Accurate soft shadows
     rts_add_render_test(SoftShadowMapping_MonteCarlo         RealTimeShadows MonteCarlo         soft_shadow_mapping_monte_carlo.png         2 10000 "SoftShadowMapping;AccurateSoftShadow")

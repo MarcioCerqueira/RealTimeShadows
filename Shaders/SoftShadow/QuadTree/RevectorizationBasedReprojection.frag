@@ -1,4 +1,5 @@
-#extension GL_EXT_texture_array : enable
+#version 450 core
+
 uniform sampler2DArray shadowMapArray;
 uniform sampler2DArray discontinuityMapArray;
 uniform sampler2D vertexMap;
@@ -9,44 +10,51 @@ uniform int shadowIntensity;
 uniform int windowWidth;
 uniform int windowHeight;
 uniform int quadTreeLevel;
-varying vec2 f_texcoord;
 
-void main()
-{	
+in vec2 f_texcoord;
 
-	vec4 vertex = texture2D(vertexMap, f_texcoord);
-	if(vertex.x == 0.0) discard; //Discard background scene
-	
-	vec4 shadowCoord[4];
-	vec4 discontinuity;
-	float shadow[4];
-	float sum = 0.0;
-	float tempSum = 0.0;
-	int discontinuityCount = 0;
-	
-	for(int i = 0; i < 4; i++) {
-		shadowCoord[i] = lightMVPs[i] * vertex;
-		shadowCoord[i] /= shadowCoord[i].w;
-		shadow[i] = (shadowCoord[i].z <= texture2DArray(shadowMapArray, vec3(shadowCoord[i].xy, shadowMapIndices[i])).z) ? 1.0 : 0.0;
-		discontinuity = texture2DArray(discontinuityMapArray, vec3(f_texcoord, shadowMapIndices[i]));
-		if((discontinuity.r + discontinuity.g) > 0.0) discontinuityCount++;
-	}
-	
-	tempSum = sum = shadow[0] + shadow[1] + shadow[2] + shadow[3];	
-	float visibilityClassification = texture2D(visibilityMap, f_texcoord).r;
-	
-	if(discontinuityCount >= 2) sum = 5.0;
-	
-	if(quadTreeLevel == 0) {
-		if(sum.r == 0.0 || sum.r == 4.0) visibilityClassification = sum.r/4.0;
-		else visibilityClassification = 0.5;
-	} else {
-		if((visibilityClassification == 0.0 && sum.r != 0.0) || (visibilityClassification == 1.0 && sum.r != 4.0)) visibilityClassification = 0.5;
-	}
-	
-	//if(discontinuityCount < 3) sum = tempSum;
-	
-	gl_FragData[0] = vec4(sum, 0.0, 1.0, 1.0);
-	gl_FragData[1] = vec4(visibilityClassification, 0.0, 0.0, 1.0);
+layout(location = 0) out vec4 fragOut0;
+layout(location = 1) out vec4 fragOut1;
 
+void main() {
+    vec4 vertex = texture(vertexMap, f_texcoord);
+    if (vertex.x == 0.0) {
+        discard;
+    }
+
+    float shadow[4];
+    int discontinuityCount = 0;
+
+    for (int i = 0; i < 4; i++) {
+        vec4 shadowCoord = lightMVPs[i] * vertex;
+        shadowCoord /= shadowCoord.w;
+        float layer = float(shadowMapIndices[i]);
+        shadow[i] = (shadowCoord.z <= texture(shadowMapArray, vec3(shadowCoord.xy, layer)).z) ? 1.0 : 0.0;
+        vec4 discontinuity = texture(discontinuityMapArray, vec3(f_texcoord, layer));
+        if ((discontinuity.r + discontinuity.g) > 0.0) {
+            discontinuityCount++;
+        }
+    }
+
+    float sum = shadow[0] + shadow[1] + shadow[2] + shadow[3];
+    float visibilityClassification = texture(visibilityMap, f_texcoord).r;
+
+    if (discontinuityCount >= 2) {
+        sum = 5.0;
+    }
+
+    if (quadTreeLevel == 0) {
+        if (sum == 0.0 || sum == 4.0) {
+            visibilityClassification = sum / 4.0;
+        } else {
+            visibilityClassification = 0.5;
+        }
+    } else {
+        if ((visibilityClassification == 0.0 && sum != 0.0) || (visibilityClassification == 1.0 && sum != 4.0)) {
+            visibilityClassification = 0.5;
+        }
+    }
+
+    fragOut0 = vec4(sum, 0.0, 1.0, 1.0);
+    fragOut1 = vec4(visibilityClassification, 0.0, 0.0, 1.0);
 }

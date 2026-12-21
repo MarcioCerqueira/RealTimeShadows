@@ -1,0 +1,23 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D shadowMapDepth;
+layout(rgba32f, binding = 0) writeonly uniform image2D hsmMip0;
+
+uniform int width;
+uniform int height;
+uniform float HSMAlpha;
+uniform float HSMBeta;
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (coord.x >= width || coord.y >= height) {
+        return;
+    }
+
+    float shadow = texelFetch(shadowMapDepth, coord, 0).x;
+    float minVal = (shadow == 0.0) ? 1.0 : shadow;
+    float maxVal = shadow;
+    imageStore(hsmMip0, coord, vec4(minVal + HSMAlpha, maxVal + HSMBeta, 0.0, 1.0));
+}

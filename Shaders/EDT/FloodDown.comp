@@ -1,0 +1,42 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer InBuffer {
+    int inSites[];
+};
+
+layout(std430, binding = 1) writeonly buffer OutBuffer {
+    int outSites[];
+};
+
+uniform int width;
+uniform int bandSize;
+
+const int MARKER = -32768;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+int packSite(ivec2 v) {
+    return (v.x & 0xFFFF) | (v.y << 16);
+}
+
+void main() {
+    int tx = int(gl_GlobalInvocationID.x);
+    if (tx >= width) {
+        return;
+    }
+    int ty = int(gl_WorkGroupID.y) * bandSize;
+    int id = ty * width + tx;
+
+    int packed1 = packSite(ivec2(MARKER));
+    for (int i = 0; i < bandSize; i++, id += width) {
+        int packed2 = inSites[id];
+        if (unpackSite(packed2).x != MARKER) {
+            packed1 = packed2;
+        }
+        outSites[id] = packed1;
+    }
+}

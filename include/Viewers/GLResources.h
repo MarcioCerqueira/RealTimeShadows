@@ -3,13 +3,14 @@
 
 #include <array>
 #include <concepts>
+#include <cstddef>
 #include <initializer_list>
+#include <memory>
 #include <source_location>
 #include <span>
 #include <string_view>
 #include <type_traits>
 #include <GL/glew.h>
-#include <GL/glut.h>
 #include <glm/glm.hpp>
 
 class Mesh;
@@ -23,7 +24,7 @@ int printOpenGLError(std::source_location location = std::source_location::curre
 
 class ShaderProgram {
   public:
-    ShaderProgram() = default;
+    ShaderProgram();
     ~ShaderProgram();
 
     ShaderProgram(const ShaderProgram &) = delete;
@@ -32,8 +33,11 @@ class ShaderProgram {
     ShaderProgram &operator=(ShaderProgram &&other) noexcept;
 
     [[nodiscard]] static ShaderProgram load(std::string_view vertPath, std::string_view fragPath);
+    [[nodiscard]] static ShaderProgram load(std::string_view vertPath, std::string_view geomPath,
+                                            std::string_view fragPath);
     [[nodiscard]] static ShaderProgram loadFullscreen(std::string_view fragPath);
     [[nodiscard]] static ShaderProgram loadShadowMap(std::string_view fragPath);
+    [[nodiscard]] static ShaderProgram loadCompute(std::string_view compPath);
 
     void use() const noexcept { glUseProgram(program); }
     static void unbind() noexcept { glUseProgram(0); }
@@ -42,11 +46,14 @@ class ShaderProgram {
     [[nodiscard]] explicit operator bool() const noexcept { return program != 0; }
     void reset() noexcept;
 
-    [[nodiscard]] GLint uniformLocation(const char *name) const noexcept { return glGetUniformLocation(program, name); }
+    [[nodiscard]] GLint uniformLocation(std::string_view name) const;
     [[nodiscard]] GLint attribLocation(const char *name) const noexcept { return glGetAttribLocation(program, name); }
 
-    void setUniform(const char *name, const GLUniformValue auto &value) const noexcept {
+    void setUniform(std::string_view name, const GLUniformValue auto &value) const {
         const GLint loc = uniformLocation(name);
+        if (loc == -1) {
+            return;
+        }
         using T = std::remove_cvref_t<decltype(value)>;
         if constexpr (std::same_as<T, int>) {
             glUniform1i(loc, value);
@@ -67,17 +74,18 @@ class ShaderProgram {
         }
     }
 
-    void setUniformArray(const char *name, std::span<const int> values) const noexcept;
-    void setUniformArray(const char *name, std::span<const float> values) const noexcept;
-    void setUniformArray(const char *name, std::span<const glm::vec4> values) const noexcept;
-    void setUniformArray(const char *name, std::span<const glm::mat4> values) const noexcept;
+    void setUniformArray(std::string_view name, std::span<const int> values) const;
+    void setUniformArray(std::string_view name, std::span<const float> values) const;
+    void setUniformArray(std::string_view name, std::span<const glm::vec4> values) const;
+    void setUniformArray(std::string_view name, std::span<const glm::mat4> values) const;
 
-    void bindTexture(int unit, const char *uniformName, GLuint texId, GLenum target = GL_TEXTURE_2D,
-                     bool generateMipmap = false) const noexcept;
+    void bindTexture(int unit, const char *uniformName, GLuint texId, bool generateMipmap = false) const;
 
   private:
-    explicit ShaderProgram(GLuint program) noexcept : program(program) {}
+    struct UniformCache;
+    explicit ShaderProgram(GLuint program) noexcept;
     GLuint program = 0;
+    mutable std::unique_ptr<UniformCache> uniformCache;
 };
 
 class Texture2D {
@@ -90,7 +98,7 @@ class Texture2D {
     Texture2D(Texture2D &&other) noexcept;
     Texture2D &operator=(Texture2D &&other) noexcept;
 
-    void createRGBA32F(int width, int height, GLint filter = GL_LINEAR_MIPMAP_LINEAR);
+    void createRGBA32F(int width, int height, GLint filter = GL_LINEAR_MIPMAP_LINEAR, bool allocateMipmaps = false);
     void createDepth32F(int width, int height);
     void createRGB8(int width, int height, const unsigned char *data);
     void generateMipmap() const noexcept;
@@ -100,7 +108,6 @@ class Texture2D {
     void reset() noexcept;
 
   private:
-    void ensureCreated() noexcept;
     GLuint handle = 0;
 };
 
@@ -122,7 +129,7 @@ class Texture2DArray {
     void reset() noexcept;
 
   private:
-    void createStorage(GLenum internalFormat, int width, int height, int layers);
+    void createStorage(GLenum internalFormat, int width, int height, int layers, bool isDepth);
     GLuint handle = 0;
 };
 
@@ -137,6 +144,7 @@ class Framebuffer {
     Framebuffer &operator=(Framebuffer &&other) noexcept;
 
     void create(GLuint depthTex, std::initializer_list<GLuint> colorTextures, bool checkStatus = false);
+    void createLayeredDepthOnly(GLuint depthTexArray, bool checkStatus = false);
     void bind() const noexcept { glBindFramebuffer(GL_FRAMEBUFFER, handle); }
     static void unbind() noexcept { glBindFramebuffer(GL_FRAMEBUFFER, 0); }
 
@@ -164,14 +172,13 @@ class FullscreenQuad {
     FullscreenQuad &operator=(FullscreenQuad &&other) noexcept;
 
     void init();
-    void draw(const ShaderProgram &shader) const noexcept;
+    void draw() const noexcept;
     void drawTexture(const ShaderProgram &shader, GLuint texture, int width, int height,
-                     bool generateMipmap = false) const noexcept;
+                     bool generateMipmap = false) const;
     void reset() noexcept;
 
   private:
-    GLuint vbo = 0;
-    GLuint ibo = 0;
+    GLuint vao = 0;
 };
 
 class MeshBuffers {
@@ -186,10 +193,14 @@ class MeshBuffers {
 
     void upload(const Mesh &mesh, GLenum usage = GL_STATIC_DRAW);
     void draw(const ShaderProgram &shader, const Mesh &mesh, std::span<const Texture2D> textures) const;
+    void drawGeometryOnly() const noexcept;
+    void drawInstanced(GLsizei instanceCount) const noexcept;
     void reset() noexcept;
 
   private:
+    GLuint vao = 0;
     std::array<GLuint, 5> vbos = {};
+    GLsizei indexCount = 0;
 };
 
 #endif

@@ -1,18 +1,21 @@
 #include "Viewers/GLResources.h"
 
 #include <algorithm>
-#include <charconv>
+#include <array>
+#include <bit>
 #include <compare>
 #include <concepts>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <print>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include "Scene/Mesh.h"
@@ -29,22 +32,58 @@ struct GLVersion {
     auto operator<=>(const GLVersion &) const = default;
 };
 
+const char *glErrorToString(GLenum error) noexcept {
+    switch (error) {
+    case GL_NO_ERROR:
+        return "GL_NO_ERROR";
+    case GL_INVALID_ENUM:
+        return "GL_INVALID_ENUM";
+    case GL_INVALID_VALUE:
+        return "GL_INVALID_VALUE";
+    case GL_INVALID_OPERATION:
+        return "GL_INVALID_OPERATION";
+    case GL_INVALID_FRAMEBUFFER_OPERATION:
+        return "GL_INVALID_FRAMEBUFFER_OPERATION";
+    case GL_OUT_OF_MEMORY:
+        return "GL_OUT_OF_MEMORY";
+    case GL_STACK_UNDERFLOW:
+        return "GL_STACK_UNDERFLOW";
+    case GL_STACK_OVERFLOW:
+        return "GL_STACK_OVERFLOW";
+    default:
+        return "unknown OpenGL error";
+    }
+}
+
+int computeMipLevels(int width, int height) noexcept {
+    const int maxDim = std::max({width, height, 1});
+    return static_cast<int>(std::bit_width(static_cast<unsigned int>(maxDim)));
+}
+
+bool isMipmapFilter(GLint filter) noexcept {
+    return filter == GL_LINEAR_MIPMAP_LINEAR || filter == GL_NEAREST_MIPMAP_NEAREST ||
+           filter == GL_LINEAR_MIPMAP_NEAREST || filter == GL_NEAREST_MIPMAP_LINEAR;
+}
+
+GLint magFilterForMinFilter(GLint filter) noexcept {
+    if (filter == GL_NEAREST || filter == GL_NEAREST_MIPMAP_NEAREST || filter == GL_NEAREST_MIPMAP_LINEAR) {
+        return GL_NEAREST;
+    }
+    return GL_LINEAR;
+}
+
 template <std::invocable<GLuint, GLenum, GLint *> GetIvFn,
           std::invocable<GLuint, GLsizei, GLsizei *, GLchar *> GetLogFn>
 void printInfoLog(GLuint handle, std::string_view label, GetIvFn getIv, GetLogFn getLog) {
     GLint infologLength = 0;
     GLsizei charsWritten = 0;
 
-    printOpenGLError();
     getIv(handle, GL_INFO_LOG_LENGTH, &infologLength);
-    printOpenGLError();
-
-    if (infologLength > 0) {
+    if (infologLength > 1) {
         std::string infoLog(static_cast<size_t>(infologLength), '\0');
         getLog(handle, infologLength, &charsWritten, infoLog.data());
         std::println("{} InfoLog:\n{}\n", label, infoLog.c_str());
     }
-    printOpenGLError();
 }
 
 std::filesystem::path resolveShaderPath(std::string_view relativePath) {
@@ -83,105 +122,85 @@ std::expected<std::string, std::string> readShaderFile(std::string_view filePath
     return source;
 }
 
-std::expected<GLVersion, std::string> getGlVersion() {
-    const auto *verstr = reinterpret_cast<const char *>(glGetString(GL_VERSION));
-    if (verstr == nullptr) {
-        return std::unexpected("Invalid GL_VERSION format!!!");
-    }
-
-    const std::string_view versionView(verstr);
-    const char *const end = versionView.data() + versionView.size();
-    GLVersion version;
-
-    const auto [majorEnd, majorEc] =
-        std::from_chars(versionView.data(), end, version.major); // NOLINT(bugprone-suspicious-stringview-data-usage)
-    if (majorEc != std::errc{} || majorEnd == end || *majorEnd != '.') {
-        return std::unexpected("Invalid GL_VERSION format!!!");
-    }
-
-    if (const auto [minorEnd, minorEc] = std::from_chars(majorEnd + 1, end, version.minor); minorEc != std::errc{}) {
-        return std::unexpected("Invalid GL_VERSION format!!!");
-    }
-
-    return version;
-}
-
-void ensureOpenGL2() {
+void ensureOpenGL45() {
     static bool versionChecked = false;
     if (versionChecked) {
         return;
     }
-    if (const auto version = getGlVersion(); version) {
-        std::println("GL_VERSION major={} minor={}", version->major, version->minor);
-        if (*version < GLVersion{.major = 2, .minor = 0}) {
-            throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
-        }
-    } else {
-        std::println(stderr, "{}", version.error());
-        throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
+    GLVersion version{};
+    glGetIntegerv(GL_MAJOR_VERSION, &version.major);
+    glGetIntegerv(GL_MINOR_VERSION, &version.minor);
+    std::println("GL_VERSION major={} minor={}", version.major, version.minor);
+    if (version < GLVersion{.major = 4, .minor = 5}) {
+        throw std::runtime_error("Support for OpenGL 4.5 Core Profile is required for RealTimeShadows.");
     }
     versionChecked = true;
 }
 
-GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shFragment) {
-    GLint vertCompiled = 0;
-    GLint fragCompiled = 0;
-    GLint linked = 0;
+GLuint compileStage(GLenum shaderType, const std::string &source, std::string_view label) {
+    const GLuint shader = glCreateShader(shaderType);
+    const GLchar *srcPtr = source.c_str();
+    glShaderSource(shader, 1, &srcPtr, nullptr);
+    glCompileShader(shader);
 
-    const GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
-    const GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
-
-    const GLchar *vertPtr = shVertex.c_str();
-    const GLchar *fragPtr = shFragment.c_str();
-    glShaderSource(vertexShader, 1, &vertPtr, nullptr);
-    glShaderSource(fragmentShader, 1, &fragPtr, nullptr);
-
-    glCompileShader(vertexShader);
-    printOpenGLError();
-    glGetShaderiv(vertexShader, GL_COMPILE_STATUS, &vertCompiled);
-    printInfoLog(vertexShader, "Shader", glGetShaderiv, glGetShaderInfoLog);
-
-    glCompileShader(fragmentShader);
-    printOpenGLError();
-    glGetShaderiv(fragmentShader, GL_COMPILE_STATUS, &fragCompiled);
-    printInfoLog(fragmentShader, "Shader", glGetShaderiv, glGetShaderInfoLog);
-
-    if (vertCompiled == 0 || fragCompiled == 0) {
-        glDeleteShader(vertexShader);
-        glDeleteShader(fragmentShader);
+    GLint compiled = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (compiled == 0) {
+        std::println(stderr, "ERROR: Failed to compile shader {}", label);
+        printInfoLog(shader, label, glGetShaderiv, glGetShaderInfoLog);
+        glDeleteShader(shader);
         return 0;
     }
+    return shader;
+}
 
+GLuint linkProgram(std::span<const GLuint> shaders, std::string_view label) {
     const GLuint program = glCreateProgram();
-    glAttachShader(program, vertexShader);
-    glAttachShader(program, fragmentShader);
-
+    for (GLuint shader : shaders) {
+        glAttachShader(program, shader);
+    }
     glLinkProgram(program);
-    printOpenGLError();
-    glGetProgramiv(program, GL_LINK_STATUS, &linked);
-    printInfoLog(program, "Program", glGetProgramiv, glGetProgramInfoLog);
 
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (linked == 0) {
+        std::println(stderr, "ERROR: Failed to link program {}", label);
+        printInfoLog(program, label, glGetProgramiv, glGetProgramInfoLog);
+    }
+
+    for (GLuint shader : shaders) {
+        glDetachShader(program, shader);
+        glDeleteShader(shader);
+    }
 
     if (linked == 0) {
         glDeleteProgram(program);
         return 0;
     }
-
     return program;
 }
 
+struct TransparentStringHash {
+    using is_transparent = void;
+
+    [[nodiscard]] size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+    [[nodiscard]] size_t operator()(const std::string &s) const noexcept { return std::hash<std::string_view>{}(s); }
+    [[nodiscard]] size_t operator()(const char *s) const noexcept { return std::hash<std::string_view>{}(s); }
+};
+
 } // namespace
+
+struct ShaderProgram::UniformCache {
+    std::unordered_map<std::string, GLint, TransparentStringHash, std::equal_to<>> locations;
+};
 
 int printOpenGLError(std::source_location location) {
     GLenum glErr = glGetError();
     int retCode = 0;
 
     while (glErr != GL_NO_ERROR) {
-        const GLubyte *errStr = gluErrorString(glErr);
-        std::println("glError in file {} @ line {}: {}", location.file_name(), location.line(),
-                     errStr != nullptr ? reinterpret_cast<const char *>(errStr) : "unknown error");
+        std::println(stderr, "glError in file {} @ line {}: {} (0x{:x})", location.file_name(), location.line(),
+                     glErrorToString(glErr), glErr);
         retCode = 1;
         glErr = glGetError();
     }
@@ -192,22 +211,28 @@ int printOpenGLError(std::source_location location) {
 // ShaderProgram
 // ---------------------------------------------------------------------------
 
+ShaderProgram::ShaderProgram() = default;
+
+ShaderProgram::ShaderProgram(GLuint program) noexcept : program(program) {}
+
 ShaderProgram::~ShaderProgram() {
     reset();
 }
 
-ShaderProgram::ShaderProgram(ShaderProgram &&other) noexcept : program(std::exchange(other.program, 0u)) {}
+ShaderProgram::ShaderProgram(ShaderProgram &&other) noexcept
+    : program(std::exchange(other.program, 0u)), uniformCache(std::move(other.uniformCache)) {}
 
 ShaderProgram &ShaderProgram::operator=(ShaderProgram &&other) noexcept {
     if (this != &other) {
         reset();
         program = std::exchange(other.program, 0u);
+        uniformCache = std::move(other.uniformCache);
     }
     return *this;
 }
 
 ShaderProgram ShaderProgram::load(std::string_view vertPath, std::string_view fragPath) {
-    ensureOpenGL2();
+    ensureOpenGL45();
 
     const auto vertSrc = readShaderFile(vertPath);
     if (!vertSrc) {
@@ -221,12 +246,71 @@ ShaderProgram ShaderProgram::load(std::string_view vertPath, std::string_view fr
         throw std::runtime_error(std::format("Failed to read fragment shader: {}", fragPath));
     }
 
-    const GLuint handle = compileAndLinkProgram(*vertSrc, *fragSrc);
-    if (handle == 0) {
-        throw std::runtime_error(std::format("Failed to compile/link shader: {} + {}", vertPath, fragPath));
+    const GLuint vs = compileStage(GL_VERTEX_SHADER, *vertSrc, vertPath);
+    if (vs == 0) {
+        throw std::runtime_error(std::format("Failed to compile vertex shader: {}", vertPath));
     }
 
-    glUseProgram(0);
+    const GLuint fs = compileStage(GL_FRAGMENT_SHADER, *fragSrc, fragPath);
+    if (fs == 0) {
+        glDeleteShader(vs);
+        throw std::runtime_error(std::format("Failed to compile fragment shader: {}", fragPath));
+    }
+
+    const std::array stages{vs, fs};
+    const GLuint handle = linkProgram(stages, std::format("{} + {}", vertPath, fragPath));
+    if (handle == 0) {
+        throw std::runtime_error(std::format("Failed to link shader: {} + {}", vertPath, fragPath));
+    }
+
+    return ShaderProgram(handle);
+}
+
+ShaderProgram ShaderProgram::load(std::string_view vertPath, std::string_view geomPath, std::string_view fragPath) {
+    ensureOpenGL45();
+
+    const auto vertSrc = readShaderFile(vertPath);
+    if (!vertSrc) {
+        std::println(stderr, "ERROR: {}", vertSrc.error());
+        throw std::runtime_error(std::format("Failed to read vertex shader: {}", vertPath));
+    }
+
+    const auto geomSrc = readShaderFile(geomPath);
+    if (!geomSrc) {
+        std::println(stderr, "ERROR: {}", geomSrc.error());
+        throw std::runtime_error(std::format("Failed to read geometry shader: {}", geomPath));
+    }
+
+    const auto fragSrc = readShaderFile(fragPath);
+    if (!fragSrc) {
+        std::println(stderr, "ERROR: {}", fragSrc.error());
+        throw std::runtime_error(std::format("Failed to read fragment shader: {}", fragPath));
+    }
+
+    const GLuint vs = compileStage(GL_VERTEX_SHADER, *vertSrc, vertPath);
+    if (vs == 0) {
+        throw std::runtime_error(std::format("Failed to compile vertex shader: {}", vertPath));
+    }
+
+    const GLuint gs = compileStage(GL_GEOMETRY_SHADER, *geomSrc, geomPath);
+    if (gs == 0) {
+        glDeleteShader(vs);
+        throw std::runtime_error(std::format("Failed to compile geometry shader: {}", geomPath));
+    }
+
+    const GLuint fs = compileStage(GL_FRAGMENT_SHADER, *fragSrc, fragPath);
+    if (fs == 0) {
+        glDeleteShader(vs);
+        glDeleteShader(gs);
+        throw std::runtime_error(std::format("Failed to compile fragment shader: {}", fragPath));
+    }
+
+    const std::array stages{vs, gs, fs};
+    const GLuint handle = linkProgram(stages, std::format("{} + {} + {}", vertPath, geomPath, fragPath));
+    if (handle == 0) {
+        throw std::runtime_error(std::format("Failed to link shader: {} + {} + {}", vertPath, geomPath, fragPath));
+    }
+
     return ShaderProgram(handle);
 }
 
@@ -238,43 +322,97 @@ ShaderProgram ShaderProgram::loadShadowMap(std::string_view fragPath) {
     return load(kShadowMapVertPath, fragPath);
 }
 
+ShaderProgram ShaderProgram::loadCompute(std::string_view compPath) {
+    ensureOpenGL45();
+
+    const auto compSrc = readShaderFile(compPath);
+    if (!compSrc) {
+        std::println(stderr, "ERROR: {}", compSrc.error());
+        throw std::runtime_error(std::format("Failed to read compute shader: {}", compPath));
+    }
+
+    const GLuint cs = compileStage(GL_COMPUTE_SHADER, *compSrc, compPath);
+    if (cs == 0) {
+        throw std::runtime_error(std::format("Failed to compile compute shader: {}", compPath));
+    }
+
+    const std::array stages{cs};
+    const GLuint handle = linkProgram(stages, compPath);
+    if (handle == 0) {
+        throw std::runtime_error(std::format("Failed to link compute shader: {}", compPath));
+    }
+
+    return ShaderProgram(handle);
+}
+
+GLint ShaderProgram::uniformLocation(std::string_view name) const {
+    if (program == 0) {
+        return -1;
+    }
+    if (!uniformCache) {
+        uniformCache = std::make_unique<UniformCache>();
+    }
+    if (const auto it = uniformCache->locations.find(name); it != uniformCache->locations.end()) {
+        return it->second;
+    }
+    std::string key(name);
+    const GLint loc = glGetUniformLocation(program, key.c_str());
+    uniformCache->locations.emplace(std::move(key), loc);
+    return loc;
+}
+
 void ShaderProgram::reset() noexcept {
     if (program != 0) {
         glDeleteProgram(std::exchange(program, 0u));
     }
-}
-
-void ShaderProgram::setUniformArray(const char *name, std::span<const int> values) const noexcept {
-    if (!values.empty()) {
-        glUniform1iv(uniformLocation(name), static_cast<GLsizei>(values.size()), values.data());
+    if (uniformCache) {
+        uniformCache->locations.clear();
     }
 }
 
-void ShaderProgram::setUniformArray(const char *name, std::span<const float> values) const noexcept {
-    if (!values.empty()) {
-        glUniform1fv(uniformLocation(name), static_cast<GLsizei>(values.size()), values.data());
+void ShaderProgram::setUniformArray(std::string_view name, std::span<const int> values) const {
+    if (values.empty()) {
+        return;
+    }
+    if (const GLint loc = uniformLocation(name); loc != -1) {
+        glUniform1iv(loc, static_cast<GLsizei>(values.size()), values.data());
     }
 }
 
-void ShaderProgram::setUniformArray(const char *name, std::span<const glm::vec4> values) const noexcept {
-    if (!values.empty()) {
-        glUniform4fv(uniformLocation(name), static_cast<GLsizei>(values.size()), &values[0][0]);
+void ShaderProgram::setUniformArray(std::string_view name, std::span<const float> values) const {
+    if (values.empty()) {
+        return;
+    }
+    if (const GLint loc = uniformLocation(name); loc != -1) {
+        glUniform1fv(loc, static_cast<GLsizei>(values.size()), values.data());
     }
 }
 
-void ShaderProgram::setUniformArray(const char *name, std::span<const glm::mat4> values) const noexcept {
-    if (!values.empty()) {
-        glUniformMatrix4fv(uniformLocation(name), static_cast<GLsizei>(values.size()), GL_FALSE, &values[0][0][0]);
+void ShaderProgram::setUniformArray(std::string_view name, std::span<const glm::vec4> values) const {
+    if (values.empty()) {
+        return;
+    }
+    if (const GLint loc = uniformLocation(name); loc != -1) {
+        glUniform4fv(loc, static_cast<GLsizei>(values.size()), &values[0][0]);
     }
 }
 
-void ShaderProgram::bindTexture(int unit, const char *uniformName, GLuint texId, GLenum target,
-                                bool generateMipmap) const noexcept {
-    glUniform1i(uniformLocation(uniformName), unit);
-    glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
-    glBindTexture(target, texId);
-    if (generateMipmap) {
-        glGenerateMipmap(target);
+void ShaderProgram::setUniformArray(std::string_view name, std::span<const glm::mat4> values) const {
+    if (values.empty()) {
+        return;
+    }
+    if (const GLint loc = uniformLocation(name); loc != -1) {
+        glUniformMatrix4fv(loc, static_cast<GLsizei>(values.size()), GL_FALSE, &values[0][0][0]);
+    }
+}
+
+void ShaderProgram::bindTexture(int unit, const char *uniformName, GLuint texId, bool generateMipmap) const {
+    if (uniformName != nullptr) {
+        setUniform(uniformName, unit);
+    }
+    glBindTextureUnit(static_cast<GLuint>(unit), texId);
+    if (generateMipmap && texId != 0) {
+        glGenerateTextureMipmap(texId);
     }
 }
 
@@ -296,50 +434,52 @@ Texture2D &Texture2D::operator=(Texture2D &&other) noexcept {
     return *this;
 }
 
-void Texture2D::ensureCreated() noexcept {
-    if (handle == 0) {
-        glGenTextures(1, &handle);
-    }
-}
+void Texture2D::createRGBA32F(int width, int height, GLint filter, bool allocateMipmaps) {
+    reset();
+    glCreateTextures(GL_TEXTURE_2D, 1, &handle);
 
-void Texture2D::createRGBA32F(int width, int height, GLint filter) {
-    ensureCreated();
-    glBindTexture(GL_TEXTURE_2D, handle);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
-    glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    const bool usesMips = allocateMipmaps || isMipmapFilter(filter);
+    const GLsizei levels = usesMips ? computeMipLevels(width, height) : 1;
+    glTextureStorage2D(handle, levels, GL_RGBA32F, width, height);
+
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, magFilterForMinFilter(filter));
+    glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, filter);
 }
 
 void Texture2D::createDepth32F(int width, int height) {
-    ensureCreated();
-    glBindTexture(GL_TEXTURE_2D, handle);
-    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F_NV, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    reset();
+    glCreateTextures(GL_TEXTURE_2D, 1, &handle);
+    glTextureStorage2D(handle, 1, GL_DEPTH_COMPONENT32F, width, height);
+
+    glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+
+    // Core Profile depth textures default to (d, 0, 0, 1); swizzle so .r/.g/.b/.z all yield depth.
+    constexpr std::array<GLint, 4> kDepthSwizzle{GL_RED, GL_RED, GL_RED, GL_ONE};
+    glTextureParameteriv(handle, GL_TEXTURE_SWIZZLE_RGBA, kDepthSwizzle.data());
 }
 
 void Texture2D::createRGB8(int width, int height, const unsigned char *data) {
-    ensureCreated();
-    glBindTexture(GL_TEXTURE_2D, handle);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
+    reset();
+    glCreateTextures(GL_TEXTURE_2D, 1, &handle);
+    glTextureStorage2D(handle, 1, GL_RGB8, width, height);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    if (data != nullptr) {
+        glTextureSubImage2D(handle, 0, 0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, data);
+    }
 }
 
 void Texture2D::generateMipmap() const noexcept {
-    glBindTexture(GL_TEXTURE_2D, handle);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    if (handle != 0) {
+        glGenerateTextureMipmap(handle);
+    }
 }
 
 void Texture2D::reset() noexcept {
@@ -367,24 +507,27 @@ Texture2DArray &Texture2DArray::operator=(Texture2DArray &&other) noexcept {
     return *this;
 }
 
-void Texture2DArray::createStorage(GLenum internalFormat, int width, int height, int layers) {
-    if (handle == 0) {
-        glGenTextures(1, &handle);
+void Texture2DArray::createStorage(GLenum internalFormat, int width, int height, int layers, bool isDepth) {
+    reset();
+    glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &handle);
+    glTextureStorage3D(handle, 1, internalFormat, width, height, layers);
+    glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+
+    if (isDepth) {
+        constexpr std::array<GLint, 4> kDepthSwizzle{GL_RED, GL_RED, GL_RED, GL_ONE};
+        glTextureParameteriv(handle, GL_TEXTURE_SWIZZLE_RGBA, kDepthSwizzle.data());
     }
-    glBindTexture(GL_TEXTURE_2D_ARRAY, handle);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    glTexStorage3D(GL_TEXTURE_2D_ARRAY, 1, internalFormat, width, height, layers);
 }
 
 void Texture2DArray::createDepth32F(int width, int height, int layers) {
-    createStorage(GL_DEPTH_COMPONENT32F_NV, width, height, layers);
+    createStorage(GL_DEPTH_COMPONENT32F, width, height, layers, true);
 }
 
 void Texture2DArray::createRGBA8(int width, int height, int layers) {
-    createStorage(GL_RGBA8, width, height, layers);
+    createStorage(GL_RGBA8, width, height, layers, false);
 }
 
 void Texture2DArray::reset() noexcept {
@@ -413,50 +556,68 @@ Framebuffer &Framebuffer::operator=(Framebuffer &&other) noexcept {
 }
 
 void Framebuffer::create(GLuint depthTex, std::initializer_list<GLuint> colorTextures, bool checkStatus) {
-    if (handle == 0) {
-        glGenFramebuffers(1, &handle);
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, handle);
+    reset();
+    glCreateFramebuffers(1, &handle);
+
     if (depthTex != 0) {
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTex, 0);
+        glNamedFramebufferTexture(handle, GL_DEPTH_ATTACHMENT, depthTex, 0);
     }
 
-    std::vector<GLenum> drawBuffers;
-    drawBuffers.reserve(colorTextures.size());
-    int index = 0;
-    for (GLuint tex : colorTextures) {
-        const auto attachment = static_cast<GLenum>(GL_COLOR_ATTACHMENT0 + index);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_2D, tex, 0);
-        drawBuffers.push_back(attachment);
-        index++;
+    if (colorTextures.size() == 0uz) {
+        glNamedFramebufferDrawBuffer(handle, GL_NONE);
+        glNamedFramebufferReadBuffer(handle, GL_NONE);
+    } else {
+        std::vector<GLenum> drawBuffers;
+        drawBuffers.reserve(colorTextures.size());
+        int index = 0;
+        for (GLuint tex : colorTextures) {
+            const auto attachment = static_cast<GLenum>(GL_COLOR_ATTACHMENT0 + index);
+            glNamedFramebufferTexture(handle, attachment, tex, 0);
+            drawBuffers.push_back(attachment);
+            index++;
+        }
+        glNamedFramebufferDrawBuffers(handle, static_cast<GLsizei>(drawBuffers.size()), drawBuffers.data());
     }
 
-    if (drawBuffers.size() > 1uz) {
-        glDrawBuffers(static_cast<GLsizei>(drawBuffers.size()), drawBuffers.data());
+    if (checkStatus) {
+        const GLenum status = glCheckNamedFramebufferStatus(handle, GL_FRAMEBUFFER);
+        if (status == GL_FRAMEBUFFER_COMPLETE) {
+            std::println("FBO OK");
+        } else {
+            std::println(stderr, "ERROR: Framebuffer incomplete (status=0x{:x})", status);
+        }
     }
+}
 
-    if (checkStatus && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        std::println("FBO OK");
+void Framebuffer::createLayeredDepthOnly(GLuint depthTexArray, bool checkStatus) {
+    reset();
+    glCreateFramebuffers(1, &handle);
+    glNamedFramebufferTexture(handle, GL_DEPTH_ATTACHMENT, depthTexArray, 0);
+    glNamedFramebufferDrawBuffer(handle, GL_NONE);
+    glNamedFramebufferReadBuffer(handle, GL_NONE);
+
+    if (checkStatus) {
+        const GLenum status = glCheckNamedFramebufferStatus(handle, GL_FRAMEBUFFER);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            std::println(stderr, "ERROR: Layered depth-only framebuffer incomplete (status=0x{:x})", status);
+        }
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void Framebuffer::attachDepthTexture(GLuint tex, int level) const noexcept {
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, tex, level);
+    glNamedFramebufferTexture(handle, GL_DEPTH_ATTACHMENT, tex, level);
 }
 
 void Framebuffer::attachDepthLayer(GLuint texArray, int layer) const noexcept {
-    glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, texArray, 0, layer);
+    glNamedFramebufferTextureLayer(handle, GL_DEPTH_ATTACHMENT, texArray, 0, layer);
 }
 
 void Framebuffer::attachColorTexture(GLuint tex, int attachment, int level) const noexcept {
-    glFramebufferTexture2D(GL_FRAMEBUFFER, static_cast<GLenum>(GL_COLOR_ATTACHMENT0 + attachment), GL_TEXTURE_2D, tex,
-                           level);
+    glNamedFramebufferTexture(handle, static_cast<GLenum>(GL_COLOR_ATTACHMENT0 + attachment), tex, level);
 }
 
 void Framebuffer::attachColorLayer(GLuint texArray, int layer, int attachment) const noexcept {
-    glFramebufferTextureLayer(GL_FRAMEBUFFER, static_cast<GLenum>(GL_COLOR_ATTACHMENT0 + attachment), texArray, 0,
-                              layer);
+    glNamedFramebufferTextureLayer(handle, static_cast<GLenum>(GL_COLOR_ATTACHMENT0 + attachment), texArray, 0, layer);
 }
 
 void Framebuffer::reset() noexcept {
@@ -467,124 +628,112 @@ void Framebuffer::reset() noexcept {
 }
 
 // ---------------------------------------------------------------------------
-// FullscreenQuad
+// FullscreenQuad (VBO-less 3-vertex fullscreen triangle)
 // ---------------------------------------------------------------------------
 
 FullscreenQuad::~FullscreenQuad() {
     reset();
 }
 
-FullscreenQuad::FullscreenQuad(FullscreenQuad &&other) noexcept
-    : vbo(std::exchange(other.vbo, 0u)), ibo(std::exchange(other.ibo, 0u)) {}
+FullscreenQuad::FullscreenQuad(FullscreenQuad &&other) noexcept : vao(std::exchange(other.vao, 0u)) {}
 
 FullscreenQuad &FullscreenQuad::operator=(FullscreenQuad &&other) noexcept {
     if (this != &other) {
         reset();
-        vbo = std::exchange(other.vbo, 0u);
-        ibo = std::exchange(other.ibo, 0u);
+        vao = std::exchange(other.vao, 0u);
     }
     return *this;
 }
 
 void FullscreenQuad::init() {
-    if (vbo != 0) {
-        return;
+    if (vao == 0) {
+        glCreateVertexArrays(1, &vao);
     }
-
-    auto createStaticBuffer = [](GLuint &buffer, GLenum target, const auto &data) static {
-        const auto bytes = std::as_bytes(std::span{data});
-        glGenBuffers(1, &buffer);
-        glBindBuffer(target, buffer);
-        glBufferData(target, static_cast<GLsizeiptr>(bytes.size()), bytes.data(), GL_STATIC_DRAW);
-    };
-
-    constexpr std::array quadCoords{-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
-    createStaticBuffer(vbo, GL_ARRAY_BUFFER, quadCoords);
-
-    constexpr auto quadElements = std::to_array<GLuint>({3, 1, 0, 2, 3, 0});
-    createStaticBuffer(ibo, GL_ELEMENT_ARRAY_BUFFER, quadElements);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
-void FullscreenQuad::draw(const ShaderProgram &shader) const noexcept {
-    const GLint attributeTexcoord = shader.attribLocation("texcoord");
-    glEnableVertexAttribArray(attributeTexcoord);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glVertexAttribPointer(attributeTexcoord, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
-    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
-
-    glDisableVertexAttribArray(attributeTexcoord);
+void FullscreenQuad::draw() const noexcept {
+    glBindVertexArray(vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
 void FullscreenQuad::drawTexture(const ShaderProgram &shader, GLuint texture, int width, int height,
-                                 bool generateMipmap) const noexcept {
+                                 bool generateMipmap) const {
+    glDisable(GL_DEPTH_TEST);
     shader.use();
     shader.setUniform("width", width);
     shader.setUniform("height", height);
-    shader.bindTexture(7, "image", texture, GL_TEXTURE_2D, generateMipmap);
-    draw(shader);
-    glActiveTexture(GL_TEXTURE7);
-    glDisable(GL_TEXTURE_2D);
+    shader.bindTexture(7, "image", texture, generateMipmap);
+    draw();
     ShaderProgram::unbind();
 }
 
 void FullscreenQuad::reset() noexcept {
-    for (GLuint *buffer : std::array{&vbo, &ibo}) {
-        if (*buffer != 0) {
-            const GLuint released = std::exchange(*buffer, 0u);
-            glDeleteBuffers(1, &released);
-        }
+    if (vao != 0) {
+        const GLuint released = std::exchange(vao, 0u);
+        glDeleteVertexArrays(1, &released);
     }
 }
 
 // ---------------------------------------------------------------------------
-// MeshBuffers
+// MeshBuffers (DSA + VAO with fixed attribute locations)
 // ---------------------------------------------------------------------------
 
 MeshBuffers::~MeshBuffers() {
     reset();
 }
 
-MeshBuffers::MeshBuffers(MeshBuffers &&other) noexcept : vbos(std::exchange(other.vbos, {})) {}
+MeshBuffers::MeshBuffers(MeshBuffers &&other) noexcept
+    : vao(std::exchange(other.vao, 0u)), vbos(std::exchange(other.vbos, {})),
+      indexCount(std::exchange(other.indexCount, 0)) {}
 
 MeshBuffers &MeshBuffers::operator=(MeshBuffers &&other) noexcept {
     if (this != &other) {
         reset();
+        vao = std::exchange(other.vao, 0u);
         vbos = std::exchange(other.vbos, {});
+        indexCount = std::exchange(other.indexCount, 0);
     }
     return *this;
 }
 
 void MeshBuffers::upload(const Mesh &mesh, GLenum usage) {
+    if (vao == 0) {
+        glCreateVertexArrays(1, &vao);
+    }
     if (vbos[0] == 0) {
-        glGenBuffers(static_cast<GLsizei>(vbos.size()), vbos.data());
+        glCreateBuffers(static_cast<GLsizei>(vbos.size()), vbos.data());
     }
 
-    auto uploadBuffer = [usage](GLenum target, GLuint vbo, const auto &buffer) {
-        const auto bytes = std::as_bytes(std::span{buffer});
-        glBindBuffer(target, vbo);
-        glBufferData(target, static_cast<GLsizeiptr>(bytes.size()), bytes.data(), usage);
+    auto configureVec3Attrib = [this, usage](GLuint attribIndex, GLuint buffer, const auto &data,
+                                             GLboolean normalized) {
+        if (data.empty()) {
+            glDisableVertexArrayAttrib(vao, attribIndex);
+            return;
+        }
+        const auto bytes = std::as_bytes(std::span{data});
+        glNamedBufferData(buffer, static_cast<GLsizeiptr>(bytes.size()), bytes.data(), usage);
+        glVertexArrayVertexBuffer(vao, attribIndex, buffer, 0, static_cast<GLsizei>(3 * sizeof(float)));
+        glVertexArrayAttribFormat(vao, attribIndex, 3, GL_FLOAT, normalized, 0);
+        glVertexArrayAttribBinding(vao, attribIndex, attribIndex);
+        glEnableVertexArrayAttrib(vao, attribIndex);
     };
 
-    uploadBuffer(GL_ARRAY_BUFFER, vbos[0], mesh.getPointCloud());
-    uploadBuffer(GL_ARRAY_BUFFER, vbos[1], mesh.getNormalVector());
+    configureVec3Attrib(0u, vbos[0], mesh.getPointCloud(), GL_FALSE);
+    configureVec3Attrib(1u, vbos[1], mesh.getNormalVector(), GL_TRUE);
+    configureVec3Attrib(2u, vbos[2], mesh.getTextureCoords(), GL_FALSE);
+    configureVec3Attrib(3u, vbos[3], mesh.getColors(), GL_FALSE);
 
-    if (const auto &texCoords = mesh.getTextureCoords(); !texCoords.empty()) {
-        uploadBuffer(GL_ARRAY_BUFFER, vbos[2], texCoords);
-    }
-    if (const auto &colors = mesh.getColors(); !colors.empty()) {
-        uploadBuffer(GL_ARRAY_BUFFER, vbos[3], colors);
-    }
     if (const auto &indices = mesh.getIndices(); !indices.empty()) {
-        uploadBuffer(GL_ELEMENT_ARRAY_BUFFER, vbos[4], indices);
+        const auto bytes = std::as_bytes(std::span{indices});
+        glNamedBufferData(vbos[4], static_cast<GLsizeiptr>(bytes.size()), bytes.data(), usage);
+        glVertexArrayElementBuffer(vao, vbos[4]);
+        indexCount = static_cast<GLsizei>(indices.size());
+    } else {
+        indexCount = 0;
     }
 }
 
 void MeshBuffers::draw(const ShaderProgram &shader, const Mesh &mesh, std::span<const Texture2D> textures) const {
-    const int numberOfIndices = mesh.getIndicesSize();
-    const int numberOfTexCoords = mesh.getTextureCoordsSize();
     const int numberOfColors = mesh.getColorsSize();
     const bool textureFromImage = mesh.textureFromImage();
     const int numberOfTextures = std::min(mesh.getNumberOfTextures(), static_cast<int>(textures.size()));
@@ -599,56 +748,33 @@ void MeshBuffers::draw(const ShaderProgram &shader, const Mesh &mesh, std::span<
         }
     }
 
-    const GLint attributeVert = shader.attribLocation("vertex");
-    glEnableVertexAttribArray(attributeVert);
-    glBindBuffer(GL_ARRAY_BUFFER, vbos[0]);
-    glVertexAttribPointer(attributeVert, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    drawGeometryOnly();
+}
 
-    const GLint attributeNorm = shader.attribLocation("normal");
-    glEnableVertexAttribArray(attributeNorm);
-    glBindBuffer(GL_ARRAY_BUFFER, vbos[1]);
-    glVertexAttribPointer(attributeNorm, 3, GL_FLOAT, GL_TRUE, 0, nullptr);
-
-    GLint attributeUv = -1;
-    if (numberOfTexCoords > 0) {
-        attributeUv = shader.attribLocation("uv");
-        glEnableVertexAttribArray(attributeUv);
-        glBindBuffer(GL_ARRAY_BUFFER, vbos[2]);
-        glVertexAttribPointer(attributeUv, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+void MeshBuffers::drawGeometryOnly() const noexcept {
+    if (vao == 0 || indexCount <= 0) {
+        return;
     }
+    glBindVertexArray(vao);
+    glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, nullptr);
+}
 
-    GLint attributeColor = -1;
-    if (numberOfColors > 0) {
-        attributeColor = shader.attribLocation("color");
-        glEnableVertexAttribArray(attributeColor);
-        glBindBuffer(GL_ARRAY_BUFFER, vbos[3]);
-        glVertexAttribPointer(attributeColor, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+void MeshBuffers::drawInstanced(GLsizei instanceCount) const noexcept {
+    if (vao == 0 || indexCount <= 0 || instanceCount <= 0) {
+        return;
     }
-
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vbos[4]);
-    glDrawElements(GL_TRIANGLES, numberOfIndices, GL_UNSIGNED_INT, nullptr);
-
-    glDisableVertexAttribArray(attributeVert);
-    glDisableVertexAttribArray(attributeNorm);
-
-    if (numberOfTexCoords > 0) {
-        glDisableVertexAttribArray(attributeUv);
-    }
-    if (numberOfColors > 0) {
-        glDisableVertexAttribArray(attributeColor);
-    }
-
-    if (textureFromImage) {
-        for (int tex = 0; tex < numberOfTextures; tex++) {
-            glActiveTexture(static_cast<GLenum>(GL_TEXTURE2 + tex));
-            glDisable(GL_TEXTURE_2D);
-        }
-    }
+    glBindVertexArray(vao);
+    glDrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, nullptr, instanceCount);
 }
 
 void MeshBuffers::reset() noexcept {
+    if (vao != 0) {
+        const GLuint released = std::exchange(vao, 0u);
+        glDeleteVertexArrays(1, &released);
+    }
     if (vbos[0] != 0) {
         glDeleteBuffers(static_cast<GLsizei>(vbos.size()), vbos.data());
         vbos.fill(0u);
     }
+    indexCount = 0;
 }

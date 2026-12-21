@@ -7,10 +7,6 @@
 #include <utility>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#ifdef RTS_HAS_CUDA
-#include <cuda_runtime_api.h>
-#include "EDT/pba2D.h"
-#endif
 
 glm::mat4 makeBiasMatrix() noexcept {
     glm::mat4 bias(0.0f);
@@ -26,7 +22,6 @@ glm::mat4 makeBiasMatrix() noexcept {
 
 void AppContext::initCommonResources(const std::filesystem::path &configurationFile) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glShadeModel(GL_SMOOTH);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
     scene = std::make_unique<Mesh>();
@@ -181,17 +176,7 @@ void AppContext::configureGBufferUniforms(const ShaderProgram &shader, GLuint op
     if (optionalShadowTex != 0) {
         shader.setUniform("hardShadowMap", 11);
         shader.setUniform("shadowIntensityMap", 11);
-        glActiveTexture(GL_TEXTURE11);
-        glBindTexture(GL_TEXTURE_2D, optionalShadowTex);
-    }
-
-    for (GLenum unit : std::array{GL_TEXTURE8, GL_TEXTURE9, GL_TEXTURE10}) {
-        glActiveTexture(unit);
-        glDisable(GL_TEXTURE_2D);
-    }
-    if (optionalShadowTex != 0) {
-        glActiveTexture(GL_TEXTURE11);
-        glDisable(GL_TEXTURE_2D);
+        glBindTextureUnit(11, optionalShadowTex);
     }
 }
 
@@ -302,8 +287,7 @@ void AppContext::configureShadowUniforms(const ShaderProgram &shader) const {
         if (p.useSoftShadowMap) {
             shader.setUniform("softShadowMap", 1);
             shader.setUniform("shadowIntensityMap", 1);
-            glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, p.softShadowMap);
+            glBindTextureUnit(1, p.softShadowMap);
         } else if (screenSpace && (p.useHardShadowMap || p.usePartialAverageBlockerDepthMap)) {
             shader.bindTexture(1, "hardShadowMap", p.hardShadowMap);
         } else if (isSoftMomentOrExp) {
@@ -314,7 +298,7 @@ void AppContext::configureShadowUniforms(const ShaderProgram &shader) const {
     if (p.useHierarchicalShadowMap) {
         shader.bindTexture(11, "hierarchicalShadowMap", p.hierarchicalShadowMap);
     } else if (isMonteCarlo || isAdaptive) {
-        shader.bindTexture(11, "shadowMapArray", p.shadowMapArray, GL_TEXTURE_2D_ARRAY);
+        shader.bindTexture(11, "shadowMapArray", p.shadowMapArray);
     }
 
     if (p.revectorizationQuadTreeEvaluation) {
@@ -322,42 +306,11 @@ void AppContext::configureShadowUniforms(const ShaderProgram &shader) const {
         shader.setUniform("visibilityMap", 13);
     }
     if (isRBAdaptive) {
-        glActiveTexture(GL_TEXTURE12);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, p.discontinuityMapArray);
-        glActiveTexture(GL_TEXTURE13);
-        glBindTexture(GL_TEXTURE_2D, p.visibilityMap);
+        glBindTextureUnit(12, p.discontinuityMapArray);
+        glBindTextureUnit(13, p.visibilityMap);
     }
 
     configureLinearizationUniforms(shader);
-
-    glActiveTexture(GL_TEXTURE0);
-    glDisable(GL_TEXTURE_2D);
-
-    if (p.renderFromGBuffer) {
-        for (GLenum unit : std::array{GL_TEXTURE8, GL_TEXTURE9, GL_TEXTURE10}) {
-            glActiveTexture(unit);
-            glDisable(GL_TEXTURE_2D);
-        }
-        if ((screenSpace && (p.useHardShadowMap || p.usePartialAverageBlockerDepthMap)) || isSoftMomentOrExp) {
-            glActiveTexture(GL_TEXTURE1);
-            glDisable(GL_TEXTURE_2D);
-        }
-    }
-
-    if (p.useHierarchicalShadowMap) {
-        glActiveTexture(GL_TEXTURE11);
-        glDisable(GL_TEXTURE_2D);
-    } else if (isMonteCarlo && isAdaptive) {
-        glActiveTexture(GL_TEXTURE11);
-        glDisable(GL_TEXTURE_2D_ARRAY);
-    }
-
-    if (isRBAdaptive) {
-        glActiveTexture(GL_TEXTURE12);
-        glDisable(GL_TEXTURE_2D_ARRAY);
-        glActiveTexture(GL_TEXTURE13);
-        glDisable(GL_TEXTURE_2D);
-    }
 }
 
 void AppContext::configureRevectorizationUniforms(const ShaderProgram &shader) const {
@@ -388,9 +341,7 @@ void AppContext::configureRevectorizationUniforms(const ShaderProgram &shader) c
     shader.setUniform("RPCFPlusRSMSS", t == RPCFPlusRSMSS);
     shader.setUniform("EDTSM", t == EDTSM);
 
-    shader.bindTexture(7, "shadowMap", p.shadowMap, GL_TEXTURE_2D, true);
-    glActiveTexture(GL_TEXTURE7);
-    glDisable(GL_TEXTURE_2D);
+    shader.bindTexture(7, "shadowMap", p.shadowMap);
 }
 
 void AppContext::configureSeparableFilterUniforms(const ShaderProgram &shader, std::span<const float> kernel,
@@ -422,8 +373,6 @@ void AppContext::renderGBuffer(const glm::vec3 &shadingLightPos) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     commonGBufferShader.use();
-    glDisable(GL_LIGHTING);
-    glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
 
@@ -442,13 +391,11 @@ void AppContext::renderDeferredShading(GLuint shadowIntensityTex, const glm::vec
     glBindFramebuffer(GL_FRAMEBUFFER, outputFBO);
     glViewport(0, 0, windowWidth, windowHeight);
     glClearColor(0.63f, 0.82f, 0.96f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT);
 
     commonPhongShadingShader.use();
-    glDisable(GL_LIGHTING);
-    glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_DEPTH_TEST);
 
     const glm::mat4 proj = cameraProjectionMatrix();
     const glm::mat4 view = cameraViewMatrix();
@@ -457,7 +404,7 @@ void AppContext::renderDeferredShading(GLuint shadowIntensityTex, const glm::vec
     configureGBufferUniforms(commonPhongShadingShader, shadowIntensityTex);
     commonPhongShadingShader.setUniform("shadowIntensity", shadowParams.shadowIntensity);
     configurePhongUniforms(commonPhongShadingShader, proj, view, model, shadingLightPos, true);
-    fullscreenQuad.draw(commonPhongShadingShader);
+    fullscreenQuad.draw();
 
     ShaderProgram::unbind();
 }
@@ -481,8 +428,6 @@ void AppContext::renderSceneFromLightPOV(const ShaderProgram &shader, const glm:
 
     glPolygonOffset(4.0f, 20.0f);
     glEnable(GL_POLYGON_OFFSET_FILL);
-    glDisable(GL_LIGHTING);
-    glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
 
@@ -500,7 +445,7 @@ void AppContext::renderSceneFromLightPOV(const ShaderProgram &shader, const glm:
     }
 
     configurePhongUniforms(shader, proj, view, model, lightEye, false);
-    sceneBuffers.draw(shader, *scene, sceneTextures);
+    sceneBuffers.drawGeometryOnly();
     ShaderProgram::unbind();
 }
 
@@ -513,22 +458,12 @@ void AppContext::resetAllShadowParams(TechniqueId technique) {
     hasCameraNormalMatrix = false;
 }
 
-void AppContext::ensureCudaPbaInitialized() {
-#ifdef RTS_HAS_CUDA
-    if (!cudaPbaInitialized) {
-        cudaSetDevice(0);
-        pba2DInitialization(windowWidth, windowHeight);
-        cudaPbaInitialized = true;
-    }
-#endif
+void AppContext::ensurePba2DInitialized() {
+    pba2D.ensureInitialized(windowWidth, windowHeight);
 }
 
 void AppContext::cleanup() {
-#ifdef RTS_HAS_CUDA
-    if (std::exchange(cudaPbaInitialized, false)) {
-        pba2DDeinitialization();
-    }
-#endif
+    pba2D.reset();
 
     fullscreenQuad.reset();
     sceneBuffers.reset();

@@ -1,0 +1,97 @@
+#version 450 core
+
+layout(local_size_x = 4, local_size_y = 16) in;
+
+layout(std430, binding = 0) readonly buffer InBuffer {
+    int inSites[];
+};
+
+layout(std430, binding = 1) writeonly buffer OutBuffer {
+    int outSites[];
+};
+
+uniform int width;
+uniform int height;
+
+const int MARKER = -32768;
+
+shared int s_last1[4];
+shared int s_last2[4];
+shared int s_lasty[4];
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+int packSite(ivec2 v) {
+    return (v.x & 0xFFFF) | (v.y << 16);
+}
+
+void main() {
+    uint col = gl_LocalInvocationID.x;
+    int tid = int(gl_LocalInvocationID.y);
+    int tx = int(gl_WorkGroupID.x) * 4 + int(col);
+
+    int lasty = height - 1;
+    ivec2 last1 = ivec2(MARKER);
+    ivec2 last2 = ivec2(MARKER);
+
+    if (tid == 15) {
+        last2 = unpackSite(inSites[lasty * width + tx]);
+
+        if (last2.x == MARKER) {
+            lasty = last2.y;
+            last2 = (lasty >= 0) ? unpackSite(inSites[lasty * width + tx]) : ivec2(MARKER);
+        }
+
+        last1 = (last2.y >= 0) ? unpackSite(inSites[last2.y * width + tx]) : ivec2(MARKER);
+
+        s_last1[col] = packSite(last1);
+        s_last2[col] = packSite(last2);
+        s_lasty[col] = lasty;
+    }
+
+    barrier();
+
+    for (int ty = height - 1 - tid; ty >= 0; ty -= 16) {
+        last1 = unpackSite(s_last1[col]);
+        last2 = unpackSite(s_last2[col]);
+        lasty = s_lasty[col];
+
+        if (last2.x != MARKER) {
+            int dx = last2.x - tx;
+            int dy = lasty - ty;
+            uint best = uint(dx * dx + dy * dy);
+
+            while (last2.y >= 0) {
+                dx = last1.x - tx;
+                dy = last2.y - ty;
+                uint dist = uint(dx * dx + dy * dy);
+
+                if (dist > best) {
+                    break;
+                }
+
+                best = dist;
+                lasty = last2.y;
+                last2 = last1;
+
+                if (last2.y >= 0) {
+                    last1 = unpackSite(inSites[last2.y * width + tx]);
+                }
+            }
+        }
+
+        barrier();
+
+        outSites[ty * width + tx] = packSite(ivec2(last2.x, lasty));
+
+        if (tid == 15) {
+            s_last1[col] = packSite(last1);
+            s_last2[col] = packSite(last2);
+            s_lasty[col] = lasty;
+        }
+
+        barrier();
+    }
+}

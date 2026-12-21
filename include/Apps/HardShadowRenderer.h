@@ -1,15 +1,10 @@
 #ifndef HARD_SHADOW_RENDERER_H
 #define HARD_SHADOW_RENDERER_H
 
-#include <array>
 #include <vector>
 #include <GL/glew.h>
 #include "Apps/AppContext.h"
 #include "Viewers/GLResources.h"
-#ifdef RTS_HAS_CUDA
-#include <cuda_gl_interop.h>
-#include <cuda_runtime_api.h>
-#endif
 
 class HardShadowRenderer {
   public:
@@ -21,10 +16,7 @@ class HardShadowRenderer {
     void cleanup();
 
   private:
-#ifdef RTS_HAS_CUDA
-    void ensureCudaInitialized(AppContext &ctx);
     void filterHardShadowsUsingEDT(AppContext &ctx);
-#endif
     void displaySceneFromLightPOV(AppContext &ctx);
     void displaySceneFromGBuffer(AppContext &ctx, const ShaderProgram &shader);
     void renderShadowMap(AppContext &ctx);
@@ -39,11 +31,8 @@ class HardShadowRenderer {
 
     Texture2D shadowMapDepth;
     Texture2D shadowMapColor;
-    Texture2D filterXDepth;
     Texture2D filterXColor;
-    Texture2D filterYDepth;
     Texture2D filterYColor;
-    Texture2D hardShadowDepth;
     Texture2D hardShadowColor;
     Texture2D positionMapColor;
 
@@ -68,12 +57,6 @@ class HardShadowRenderer {
     ShaderProgram filteredRbsmShader;
 
     bool initialized = false;
-
-#ifdef RTS_HAS_CUDA
-    std::array<cudaGraphicsResource_t, 2> cudaResources = {};
-    float *gpuNormalizedEDTImage = nullptr;
-    bool cudaInitialized = false;
-#endif
 };
 
 #endif

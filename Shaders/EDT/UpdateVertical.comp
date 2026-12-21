@@ -1,0 +1,51 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer LinksBuffer {
+    int links[];
+};
+
+layout(std430, binding = 1) buffer ColorBuffer {
+    int colors[];
+};
+
+uniform int width;
+uniform int bandSize;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+void main() {
+    int tx = int(gl_GlobalInvocationID.x);
+    if (tx >= width) {
+        return;
+    }
+    int ty = int(gl_WorkGroupID.y) * bandSize;
+
+    int topPacked = links[ty * width + tx];
+    int bottomPacked = links[(ty + bandSize - 1) * width + tx];
+    ivec2 top = unpackSite(topPacked);
+    ivec2 bottom = unpackSite(bottomPacked);
+
+    int id = ty * width + tx;
+    for (int i = 0; i < bandSize; i++, id += width) {
+        int curPacked = colors[id];
+        int curY = ty + i;
+        int myDist = abs(unpackSite(curPacked).y - curY);
+
+        int distTop = abs(top.y - curY);
+        if (distTop < myDist) {
+            myDist = distTop;
+            curPacked = topPacked;
+        }
+
+        int distBottom = abs(bottom.y - curY);
+        if (distBottom < myDist) {
+            curPacked = bottomPacked;
+        }
+
+        colors[id] = curPacked;
+    }
+}

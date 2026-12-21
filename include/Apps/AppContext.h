@@ -6,8 +6,8 @@
 #include <span>
 #include <vector>
 #include <GL/glew.h>
-#include <GL/glut.h>
 #include <glm/glm.hpp>
+#include "EDT/Pba2DCompute.h"
 #include "IO/SceneLoader.h"
 #include "Scene/Mesh.h"
 #include "Viewers/GLResources.h"
@@ -69,7 +69,7 @@ struct AppContext {
     int penumbraSize = 1;
     int blockerSearchSize = 7;
 
-    bool cudaPbaInitialized = false;
+    Pba2DCompute pba2D;
 
     void initCommonResources(const std::filesystem::path &configurationFile);
     [[nodiscard]] glm::vec3 computeLightPosition() const;
@@ -96,7 +96,7 @@ struct AppContext {
                                  glm::mat4 *outLightMV = nullptr, glm::mat4 *outLightP = nullptr);
 
     void resetAllShadowParams(TechniqueId technique);
-    void ensureCudaPbaInitialized();
+    void ensurePba2DInitialized();
     void cleanup();
 };
 

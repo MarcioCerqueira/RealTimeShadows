@@ -3,9 +3,6 @@
 #include <cmath>
 #include <ranges>
 #include <utility>
-#ifdef RTS_HAS_CUDA
-#include "EDT/pba2D.h"
-#endif
 
 namespace {
 
@@ -38,21 +35,18 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
     gaussianKernelOrder = 7;
     gaussianKernel = buildGaussianKernel(gaussianKernelOrder);
 
-    shadowMapColor.createRGBA32F(shadowMapWidth, shadowMapHeight);
-    filterXColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight);
-    filterYColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight);
+    shadowMapColor.createRGBA32F(shadowMapWidth, shadowMapHeight, GL_LINEAR);
+    filterXColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_LINEAR);
+    filterYColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_LINEAR_MIPMAP_LINEAR);
     hardShadowColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
     positionMapColor.createRGBA32F(ctx.windowWidth, ctx.windowHeight, GL_NEAREST);
 
     shadowMapDepth.createDepth32F(shadowMapWidth, shadowMapHeight);
-    filterXDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
-    filterYDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
-    hardShadowDepth.createDepth32F(ctx.windowWidth, ctx.windowHeight);
 
     shadowFBO.create(shadowMapDepth.id(), {shadowMapColor.id()}, true);
-    filterXFBO.create(filterXDepth.id(), {filterXColor.id()}, true);
-    filterYFBO.create(filterYDepth.id(), {filterYColor.id()}, true);
-    hardShadowFBO.create(hardShadowDepth.id(), {hardShadowColor.id(), positionMapColor.id()}, true);
+    filterXFBO.create(0, {filterXColor.id()}, true);
+    filterYFBO.create(0, {filterYColor.id()}, true);
+    hardShadowFBO.create(0, {hardShadowColor.id(), positionMapColor.id()}, true);
 
     shadowMappingShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/Shadow.frag");
     momentsShader = ShaderProgram::loadShadowMap("Shaders/HardShadow/ShadowMap/Moments.frag");
@@ -67,21 +61,6 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
 
     initialized = true;
 }
-
-#ifdef RTS_HAS_CUDA
-void HardShadowRenderer::ensureCudaInitialized(AppContext &ctx) {
-    if (cudaInitialized) {
-        return;
-    }
-
-    ctx.ensureCudaPbaInitialized();
-    cudaGraphicsGLRegisterImage(&cudaResources[0], hardShadowColor.id(), GL_TEXTURE_2D, 0);
-    cudaGraphicsGLRegisterImage(&cudaResources[1], positionMapColor.id(), GL_TEXTURE_2D, 0);
-    cudaMalloc(reinterpret_cast<void **>(&gpuNormalizedEDTImage),
-               static_cast<size_t>(ctx.windowWidth) * static_cast<size_t>(ctx.windowHeight) * 4 * sizeof(float));
-    cudaInitialized = true;
-}
-#endif
 
 void HardShadowRenderer::selectTechnique(AppContext &ctx, TechniqueId technique) {
     ctx.resetAllShadowParams(technique);
@@ -116,7 +95,7 @@ void HardShadowRenderer::displaySceneFromLightPOV(AppContext &ctx) {
 
 void HardShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, const ShaderProgram &shader) {
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT);
 
     const glm::vec3 lightEye = flipLightForShading(ctx.computeLightPosition());
     ShadowParams &params = ctx.shadowParams;
@@ -127,10 +106,8 @@ void HardShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, const ShaderPr
     params.lightP = lightP;
 
     shader.use();
-    glDisable(GL_LIGHTING);
-    glDisable(GL_ALPHA_TEST);
     glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_DEPTH_TEST);
 
     ctx.configureGBufferUniforms(shader);
     if (params.isHardRevectorized()) {
@@ -143,7 +120,7 @@ void HardShadowRenderer::displaySceneFromGBuffer(AppContext &ctx, const ShaderPr
     const glm::mat4 view = ctx.cameraViewMatrix();
     const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
     ctx.configurePhongUniforms(shader, proj, view, model, lightEye, true);
-    ctx.fullscreenQuad.draw(shader);
+    ctx.fullscreenQuad.draw();
     ShaderProgram::unbind();
 }
 
@@ -162,17 +139,17 @@ void HardShadowRenderer::filterShadowMap(AppContext &ctx) {
                                       : logGaussianFilterShader;
 
     filterXFBO.bind();
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.configureSeparableFilterUniforms(shader, gaussianKernel, true, false);
-    ctx.fullscreenQuad.drawTexture(shader, shadowMapColor.id(), ctx.windowWidth, ctx.windowHeight, true);
+    ctx.fullscreenQuad.drawTexture(shader, shadowMapColor.id(), ctx.windowWidth, ctx.windowHeight, false);
     Framebuffer::unbind();
 
     filterYFBO.bind();
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.configureSeparableFilterUniforms(shader, gaussianKernel, false, true);
-    ctx.fullscreenQuad.drawTexture(shader, filterXColor.id(), ctx.windowWidth, ctx.windowHeight, true);
+    ctx.fullscreenQuad.drawTexture(shader, filterXColor.id(), ctx.windowWidth, ctx.windowHeight, false);
     Framebuffer::unbind();
 
     filterYColor.generateMipmap();
@@ -184,7 +161,6 @@ void HardShadowRenderer::computeHardShadows(AppContext &ctx) {
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     hardShadowFBO.bind();
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (t == ConservativeSMSR) {
         displaySceneFromGBuffer(ctx, conservativeRbsmShader);
     } else if (t == NonConservativeSMSR || t == RPCFPlusSMSR || t == EDTSM) {
@@ -197,43 +173,40 @@ void HardShadowRenderer::computeHardShadows(AppContext &ctx) {
     Framebuffer::unbind();
 }
 
-#ifdef RTS_HAS_CUDA
 void HardShadowRenderer::filterHardShadowsUsingEDT(AppContext &ctx) {
-    ensureCudaInitialized(ctx);
+    ctx.ensurePba2DInitialized();
 
     const ShadowParams &params = ctx.shadowParams;
-    pbaCudaBindTexture(cudaResources.data());
-    pba2DVoronoiDiagram(16, 16, 16);
-    pbaNormalizeEDT(gpuNormalizedEDTImage, static_cast<float>(params.penumbraSize) / 5.0f, params.shadowIntensity);
-    pbaCudaUnbindTexture(cudaResources.data());
+    ctx.pba2D.computeHardShadowEDT(hardShadowColor.id(), positionMapColor.id(),
+                                   static_cast<float>(params.penumbraSize) / 5.0f, params.shadowIntensity);
 
     const glm::vec3 lightEye = flipLightForShading(ctx.computeLightPosition());
     const glm::mat4 proj = ctx.cameraProjectionMatrix();
     const glm::mat4 view = ctx.cameraViewMatrix();
     const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
 
-    // Remove skeleton artifacts using screen-space Gaussian blur
+    // Remove skeleton artifacts using screen-space separable mean blur
     filterXFBO.bind();
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.configureSeparableFilterUniforms(meanFilterShader, gaussianKernelOrder, true, false, params.shadowIntensity);
     ctx.configurePhongUniforms(meanFilterShader, proj, view, model, lightEye, true);
     ctx.configureGBufferUniforms(meanFilterShader);
     ctx.configureLinearizationUniforms(meanFilterShader);
-    ctx.fullscreenQuad.drawTexture(meanFilterShader, hardShadowColor.id(), ctx.windowWidth, ctx.windowHeight, true);
+    ctx.fullscreenQuad.drawTexture(meanFilterShader, ctx.pba2D.outputTexture(), ctx.windowWidth, ctx.windowHeight,
+                                   false);
     Framebuffer::unbind();
 
     hardShadowFBO.bind();
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glClear(GL_COLOR_BUFFER_BIT);
     glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
     ctx.configureSeparableFilterUniforms(meanFilterShader, gaussianKernelOrder, false, true, params.shadowIntensity);
     ctx.configurePhongUniforms(meanFilterShader, proj, view, model, lightEye, true);
     ctx.configureGBufferUniforms(meanFilterShader);
     ctx.configureLinearizationUniforms(meanFilterShader);
-    ctx.fullscreenQuad.drawTexture(meanFilterShader, filterXColor.id(), ctx.windowWidth, ctx.windowHeight, true);
+    ctx.fullscreenQuad.drawTexture(meanFilterShader, filterXColor.id(), ctx.windowWidth, ctx.windowHeight, false);
     Framebuffer::unbind();
 }
-#endif
 
 void HardShadowRenderer::render(AppContext &ctx) {
     ensureInitialized(ctx);
@@ -250,11 +223,9 @@ void HardShadowRenderer::render(AppContext &ctx) {
     const glm::vec3 shadingLightEye = flipLightForShading(ctx.computeLightPosition());
     ctx.renderGBuffer(shadingLightEye);
     computeHardShadows(ctx);
-#ifdef RTS_HAS_CUDA
     if (params.technique == TechniqueId::EDTSM) {
         filterHardShadowsUsingEDT(ctx);
     }
-#endif
     ctx.renderDeferredShading(hardShadowColor.id(), shadingLightEye);
 }
 
@@ -266,19 +237,6 @@ void HardShadowRenderer::adjustGaussianKernelOrder(int delta) {
 }
 
 void HardShadowRenderer::cleanup() {
-#ifdef RTS_HAS_CUDA
-    if (std::exchange(cudaInitialized, false)) {
-        for (cudaGraphicsResource_t &res : cudaResources) {
-            if (res != nullptr) {
-                cudaGraphicsUnregisterResource(std::exchange(res, nullptr));
-            }
-        }
-        if (gpuNormalizedEDTImage != nullptr) {
-            cudaFree(std::exchange(gpuNormalizedEDTImage, nullptr));
-        }
-    }
-#endif
-
     if (std::exchange(initialized, false)) {
         shadowMappingShader.reset();
         momentsShader.reset();
@@ -298,11 +256,8 @@ void HardShadowRenderer::cleanup() {
 
         shadowMapDepth.reset();
         shadowMapColor.reset();
-        filterXDepth.reset();
         filterXColor.reset();
-        filterYDepth.reset();
         filterYColor.reset();
-        hardShadowDepth.reset();
         hardShadowColor.reset();
         positionMapColor.reset();
 

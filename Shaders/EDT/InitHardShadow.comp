@@ -1,0 +1,63 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) writeonly buffer SiteBuffer {
+    int outSites[];
+};
+
+layout(binding = 0) uniform sampler2D pbaImage;
+
+uniform int origWidth;
+uniform int origHeight;
+uniform int paddedWidth;
+uniform int paddedHeight;
+
+const int MARKER = -32768;
+
+int packSite(ivec2 v) {
+    return (v.x & 0xFFFF) | (v.y << 16);
+}
+
+float linearize(float depth) {
+    const float n = 1.0;
+    const float f = 1000.0;
+    return (2.0 * n) / (f + n - depth * (f - n));
+}
+
+void main() {
+    int px = int(gl_GlobalInvocationID.x);
+    int py = int(gl_GlobalInvocationID.y);
+    if (px >= paddedWidth || py >= paddedHeight) {
+        return;
+    }
+
+    int outIdx = py * paddedWidth + px;
+    if (px >= origWidth || py >= origHeight) {
+        outSites[outIdx] = packSite(ivec2(MARKER));
+        return;
+    }
+
+    vec4 imagePixel = texelFetch(pbaImage, ivec2(px, py), 0);
+    float linCenter = linearize(imagePixel.y);
+
+    for (int y = -1; y <= 1; y++) {
+        int ny = py + y;
+        if (ny < 0 || ny >= origHeight) {
+            continue;
+        }
+        for (int x = -1; x <= 1; x++) {
+            int nx = px + x;
+            if (nx < 0 || nx >= origWidth) {
+                continue;
+            }
+            vec4 p = texelFetch(pbaImage, ivec2(nx, ny), 0);
+            if (p.x != imagePixel.x && abs(linCenter - linearize(p.y)) <= 0.0025 && p.z == 1.0) {
+                outSites[outIdx] = packSite(ivec2(px, py));
+                return;
+            }
+        }
+    }
+
+    outSites[outIdx] = packSite(ivec2(MARKER));
+}

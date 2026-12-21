@@ -1,9 +1,13 @@
-uniform mat4 MVP;
-varying vec4 position;
-attribute vec3 vertex;
+#version 450 core
 
-void main(void) {
-    gl_Position = MVP * vec4(vertex, 1);
-    position = MVP * vec4(vertex, 1);
-    gl_FrontColor = gl_Color;
+uniform mat4 MVP;
+
+layout(location = 0) in vec3 vertex;
+
+out vec4 position;
+
+void main() {
+    vec4 clipPos = MVP * vec4(vertex, 1.0);
+    gl_Position = clipPos;
+    position = clipPos;
 }

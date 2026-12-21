@@ -1,0 +1,136 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer ColorBuffer {
+    int colors[];
+};
+
+layout(std430, binding = 1) coherent buffer LinksBuffer {
+    int links[];
+};
+
+uniform int width;
+uniform int bandSize;
+
+const int MARKER = -32768;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+int packSite(ivec2 v) {
+    return (v.x & 0xFFFF) | (v.y << 16);
+}
+
+float interpoint(int x1, int y1, int x2, int y2, int x0) {
+    float xM = float(x1 + x2) * 0.5;
+    float yM = float(y1 + y2) * 0.5;
+    float nx = float(x2 - x1);
+    float ny = float(y2 - y1);
+    return yM + nx * (xM - float(x0)) / ny;
+}
+
+void main() {
+    int tx = int(gl_GlobalInvocationID.x);
+    if (tx >= width) {
+        return;
+    }
+    int band1 = int(gl_WorkGroupID.y) * 2;
+    int band2 = band1 + 1;
+
+    ivec2 last1 = ivec2(0, -1);
+    ivec2 last2;
+    ivec2 current;
+
+    // Get the two last items of the first list
+    int lasty = band2 * bandSize - 1;
+    last2 = ivec2(unpackSite(colors[lasty * width + tx]).x, unpackSite(links[lasty * width + tx]).y);
+
+    if (last2.x == MARKER) {
+        lasty = last2.y;
+        if (lasty >= 0) {
+            last2 = ivec2(unpackSite(colors[lasty * width + tx]).x, unpackSite(links[lasty * width + tx]).y);
+        } else {
+            last2 = ivec2(MARKER);
+        }
+    }
+
+    if (last2.y >= 0) {
+        last1 = ivec2(unpackSite(colors[last2.y * width + tx]).x, unpackSite(links[last2.y * width + tx]).y);
+    }
+
+    // Get the first item of the second band
+    int firsty = band2 * bandSize;
+    current = ivec2(unpackSite(links[firsty * width + tx]).x, unpackSite(colors[firsty * width + tx]).x);
+
+    if (current.y == MARKER) {
+        firsty = current.x;
+        if (firsty >= 0) {
+            current = ivec2(unpackSite(links[firsty * width + tx]).x, unpackSite(colors[firsty * width + tx]).x);
+        } else {
+            current = ivec2(MARKER);
+        }
+    }
+
+    int top = 0;
+
+    while (top < 2 && current.y >= 0) {
+        while (last2.y >= 0) {
+            float i1 = interpoint(last1.x, last2.y, last2.x, lasty, tx);
+            float i2 = interpoint(last2.x, lasty, current.y, firsty, tx);
+
+            if (i1 < i2) {
+                break;
+            }
+
+            lasty = last2.y;
+            last2 = last1;
+            top--;
+
+            if (last1.y >= 0) {
+                last1 = ivec2(unpackSite(colors[last1.y * width + tx]).x, unpackSite(links[last1.y * width + tx]).y);
+            }
+        }
+
+        links[firsty * width + tx] = packSite(ivec2(current.x, lasty));
+
+        if (lasty >= 0) {
+            links[lasty * width + tx] = packSite(ivec2(firsty, last2.y));
+        }
+
+        last1 = last2;
+        last2 = ivec2(current.y, lasty);
+        lasty = firsty;
+        firsty = current.x;
+
+        top = max(1, top + 1);
+
+        if (firsty >= 0) {
+            current = ivec2(unpackSite(links[firsty * width + tx]).x, unpackSite(colors[firsty * width + tx]).x);
+        } else {
+            current = ivec2(MARKER);
+        }
+    }
+
+    // Update the head and tail pointer.
+    firsty = band1 * bandSize;
+    lasty = band2 * bandSize;
+    current = unpackSite(links[firsty * width + tx]);
+
+    if (current.y == MARKER && current.x < 0) {
+        last1 = unpackSite(links[lasty * width + tx]);
+        current.x = (last1.y == MARKER) ? last1.x : lasty;
+        links[firsty * width + tx] = packSite(current);
+    }
+
+    firsty = band1 * bandSize + bandSize - 1;
+    lasty = band2 * bandSize + bandSize - 1;
+    current = unpackSite(links[lasty * width + tx]);
+
+    if (current.x == MARKER && current.y < 0) {
+        last1 = unpackSite(links[firsty * width + tx]);
+        current.y = (last1.x == MARKER) ? last1.y : firsty;
+        links[lasty * width + tx] = packSite(current);
+    }
+}

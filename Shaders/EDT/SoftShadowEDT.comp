@@ -1,0 +1,62 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) readonly buffer NearestSiteBuffer {
+    int nearestSites[];
+};
+
+layout(binding = 0) uniform sampler2D pbaImage;
+layout(binding = 1) uniform sampler2D pbaGlobalPosition;
+layout(rgba32f, binding = 0) writeonly uniform image2D edtOutput;
+
+uniform int origWidth;
+uniform int origHeight;
+uniform int paddedWidth;
+uniform float shadowIntensity;
+
+const int MARKER = -32768;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+float linearize(float depth) {
+    const float n = 1.0;
+    const float f = 1000.0;
+    return (2.0 * n) / (f + n - depth * (f - n));
+}
+
+void main() {
+    int px = int(gl_GlobalInvocationID.x);
+    int py = int(gl_GlobalInvocationID.y);
+    if (px >= origWidth || py >= origHeight) {
+        return;
+    }
+
+    ivec2 site = unpackSite(nearestSites[py * paddedWidth + px]);
+    vec4 imagePixel = texelFetch(pbaImage, ivec2(px, py), 0);
+
+    if (site.x == MARKER) {
+        imageStore(edtOutput, ivec2(px, py), vec4(imagePixel.x, imagePixel.y, 0.0, 1.0));
+        return;
+    }
+
+    vec4 nearestSiteImagePixel = texelFetch(pbaImage, site, 0);
+    vec4 p1 = texelFetch(pbaGlobalPosition, ivec2(px, py), 0);
+    vec4 p2 = texelFetch(pbaGlobalPosition, site, 0);
+    float dist = distance(p1.xyz, p2.xyz);
+    float penumbraSize = nearestSiteImagePixel.w * 750.0;
+
+    float outShadow;
+    if (nearestSiteImagePixel.z != 1.0 || abs(linearize(nearestSiteImagePixel.y) - linearize(imagePixel.y)) > 0.0025 ||
+        dist > penumbraSize * 0.5) {
+        outShadow = imagePixel.x;
+    } else if (imagePixel.x == shadowIntensity) {
+        outShadow = mix(0.5 - dist / penumbraSize, 1.0, shadowIntensity);
+    } else {
+        outShadow = mix(0.5 + dist / penumbraSize, 1.0, shadowIntensity);
+    }
+
+    imageStore(edtOutput, ivec2(px, py), vec4(outShadow, imagePixel.y, 0.0, 1.0));
+}

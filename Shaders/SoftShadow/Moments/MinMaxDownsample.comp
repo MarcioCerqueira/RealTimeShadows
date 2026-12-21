@@ -1,0 +1,27 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D srcHsm;
+layout(rgba32f, binding = 0) writeonly uniform image2D dstHsm;
+
+uniform int dstWidth;
+uniform int dstHeight;
+uniform int srcLevel;
+
+void main() {
+    ivec2 dstCoord = ivec2(gl_GlobalInvocationID.xy);
+    if (dstCoord.x >= dstWidth || dstCoord.y >= dstHeight) {
+        return;
+    }
+
+    ivec2 base = dstCoord * 2;
+    vec2 s0 = texelFetch(srcHsm, base + ivec2(0, 0), srcLevel).xy;
+    vec2 s1 = texelFetch(srcHsm, base + ivec2(1, 0), srcLevel).xy;
+    vec2 s2 = texelFetch(srcHsm, base + ivec2(0, 1), srcLevel).xy;
+    vec2 s3 = texelFetch(srcHsm, base + ivec2(1, 1), srcLevel).xy;
+
+    float minVal = min(min(s0.x, s1.x), min(s2.x, s3.x));
+    float maxVal = max(max(s0.y, s1.y), max(s2.y, s3.y));
+    imageStore(dstHsm, dstCoord, vec4(minVal, maxVal, 0.0, 1.0));
+}

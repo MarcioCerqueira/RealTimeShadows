@@ -1,23 +1,23 @@
+#version 450 core
+
 uniform mat4 MVP;
-attribute vec3 vertex;
-attribute vec3 normal;
-attribute vec3 color;
-attribute vec3 uv;
 uniform mat3 normalMatrix;
-varying vec4 GBufferNormal;
-varying vec4 GBufferVertex;
-varying vec3 GBufferTextureCoordinates;
-varying vec3 GBufferColor;
 
-void main(void)
-{
+layout(location = 0) in vec3 vertex;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec3 uv;
+layout(location = 3) in vec3 color;
 
-	gl_Position = MVP * vec4(vertex, 1);
-	gl_FrontColor = gl_Color;
+out vec4 GBufferNormal;
+out vec4 GBufferVertex;
+out vec3 GBufferTextureCoordinates;
+out vec3 GBufferColor;
 
-	GBufferNormal = vec4(normal, 1);
-	GBufferVertex = vec4(vertex, 1);
-	GBufferTextureCoordinates = uv;
-	GBufferColor = color;
-	
+void main() {
+    gl_Position = MVP * vec4(vertex, 1.0);
+
+    GBufferNormal = vec4(normal, 1.0);
+    GBufferVertex = vec4(vertex, 1.0);
+    GBufferTextureCoordinates = uv;
+    GBufferColor = color;
 }

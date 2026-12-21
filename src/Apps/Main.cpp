@@ -9,7 +9,11 @@
 #include <string_view>
 #include <utility>
 #include <GL/glew.h>
+#if __has_include(<GL/freeglut.h>)
+#include <GL/freeglut.h>
+#else
 #include <GL/glut.h>
+#endif
 #include <glm/gtc/matrix_transform.hpp>
 #include "Apps/AppContext.h"
 #include "Apps/AppUtils.h"
@@ -24,12 +28,6 @@ __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 #endif
 
 namespace {
-
-#ifdef RTS_HAS_CUDA
-constexpr bool kHasCuda = true;
-#else
-constexpr bool kHasCuda = false;
-#endif
 
 enum class MenuGroup : std::uint8_t {
     ShadowVolumes,
@@ -48,7 +46,6 @@ struct TechniqueDesc {
     std::string_view cliName;
     std::string_view cliAlias;
     const char *menuLabel;
-    bool requiresCuda = false;
 };
 
 constexpr auto kTechniques = std::to_array<TechniqueDesc>({
@@ -79,7 +76,7 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
     {TechniqueId::RPCFPlusRSMSS, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "RPCFPlusRSMSS", "",
      "Revectorization-based Percentage-Closer Filtering (v. 2)"},
     {TechniqueId::EDTSM, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "EDTSM", "",
-     "Euclidean Distance Transform Shadow Mapping (CUDA)", true},
+     "Euclidean Distance Transform Shadow Mapping (Compute Shader)"},
 
     {TechniqueId::MonteCarlo, ShadowCategory::SoftShadowMapping, MenuGroup::SoftAccurate, "MonteCarlo", "",
      "Monte-Carlo Sampling"},
@@ -100,7 +97,7 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
     {TechniqueId::RBSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "RBSSM", "",
      "Revectorization-based Soft Shadow Mapping"},
     {TechniqueId::EDTSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftPlausible, "EDTSSM", "",
-     "Euclidean Distance Transform Soft Shadow Mapping (CUDA)", true},
+     "Euclidean Distance Transform Soft Shadow Mapping (Compute Shader)"},
     {TechniqueId::SSPCSS, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSPCSS", "",
      "Screen-Space Percentage-Closer Soft Shadow Mapping"},
     {TechniqueId::SSABSS, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSABSS", "",
@@ -110,7 +107,7 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
     {TechniqueId::SSRBSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSRBSSM", "",
      "Screen-Space Revectorization-based Soft Shadow Mapping"},
     {TechniqueId::SSEDTSSM, ShadowCategory::SoftShadowMapping, MenuGroup::SoftScreenSpace, "SSEDTSSM", "",
-     "Screen-Space Euclidean Distance Transform Soft Shadow Mapping (CUDA)", true},
+     "Screen-Space Euclidean Distance Transform Soft Shadow Mapping (Compute Shader)"},
 });
 
 constexpr int kMenuLowerAccuracySentinel = -1;
@@ -183,11 +180,6 @@ bool selectTechniqueByName(std::string_view name) {
     if (it == kTechniques.end()) {
         std::println(stderr, "ERROR: Unknown technique \"{}\".", name);
         printValidTechniques();
-        return false;
-    }
-
-    if (it->requiresCuda && !kHasCuda) {
-        std::println(stderr, "ERROR: Technique \"{}\" requires CUDA Toolkit (build with nvcc enabled).", name);
         return false;
     }
 
@@ -458,9 +450,6 @@ GLint buildTechniqueSubmenu(MenuGroup group) {
         if (entry.menuGroup != group) {
             continue;
         }
-        if (entry.requiresCuda && !kHasCuda) {
-            continue;
-        }
         glutAddMenuEntry(entry.menuLabel, static_cast<int>(idx));
     }
     if (group == MenuGroup::SoftAccurate) {
@@ -512,6 +501,14 @@ void createMenu() {
     glutAttachMenu(GLUT_RIGHT_BUTTON);
 }
 
+void APIENTRY glDebugCallback([[maybe_unused]] GLenum source, GLenum type, GLuint id, GLenum severity,
+                              [[maybe_unused]] GLsizei length, const GLchar *message,
+                              [[maybe_unused]] const void *userParam) {
+    if (severity == GL_DEBUG_SEVERITY_HIGH || severity == GL_DEBUG_SEVERITY_MEDIUM) {
+        std::println(stderr, "[GL DEBUG type=0x{:x} id={} severity=0x{:x}] {}", type, id, severity, message);
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -531,6 +528,10 @@ int main(int argc, char **argv) {
         }
 
         glutInit(&argc, argv);
+#ifdef FREEGLUT
+        glutInitContextVersion(4, 5);
+        glutInitContextProfile(GLUT_CORE_PROFILE);
+#endif
         glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_ALPHA | GLUT_STENCIL);
         if (g_appOptions.offscreen) {
             glutInitWindowSize(1, 1);
@@ -548,7 +549,21 @@ int main(int argc, char **argv) {
         glutKeyboardFunc(keyboard);
         glutSpecialFunc(specialKeyboard);
 
-        glewInit();
+        glewExperimental = GL_TRUE;
+        if (const GLenum glewStatus = glewInit(); glewStatus != GLEW_OK) {
+            std::println(stderr, "ERROR: glewInit failed: {}",
+                         reinterpret_cast<const char *>(glewGetErrorString(glewStatus)));
+            return 1;
+        }
+        // Drain any spurious GL_INVALID_ENUM generated by GLEW on Core Profile initialization.
+        while (glGetError() != GL_NO_ERROR) {
+        }
+
+        if (glDebugMessageCallback != nullptr) {
+            glEnable(GL_DEBUG_OUTPUT);
+            glDebugMessageCallback(glDebugCallback, nullptr);
+            glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, nullptr, GL_FALSE);
+        }
         if (g_appOptions.offscreen) {
             auto offscreen = createOffscreenTarget(g_ctx.windowWidth, g_ctx.windowHeight);
             if (!offscreen) {

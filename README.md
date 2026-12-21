@@ -1,14 +1,14 @@
 # Real-Time Shadows
 
-A unified C++/GLSL (and optional CUDA) application implementing hard and soft real-time shadow algorithms on a shared codebase, plus Unity shader includes for hard shadow anti-aliasing.
+A unified C++/GLSL application implementing hard and soft real-time shadow algorithms on OpenGL 4.5 Core Profile (with GLSL 450 compute shaders), plus Unity shader includes for hard shadow anti-aliasing.
 
 ## Repository Structure
 
 | Path | Description |
 | --- | --- |
-| `include/` | Consolidated C++/CUDA headers (app context/renderers, scene/mesh/light loaders, viewers, filters, CUDA PBA2D EDT, and bundled GLM 0.9.3.1). |
-| `src/` | Consolidated C++/CUDA implementation files, including shared libraries (`RealTimeShadowsCommon`, optional `RealTimeShadowsEDT`) and the unified application in `src/Apps/`. |
-| `Shaders/` | Consolidated GLSL shaders organized into `Common/`, `ShadowVolumes/`, `HardShadow/`, and `SoftShadow/`. |
+| `include/` | Consolidated C++ headers (app context/renderers, scene/mesh/light loaders, viewers, and compute-shader PBA2D EDT). |
+| `src/` | Consolidated C++ implementation files, including the shared library (`RealTimeShadowsCommon`) and the unified application in `src/Apps/`. |
+| `Shaders/` | Consolidated GLSL 450 core shaders organized into `Common/`, `ShadowVolumes/`, `HardShadow/`, `SoftShadow/`, and `EDT/`. |
 | `RBSMinUnity/` | Unity shader includes (`UnityShadowLibrary.cginc` and `RBSM.cginc`) for hard shadow anti-aliasing (see [Unity Shaders (RBSM)](#unity-shaders-rbsm) below). |
 | `tests/` | CTest runtime rendering smoke-test runner (`ValidateRenderTest`) verifying shadow image output across all 29 techniques in `RealTimeShadows`. |
 | `Configs/` | Scene configuration files (`.txt`) specifying meshes, textures, transforms, camera, and light positions. |
@@ -20,11 +20,11 @@ A unified C++/GLSL (and optional CUDA) application implementing hard and soft re
 
 A single C++/GLSL application (`src/Apps/Main.cpp`) that lazily initializes each shadow pipeline and supports switching techniques at startup (`--technique`) or interactively via the right-click context menu:
 
-#### Stencil Shadow Volumes (`ShadowVolumesRenderer`, CPU/OpenGL)
+#### Stencil Shadow Volumes (`ShadowVolumesRenderer`, GPU Geometry Shader)
 
-- Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate ground-truth hard shadows without CUDA (not optimized for performance).
+- Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate ground-truth hard shadows with GPU geometry-shader extrusion.
 
-#### Hard Shadow Mapping (`HardShadowRenderer`, OpenGL + optional CUDA)
+#### Hard Shadow Mapping (`HardShadowRenderer`, OpenGL 4.5)
 
 - Traditional Shadow Mapping (`TraditionalSM`)
 - Bilinear & Tricubic Percentage-Closer Filtering (`BilinearPCF`, `TricubicPCF`)
@@ -34,9 +34,9 @@ A single C++/GLSL application (`src/Apps/Main.cpp`) that lazily initializes each
 - Moment Shadow Mapping (`MSM`)
 - Shadow Map Silhouette Revectorization (`ConservativeSMSR`, `NonConservativeSMSR`)
 - Revectorization-Based Shadow Mapping (`RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`)
-- Euclidean Distance Transform Shadow Mapping (`EDTSM`, CUDA-accelerated)
+- Euclidean Distance Transform Shadow Mapping (`EDTSM`, OpenGL Compute Shader PBA2D)
 
-#### Soft Shadow Mapping (`SoftShadowRenderer`, OpenGL + optional CUDA)
+#### Soft Shadow Mapping (`SoftShadowRenderer`, OpenGL 4.5)
 
 - Percentage-Closer Soft Shadows (`PCSS`)
 - Summed-Area Variance Shadow Mapping (`SAVSM`)
@@ -44,12 +44,12 @@ A single C++/GLSL application (`src/Apps/Main.cpp`) that lazily initializes each
 - Exponential Soft Shadow Mapping (`ESSM`)
 - Moment Soft Shadow Mapping (`MSSM`)
 - Revectorization-Based Soft Shadow Mapping (`RBSSM`)
-- Euclidean Distance Transform Soft Shadow Mapping (`EDTSSM`, CUDA-accelerated)
+- Euclidean Distance Transform Soft Shadow Mapping (`EDTSSM`, OpenGL Compute Shader PBA2D)
 - Screen-Space Percentage-Closer Soft Shadows (`SSPCSS`)
 - Screen Space Anisotropic Blurred Soft Shadows (`SSABSS`)
 - Separable Soft Shadow Mapping (`SSSM`)
 - Screen-Space Revectorization-Based Soft Shadow Mapping (`SSRBSSM`)
-- Screen-Space Euclidean Distance Transform Soft Shadow Mapping (`SSEDTSSM`, CUDA-accelerated)
+- Screen-Space Euclidean Distance Transform Soft Shadow Mapping (`SSEDTSSM`, OpenGL Compute Shader PBA2D)
 - Monte Carlo and Adaptive Light Source Sampling (`MonteCarlo`, `AdaptiveSampling`, `RBAdaptiveSampling`)
 
 ## Unity Shaders (RBSM)
@@ -77,46 +77,37 @@ These Unity shader files are in the public domain. If this work is useful for yo
 
 - **C++23 compiler** (Visual Studio 2022 17.10+ / MSVC, GCC 14+, or Clang 18+)
 - **CMake** 3.20 or newer
-- **OpenGL & GLU**
+- **OpenGL 4.5+ Core Profile** capable GPU and driver (no CUDA or GLU required)
 - **GLEW**
 - **FreeGLUT** (or GLUT)
-- **OpenCV** 3.x or 4.x (`core`, `imgproc`, `imgcodecs` with PNG and JPEG support)
-- **NVIDIA CUDA Toolkit** 12+ and an NVIDIA GPU *(optional — required only for `EDTSM`, `EDTSSM`, and `SSEDTSSM`; the remaining 26 techniques build and run without CUDA)*
-- **GLM 0.9.3.1** is already bundled in `include/glm/` — no separate install needed.
+- **GLM**
+- **stb** (`stb_image.h`, `stb_image_write.h`)
+- **tinyobjloader**
 
-> **GPU / OpenGL Driver Notes**
-> - `EDTSM`, `EDTSSM`, and `SSEDTSSM` use CUDA–OpenGL interoperability and `cudaTextureObject_t`.
-> - Hard and soft shadow mapping techniques use the `GL_DEPTH_COMPONENT32F_NV` texture format (`GL_NV_depth_buffer_float`), and accurate soft shadow mapping also uses `glTexStorage3D` (OpenGL 4.2+ / `GL_ARB_texture_storage`) and `GL_TEXTURE_2D_ARRAY`. An NVIDIA GPU with up-to-date OpenGL drivers is recommended.
+All 29 shadow techniques (including `EDTSM`, `EDTSSM`, and `SSEDTSSM` via OpenGL 4.5 Compute Shader PBA2D) build and run on any OpenGL 4.5+ Core Profile GPU without CUDA.
 
 ## Installing Dependencies
 
 ### Windows (Recommended: Visual Studio 2022 + vcpkg)
 
-The repository includes a [vcpkg.json](vcpkg.json) manifest listing `freeglut`, `glew`, and a minimal `opencv4` build (`jpeg` and `png` codecs).
+The repository includes a [vcpkg.json](vcpkg.json) manifest listing `freeglut`, `glew`, `glm`, `stb`, and `tinyobjloader`.
 
 1. Install **Visual Studio 2022** with the **Desktop development with C++** workload (includes MSVC, CMake, and vcpkg).
-2. *(Optional, for `EDTSM`, `EDTSSM`, and `SSEDTSSM`)* Install the **NVIDIA CUDA Toolkit** so `nvcc` is on your `PATH`.
-3. When configuring CMake (below), pass the vcpkg toolchain file — either Visual Studio 2022's built-in vcpkg or your own `VCPKG_ROOT` installation. vcpkg will automatically download and build `freeglut`, `glew`, and `opencv4`.
+2. When configuring CMake (below), pass the vcpkg toolchain file — either Visual Studio 2022's built-in vcpkg or your own `VCPKG_ROOT` installation. vcpkg will automatically download and build the dependencies.
 
-> **Manual Windows setup (without vcpkg):** Install GLEW, FreeGLUT, and OpenCV manually and pass `-DCMAKE_PREFIX_PATH=<paths>` (and `-DOpenCV_DIR=<path-to-OpenCVConfig.cmake>`) to CMake.
+> **Manual Windows setup (without vcpkg):** Install GLEW, FreeGLUT, GLM, stb, and tinyobjloader manually and pass `-DCMAKE_PREFIX_PATH=<paths>` to CMake.
 
 ### Linux (Ubuntu / Debian)
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake libgl1-mesa-dev libglu1-mesa-dev \
-    libglew-dev freeglut3-dev libopencv-dev
+sudo apt install build-essential cmake libgl1-mesa-dev \
+    libglew-dev freeglut3-dev libglm-dev libstb-dev libtinyobjloader-dev
 ```
-
-To enable `EDTSM`, `EDTSSM`, and `SSEDTSSM`, also install the [NVIDIA CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) and ensure `nvcc` is in your `PATH`.
 
 ### macOS
 
-```bash
-brew install cmake glew freeglut opencv
-```
-
-Because CUDA is not available on modern macOS, CMake builds `RealTimeShadows` without the 3 CUDA EDT techniques (`EDTSM`, `EDTSSM`, `SSEDTSSM`).
+Note: macOS OpenGL is capped at 4.1, which does not support OpenGL 4.5 Core Profile / Compute Shaders required by this build.
 
 ## Building with CMake
 
@@ -147,11 +138,7 @@ The executable is written to `build/RealTimeShadows`.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `-DRTS_ENABLE_CUDA=ON\|OFF` | `ON` | Enable CUDA-accelerated EDT techniques (`EDTSM`, `EDTSSM`, `SSEDTSSM`) when `nvcc` is available |
 | `-DRTS_ENABLE_CLANG_TIDY=ON\|OFF` | `OFF` | Enable `clang-tidy` static analysis during C++ builds |
-| `-DCMAKE_CUDA_ARCHITECTURES="75;86"` | `all-major` (CMake ≥ 3.23) | Target GPU compute capabilities for CUDA code |
-
-If `nvcc` is not detected during configure, CMake logs a warning and builds `RealTimeShadows` with the 3 CUDA EDT techniques disabled.
 
 ## Formatting & Static Analysis
 

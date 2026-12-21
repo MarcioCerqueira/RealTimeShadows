@@ -1,5 +1,6 @@
+#version 450 core
+
 uniform sampler2D image;
-varying vec2 f_texcoord;
 uniform int width;
 uniform int height;
 uniform int order;
@@ -7,29 +8,23 @@ uniform int horizontal;
 uniform int vertical;
 uniform float kernel[33];
 
-vec4 blur(vec2 step, vec2 center, vec2 dir)
-{
+in vec2 f_texcoord;
 
-	vec4 sum = vec4(0.0);
-	int kernelCenter = order/2;
+layout(location = 0) out vec4 fragColor;
 
-	for(int sample = -kernelCenter; sample <= kernelCenter; sample++)
-		sum += texture2D(image, vec2(center.s + dir.s * sample * step.s, center.t + dir.t * sample * step.t)) * kernel[kernelCenter + sample];
+vec4 blur(vec2 stepSize, vec2 center, vec2 dir) {
+    vec4 sum = vec4(0.0);
+    int kernelCenter = order / 2;
 
-	return sum;
-	
+    for (int tap = -kernelCenter; tap <= kernelCenter; tap++) {
+        sum += texture(image, center + dir * float(tap) * stepSize) * kernel[kernelCenter + tap];
+    }
+
+    return sum;
 }
 
-void main()
-{	
-
-	vec2 step, center, dir;
-	step.s = 1.0/float(width);
-	step.t = 1.0/float(height);
-	center.s = f_texcoord.s;
-	center.t = f_texcoord.t;
-	dir.s = horizontal;
-	dir.t = vertical;
-	gl_FragColor = blur(step, center, dir);
-	
+void main() {
+    vec2 stepSize = vec2(1.0 / float(width), 1.0 / float(height));
+    vec2 dir = vec2(float(horizontal), float(vertical));
+    fragColor = blur(stepSize, f_texcoord, dir);
 }

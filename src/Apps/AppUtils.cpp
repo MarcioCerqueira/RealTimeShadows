@@ -115,28 +115,24 @@ std::expected<OffscreenTarget, std::string> createOffscreenTarget(int width, int
     GLuint colorTex = 0;
     GLuint depthStencilRbo = 0;
 
-    glGenFramebuffers(1, &fbo);
-    glGenTextures(1, &colorTex);
-    glGenRenderbuffers(1, &depthStencilRbo);
+    glCreateFramebuffers(1, &fbo);
+    glCreateTextures(GL_TEXTURE_2D, 1, &colorTex);
+    glCreateRenderbuffers(1, &depthStencilRbo);
 
-    glBindTexture(GL_TEXTURE_2D, colorTex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    glTextureStorage2D(colorTex, 1, GL_RGBA8, width, height);
+    glTextureParameteri(colorTex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(colorTex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(colorTex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(colorTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glBindRenderbuffer(GL_RENDERBUFFER, depthStencilRbo);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
-    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glNamedRenderbufferStorage(depthStencilRbo, GL_DEPTH24_STENCIL8, width, height);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthStencilRbo);
+    glNamedFramebufferTexture(fbo, GL_COLOR_ATTACHMENT0, colorTex, 0);
+    glNamedFramebufferRenderbuffer(fbo, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthStencilRbo);
+    glNamedFramebufferDrawBuffer(fbo, GL_COLOR_ATTACHMENT0);
+    glNamedFramebufferReadBuffer(fbo, GL_COLOR_ATTACHMENT0);
 
-    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const GLenum status = glCheckNamedFramebufferStatus(fbo, GL_FRAMEBUFFER);
 
     OffscreenTarget target{
         .fbo = fbo, .colorTexture = colorTex, .depthStencilRbo = depthStencilRbo, .width = width, .height = height};

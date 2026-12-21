@@ -1,0 +1,45 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) buffer SitesBuffer {
+    int sites[];
+};
+
+uniform int width;
+uniform int bandSize;
+
+const int MARKER = -32768;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+int packSite(ivec2 v) {
+    return (v.x & 0xFFFF) | (v.y << 16);
+}
+
+void main() {
+    int tx = int(gl_GlobalInvocationID.x);
+    if (tx >= width) {
+        return;
+    }
+    int ty = (int(gl_WorkGroupID.y) + 1) * bandSize - 1;
+    int id = ty * width + tx;
+
+    ivec2 pixel1 = ivec2(MARKER);
+    int packed1 = packSite(pixel1);
+
+    for (int i = 0; i < bandSize; i++, id -= width) {
+        int dist1 = abs(pixel1.y - ty + i);
+        int packed2 = sites[id];
+        ivec2 pixel2 = unpackSite(packed2);
+        int dist2 = abs(pixel2.y - ty + i);
+
+        if (dist2 < dist1) {
+            pixel1 = pixel2;
+            packed1 = packed2;
+        }
+        sites[id] = packed1;
+    }
+}

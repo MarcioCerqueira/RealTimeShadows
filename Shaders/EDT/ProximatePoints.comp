@@ -1,0 +1,78 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer ColorBuffer {
+    int colors[];
+};
+
+layout(std430, binding = 1) buffer StackBuffer {
+    int stack[];
+};
+
+uniform int width;
+uniform int bandSize;
+
+const int MARKER = -32768;
+
+ivec2 unpackSite(int p) {
+    return ivec2(bitfieldExtract(p, 0, 16), bitfieldExtract(p, 16, 16));
+}
+
+int packSite(ivec2 v) {
+    return (v.x & 0xFFFF) | (v.y << 16);
+}
+
+float interpoint(int x1, int y1, int x2, int y2, int x0) {
+    float xM = float(x1 + x2) * 0.5;
+    float yM = float(y1 + y2) * 0.5;
+    float nx = float(x2 - x1);
+    float ny = float(y2 - y1);
+    return yM + nx * (xM - float(x0)) / ny;
+}
+
+void main() {
+    int tx = int(gl_GlobalInvocationID.x);
+    if (tx >= width) {
+        return;
+    }
+    int ty = int(gl_WorkGroupID.y) * bandSize;
+    int id = ty * width + tx;
+
+    int lasty = -1;
+    ivec2 last1 = ivec2(0, -1);
+    ivec2 last2 = ivec2(0, -1);
+
+    for (int i = 0; i < bandSize; i++, id += width) {
+        ivec2 current = unpackSite(colors[id]);
+
+        if (current.x != MARKER) {
+            while (last2.y >= 0) {
+                float i1 = interpoint(last1.x, last2.y, last2.x, lasty, tx);
+                float i2 = interpoint(last2.x, lasty, current.x, current.y, tx);
+
+                if (i1 < i2) {
+                    break;
+                }
+
+                lasty = last2.y;
+                last2 = last1;
+
+                if (last1.y >= 0) {
+                    last1 = unpackSite(stack[last1.y * width + tx]);
+                }
+            }
+
+            last1 = last2;
+            last2 = ivec2(current.x, lasty);
+            lasty = current.y;
+
+            stack[id] = packSite(last2);
+        }
+    }
+
+    // Store the pointer to the tail at the last pixel of this band
+    if (lasty != ty + bandSize - 1) {
+        stack[(ty + bandSize - 1) * width + tx] = packSite(ivec2(MARKER, lasty));
+    }
+}

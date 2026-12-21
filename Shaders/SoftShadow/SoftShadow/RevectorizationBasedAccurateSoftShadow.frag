@@ -1,4 +1,6 @@
-#extension GL_EXT_texture_array : enable
+#version 450 core
+
+layout(location = 0) out vec4 fragColor;
 uniform sampler2DArray shadowMapArray;
 uniform sampler2DArray discontinuityMapArray;
 uniform sampler2D visibilityMap;
@@ -21,7 +23,7 @@ uniform int shadowMapWidth;
 uniform int shadowMapHeight;
 uniform int maxSearch;
 uniform int RPCF;
-varying vec2 f_texcoord;
+in vec2 f_texcoord;
 float newDepth;
 
 float compressPositiveDiscontinuity(float normalizedDiscontinuity) {
@@ -45,23 +47,23 @@ vec4 getDisc(vec4 normalizedLightCoord, vec2 shadowMapStep, float distanceFromLi
 		dir = vec4(1.0, 1.0, 1.0, 1.0);
 
 	normalizedLightCoord.x -= shadowMapStep.x;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.x = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	if((breakForUmbra && dir.x == 1.0) || (breakForNoUmbra && dir.x == 0.0)) return dir;
 
 	normalizedLightCoord.x += 2.0 * shadowMapStep.x;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.y = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	if((breakForUmbra && dir.y == 1.0) || (breakForNoUmbra && dir.y == 0.0)) return dir;
 	
 	normalizedLightCoord.x -= shadowMapStep.x;
 	normalizedLightCoord.y += shadowMapStep.y;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.z = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	if((breakForUmbra && dir.z == 1.0) || (breakForNoUmbra && dir.z == 0.0)) return dir;
 
 	normalizedLightCoord.y -= 2.0 * shadowMapStep.y;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.w = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	if((breakForUmbra && dir.w == 1.0) || (breakForNoUmbra && dir.w == 0.0)) return dir;
 
@@ -77,12 +79,12 @@ bool getDisc(vec4 normalizedLightCoord, vec2 dir, float discType, int shadowMapI
 	if(dir.x == 0.0) {
 		
 		normalizedLightCoord.x -= shadowMapStep.x;
-		distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+		distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 		float left = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 		if(abs(left - discType) == 0.0) return true;
 
 		normalizedLightCoord.x += 2.0 * shadowMapStep.x;
-		distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+		distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 		float right = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 		if(abs(right - discType) == 0.0) return true;
 
@@ -93,12 +95,12 @@ bool getDisc(vec4 normalizedLightCoord, vec2 dir, float discType, int shadowMapI
 	if(dir.y == 0.0) {
 	
 		normalizedLightCoord.y += shadowMapStep.y;
-		distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+		distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 		float bottom = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 		if(abs(bottom - discType) == 0.0) return true;
 
 		normalizedLightCoord.y -= 2.0 * shadowMapStep.y;
-		distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+		distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 		float top = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 		if(abs(top - discType) == 0.0) return true;
 
@@ -121,7 +123,7 @@ bool getDisc(vec4 normalizedLightCoord, vec2 dir, vec4 discType, int shadowMapIn
 		if(discType.r == 0.5 || discType.r == 0.75) {
 			
 			relativeCoord.x = normalizedLightCoord.x - shadowMapStep.x;
-			distanceFromLight = texture2DArray(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
+			distanceFromLight = texture(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
 			//Solving incorrect shadowing due to numerical accuracy
 			if(discType.b == 1.0) {
 				if(abs(normalizedLightCoord.z - distanceFromLight) < depthThreshold) {
@@ -137,7 +139,7 @@ bool getDisc(vec4 normalizedLightCoord, vec2 dir, vec4 discType, int shadowMapIn
 		if(discType.r == 0.75 || discType.r == 0.25) {
 
 			relativeCoord.x = normalizedLightCoord.x + shadowMapStep.x;
-			distanceFromLight = texture2DArray(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
+			distanceFromLight = texture(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
 			//Solving incorrect shadowing due to numerical accuracy
 			if(discType.b == 1.0) {
 				if(abs(normalizedLightCoord.z - distanceFromLight) < depthThreshold) {
@@ -157,7 +159,7 @@ bool getDisc(vec4 normalizedLightCoord, vec2 dir, vec4 discType, int shadowMapIn
 		if(discType.g == 0.5 || discType.g == 0.75) {
 				
 			relativeCoord.y = normalizedLightCoord.y + shadowMapStep.y;
-			distanceFromLight = texture2DArray(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
+			distanceFromLight = texture(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
 			//Solving incorrect shadowing due to numerical accuracy
 			if(discType.b == 1.0) {
 				if(abs(normalizedLightCoord.z - distanceFromLight) < depthThreshold) {
@@ -173,7 +175,7 @@ bool getDisc(vec4 normalizedLightCoord, vec2 dir, vec4 discType, int shadowMapIn
 		if(discType.g == 0.75 || discType.g == 0.25) {
 			
 			relativeCoord.y = normalizedLightCoord.y - shadowMapStep.y;
-			distanceFromLight = texture2DArray(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
+			distanceFromLight = texture(shadowMapArray, vec3(relativeCoord.xy, shadowMapIndex)).z;
 			//Solving incorrect shadowing due to numerical accuracy
 			if(discType.b == 1.0) {
 				if(abs(normalizedLightCoord.z - distanceFromLight) < depthThreshold) {
@@ -219,7 +221,7 @@ float computeDiscontinuityLength(vec4 inputDiscontinuity, vec4 lightCoord, vec2 
 	
 	for(int it = 0; it < maxSearch; it++) {
 		
-		float distanceFromLight = texture2DArray(shadowMapArray, vec3(centeredLightCoord.xy, shadowMapIndex)).z;
+		float distanceFromLight = texture(shadowMapArray, vec3(centeredLightCoord.xy, shadowMapIndex)).z;
 
 		//To solve incorrect shadowing due to depth accuracy, we use a depth threshold/bias
 		if(inputDiscontinuity.b == 0.0)
@@ -465,7 +467,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					lightCoord.y += ((discontinuity.g - 0.75) * 4.0) * shadowMapStep.y;
 					left = getDisc(lightCoord, vec2(0.0, 1.0), vec4(0.5, 0.0, 0.0, discontinuity.b), shadowMapIndex);
 					right = getDisc(lightCoord, vec2(0.0, 1.0), vec4(0.25, 0.0, 0.0, discontinuity.b), shadowMapIndex);
-					if(lightCoord.z > texture2DArray(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z) break; 
+					if(lightCoord.z > texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z) break; 
 					
 				}
 
@@ -505,7 +507,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					if(!topCenter) {
 				
 						topLightCoord.y += shadowMapStep.y;
-						float center = (topLightCoord.z <= texture2DArray(shadowMapArray, vec3(topLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
+						float center = (topLightCoord.z <= texture(shadowMapArray, vec3(topLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
 						topCenter = !bool(center);
 					
 						topLeft = getDisc(topLightCoord, vec2(0.0, 1.0), vec4(0.5, 0.0, 0.0, discontinuity.b), shadowMapIndex);
@@ -516,7 +518,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					if(!bottomCenter) {
 			
 						bottomLightCoord.y -= shadowMapStep.y;
-						float center = (bottomLightCoord.z <= texture2DArray(shadowMapArray, vec3(bottomLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
+						float center = (bottomLightCoord.z <= texture(shadowMapArray, vec3(bottomLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
 						bottomCenter = !bool(center);
 				
 						bottomLeft = getDisc(bottomLightCoord, vec2(0.0, 1.0), vec4(0.5, 0.0, 0.0, discontinuity.b), shadowMapIndex);
@@ -578,7 +580,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					lightCoord.x -= ((0.5 - discontinuity.r) * 8.0 - 1) * shadowMapStep.x;
 					bottom = getDisc(lightCoord, vec2(1.0, 0.0), vec4(0.0, 0.5, 0.0, discontinuity.b), shadowMapIndex);
 					top = getDisc(lightCoord, vec2(1.0, 0.0), vec4(0.0, 0.25, 0.0, discontinuity.b), shadowMapIndex);
-					if(lightCoord.z > texture2DArray(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z) break; 
+					if(lightCoord.z > texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z) break; 
 					
 				}
 		
@@ -618,7 +620,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					if(!rightCenter) {
 				
 						rightLightCoord.x += shadowMapStep.x;
-						center = (rightLightCoord.z <= texture2DArray(shadowMapArray, vec3(rightLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
+						center = (rightLightCoord.z <= texture(shadowMapArray, vec3(rightLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
 						rightCenter = !bool(center);
 			
 						bottomRight = getDisc(rightLightCoord, vec2(1.0, 0.0), vec4(0.0, 0.5, 0.0, discontinuity.b), shadowMapIndex);
@@ -629,7 +631,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					if(!leftCenter) {
 				
 						leftLightCoord.x -= shadowMapStep.x;
-						center = (leftLightCoord.z <= texture2DArray(shadowMapArray, vec3(leftLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
+						center = (leftLightCoord.z <= texture(shadowMapArray, vec3(leftLightCoord.xy, shadowMapIndex)).z) ? 1.0 : 0.0; 
 						leftCenter = !bool(center);
 			
 						bottomLeft = getDisc(leftLightCoord, vec2(1.0, 0.0), vec4(0.0, 0.5, 0.0, discontinuity.b), shadowMapIndex);
@@ -821,7 +823,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 						right = getDisc(referenceCoord, vec2(1.0, 0.0), 0.0, shadowMapIndex);
 				
 						//Break if the sample is out of the shadow
-						if(lightCoord.z <= texture2DArray(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
+						if(lightCoord.z <= texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
 							break; 
 
 						count++;
@@ -887,7 +889,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 						right = getDisc(referenceCoord, vec2(1.0, 0.0), 0.0, shadowMapIndex);
 
 						//Break if the sample is out of the shadow
-						if(lightCoord.z <= texture2DArray(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
+						if(lightCoord.z <= texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
 							break; 
 				
 						lightCoord.y += ((0.5 - discontinuity.g) * 8.0 - 1) * shadowMapStep.y;
@@ -950,7 +952,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 						bottom = getDisc(referenceCoord, vec2(0.0, 1.0), 0.0, shadowMapIndex);
 				
 						//Break if the sample is out of the shadow
-						if(lightCoord.z <= texture2DArray(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
+						if(lightCoord.z <= texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
 							break; 
 				
 						count++;
@@ -1017,7 +1019,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 						bottom = getDisc(referenceCoord, vec2(0.0, 1.0), 0.0, shadowMapIndex);
 				
 						//Break if the sample is out of the shadow
-						if(lightCoord.z <= texture2DArray(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
+						if(lightCoord.z <= texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
 							break; 
 				
 						lightCoord.x -= ((0.5 - discontinuity.r) * 8.0 - 1) * shadowMapStep.x;
@@ -1208,20 +1210,20 @@ vec4 getDisc(vec4 normalizedLightCoord, float distanceFromLight, int shadowMapIn
 	vec4 dir = vec4(0.0, 0.0, 0.0, 0.0);
 	
 	normalizedLightCoord.x -= shadowMapStep.x;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.x = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	normalizedLightCoord.x += 2.0 * shadowMapStep.x;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.y = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	normalizedLightCoord.x -= shadowMapStep.x;
 	normalizedLightCoord.y += shadowMapStep.y;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.z = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	normalizedLightCoord.y -= 2.0 * shadowMapStep.y;
-	distanceFromLight = texture2DArray(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
+	distanceFromLight = texture(shadowMapArray, vec3(normalizedLightCoord.xy, shadowMapIndex)).z;
 	dir.w = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	return dir;
@@ -1252,14 +1254,14 @@ float linearize(float depth) {
 void main()
 {	
 
-	vec4 vertex = texture2D(vertexMap, f_texcoord);
+	vec4 vertex = texture(vertexMap, f_texcoord);
 	if(vertex.x == 0.0) discard; //Discard background scene
 	
-	vec4 normal = texture2D(normalMap, f_texcoord);
+	vec4 normal = texture(normalMap, f_texcoord);
 	float shadow = computePreEvaluationBasedOnNormalOrientation(vertex, normal);
 	
 	if(shadow == 1.0)
-		shadow = clamp(texture2D(visibilityMap, f_texcoord).r, shadowIntensity, 1.0);	
+		shadow = clamp(texture(visibilityMap, f_texcoord).r, shadowIntensity, 1.0);	
 
 	if(shadow == 0.5) {
 	
@@ -1279,9 +1281,9 @@ void main()
 
 		for(int index = 0; index < numberOfSamples; index++) {
 			
-			int quadTreeLevel = lightMVPTrans[index].w / 10000;
+			int quadTreeLevel = int(lightMVPTrans[index].w / 10000.0);
 			if(quadTreeLevel > 4) quadTreeLevel = 4;
-			float wValue = lightMVPTrans[index].w - quadTreeLevel * 10000;
+			float wValue = lightMVPTrans[index].w - float(quadTreeLevel * 10000);
 			accFactor = myPow(2.0, quadTreeLevel) + 1.0;
 			accFactor = 1.0/(accFactor * accFactor);
 			shadowCoord = commonShadowCoord + vec4(lightMVPTrans[index].xyz, wValue);
@@ -1289,8 +1291,8 @@ void main()
 			
 			if(RPCF == 0) {
 
-				distanceFromLight = texture2DArray(shadowMapArray, vec3(shadowCoord.xy, index)).z;		
-				discontinuity = correctDiscontinuity(texture2DArray(discontinuityMapArray, vec3(f_texcoord, index)));
+				distanceFromLight = texture(shadowMapArray, vec3(shadowCoord.xy, index)).z;		
+				discontinuity = correctDiscontinuity(texture(discontinuityMapArray, vec3(f_texcoord, index)));
 				if(discontinuity.r > 0.0 || discontinuity.g > 0.0) accShadow += RSMSS(shadowCoord, discontinuity, distanceFromLight, index) * accFactor; 
 				else accShadow += ((shadowCoord.z <= distanceFromLight) ? 1.0 : shadowIntensity) * accFactor; 
 				count += accFactor;
@@ -1307,7 +1309,7 @@ void main()
 				for(float w = -offset; w <= offset; w+=stepSize) {
 					for(float h = -offset; h <= offset; h+=stepSize) {
 
-						distanceFromLight = texture2DArray(shadowMapArray, vec3(shadowCoord.x + w * incrWidth, shadowCoord.y + h * incrHeight, index)).z;
+						distanceFromLight = texture(shadowMapArray, vec3(shadowCoord.x + w * incrWidth, shadowCoord.y + h * incrHeight, index)).z;
 						discontinuity = computeDiscontinuity(vec4(shadowCoord.x + w * incrWidth, shadowCoord.y + h * incrHeight, shadowCoord.zw),  distanceFromLight, index);
 						if(discontinuity.r > 0.0 || discontinuity.g > 0.0) 	illuminationCount += RSMSS(vec4(shadowCoord.x + w * incrWidth, shadowCoord.y + h * incrHeight, shadowCoord.zw), discontinuity, distanceFromLight, index);
 						else illuminationCount += ((shadowCoord.z <= distanceFromLight) ? 1.0 : shadowIntensity); 
@@ -1327,6 +1329,6 @@ void main()
 	
 	}
 	
-	gl_FragColor = vec4(shadow, 0.0, 0.0, 0.0);
+	fragColor = vec4(shadow, 0.0, 0.0, 0.0);
 
 }

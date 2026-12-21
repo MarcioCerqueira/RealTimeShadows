@@ -1,0 +1,43 @@
+#version 450 core
+
+layout(local_size_x = 32, local_size_y = 8) in;
+
+layout(std430, binding = 0) readonly buffer InBuffer {
+    int inSites[];
+};
+
+layout(std430, binding = 1) writeonly buffer OutBuffer {
+    int outSites[];
+};
+
+uniform int srcWidth;
+uniform int srcHeight;
+
+shared int tile[32][33];
+
+int swapPackedSite(int p) {
+    int x = bitfieldExtract(p, 0, 16);
+    int y = bitfieldExtract(p, 16, 16);
+    return (y & 0xFFFF) | (x << 16);
+}
+
+void main() {
+    uint baseX = gl_WorkGroupID.x * 32u;
+    uint baseY = gl_WorkGroupID.y * 32u;
+    uint lx = gl_LocalInvocationID.x;
+    uint ly = gl_LocalInvocationID.y;
+
+    uint inX = baseX + lx;
+    uint inY = baseY + ly;
+    for (uint i = 0u; i < 32u; i += 8u) {
+        tile[ly + i][lx] = inSites[(inY + i) * uint(srcWidth) + inX];
+    }
+
+    barrier();
+
+    uint outX = baseY + lx;
+    uint outY = baseX + ly;
+    for (uint i = 0u; i < 32u; i += 8u) {
+        outSites[(outY + i) * uint(srcHeight) + outX] = swapPackedSite(tile[lx][ly + i]);
+    }
+}

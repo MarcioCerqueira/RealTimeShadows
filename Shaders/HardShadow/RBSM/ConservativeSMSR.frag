@@ -1,7 +1,11 @@
+#version 450 core
+
+layout(location = 0) out vec4 fragOut0;
+layout(location = 1) out vec4 fragOut1;
 uniform sampler2D shadowMap;
 uniform sampler2D vertexMap;
 uniform sampler2D normalMap;
-varying vec2 f_texcoord;
+in vec2 f_texcoord;
 uniform mat4 MV;
 uniform mat4 MVP;
 uniform mat4 lightMVP;
@@ -27,20 +31,20 @@ vec4 computeDiscontinuity(vec4 shadowCoord)
 	//x = left; y = right; z = bottom; w = top
 	
 	shadowCoord.x -= shadowMapStep.x;
-	float distanceFromLight = texture2D(shadowMap, shadowCoord.st).z;
+	float distanceFromLight = texture(shadowMap, shadowCoord.st).z;
 	dir.x = (shadowCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	shadowCoord.x += 2.0 * shadowMapStep.x;
-	distanceFromLight = texture2D(shadowMap, shadowCoord.st).z;
+	distanceFromLight = texture(shadowMap, shadowCoord.st).z;
 	dir.y = (shadowCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	shadowCoord.x -= shadowMapStep.x;
 	shadowCoord.y += shadowMapStep.y;
-	distanceFromLight = texture2D(shadowMap, shadowCoord.st).z;
+	distanceFromLight = texture(shadowMap, shadowCoord.st).z;
 	dir.z = (shadowCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	shadowCoord.y -= 2.0 * shadowMapStep.y;
-	distanceFromLight = texture2D(shadowMap, shadowCoord.st).z;
+	distanceFromLight = texture(shadowMap, shadowCoord.st).z;
 	dir.w = (shadowCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	
 	return abs(dir - 1.0);
@@ -58,7 +62,7 @@ float computeRelativeDistance(vec4 shadowCoord, vec2 dir, float c)
 	
 	for(int it = 0; it < maxSearch; it++) {
 		
-		float distanceFromLight = texture2D(shadowMap, tempShadowCoord.st).z;
+		float distanceFromLight = texture(shadowMap, tempShadowCoord.st).z;
 
 		//To solve incorrect shadowing due to depth accuracy, we use a depth threshold/bias
 		if(abs(tempShadowCoord.z - distanceFromLight) < depthThreshold)
@@ -128,7 +132,7 @@ float revectorizeShadow(vec2 r)
 float computeShadowFromSMSR(vec4 shadowCoord) 
 {
 
-	float distanceFromLight = texture2D(shadowMap, shadowCoord.st).z;		
+	float distanceFromLight = texture(shadowMap, shadowCoord.st).z;		
 	float shadow = (shadowCoord.z <= distanceFromLight) ? 1.0 : 0.0; 
 	if(shadow == 0.0) return shadowIntensity;
 	
@@ -159,7 +163,7 @@ float computeShadowFromRPCF(vec4 normalizedLightCoord)
 	for(float w = -offset; w <= offset; w += stepSize) {
 		for(float h = -offset; h <= offset; h += stepSize) {
 			
-			distanceFromLight = texture2D(shadowMap, vec2(normalizedLightCoord.s + w * incrWidth, normalizedLightCoord.t + h * incrHeight)).z;
+			distanceFromLight = texture(shadowMap, vec2(normalizedLightCoord.s + w * incrWidth, normalizedLightCoord.t + h * incrHeight)).z;
 			float shadow = (normalizedLightCoord.z <= distanceFromLight) ? 1.0 : shadowIntensity;
 			
 			if(shadow == 1.0) {
@@ -215,10 +219,10 @@ float computePreEvaluationBasedOnNormalOrientation(vec4 vertex, vec4 normal)
 void main()
 {	
 
-	vec4 vertex = texture2D(vertexMap, f_texcoord);	
+	vec4 vertex = texture(vertexMap, f_texcoord);	
 	if(vertex.x == 0.0) discard; //Discard background scene
 
-	vec4 normal = texture2D(normalMap, f_texcoord);
+	vec4 normal = texture(normalMap, f_texcoord);
 	vec4 shadowCoord = lightMVP * vertex;
 	vec4 normalizedLightCoord = shadowCoord / shadowCoord.w;
 	float shadow = computePreEvaluationBasedOnNormalOrientation(vertex, normal);
@@ -233,7 +237,7 @@ void main()
 
 	if(SMSR == 1 || RPCFPlusSMSR == 1) {
 		
-		gl_FragData[0] = vec4(shadow, 0.0, 0.0, 1.0);
+		fragOut0 = vec4(shadow, 0.0, 0.0, 1.0);
 
 	} else { 
 
@@ -241,8 +245,8 @@ void main()
 		float depth = position.z/position.w;
 		depth = depth * 0.5 + 0.5;
 		
-		gl_FragData[0] = vec4(shadow, depth, preEvaluatedShadow, 1.0);
-		gl_FragData[1] = position;
+		fragOut0 = vec4(shadow, depth, preEvaluatedShadow, 1.0);
+		fragOut1 = position;
 
 	}
 

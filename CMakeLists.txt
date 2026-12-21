@@ -8,7 +8,6 @@ project(RealTimeShadows LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(RTS_ENABLE_CUDA "Enable CUDA-accelerated EDT shadow techniques (EDTSM, EDTSSM, SSEDTSSM) when nvcc is available" ON)
 option(RTS_ENABLE_CLANG_TIDY "Enable clang-tidy static analysis during C++ builds" OFF)
 
 function(rts_configure_static_analysis target_name)
@@ -40,29 +39,6 @@ function(rts_configure_static_analysis target_name)
     endif()
 endfunction()
 
-# Detect CUDA Toolkit optionally so RealTimeShadows can still build without nvcc
-set(RTS_HAS_CUDA OFF)
-if(RTS_ENABLE_CUDA)
-    include(CheckLanguage)
-    check_language(CUDA)
-    if(CMAKE_CUDA_COMPILER)
-        if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
-            if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.23")
-                set(CMAKE_CUDA_ARCHITECTURES "all-major")
-            else()
-                set(CMAKE_CUDA_ARCHITECTURES "75;86")
-            endif()
-        endif()
-        enable_language(CUDA)
-        find_package(CUDAToolkit REQUIRED)
-        set(RTS_HAS_CUDA ON)
-    else()
-        message(WARNING
-            "CUDA compiler (nvcc) not found. EDTSM, EDTSSM, and SSEDTSSM techniques will be disabled "
-            "in RealTimeShadows. Install the NVIDIA CUDA Toolkit to enable them.")
-    endif()
-endif()
-
 # Common dependencies
 find_package(OpenGL REQUIRED)
 find_package(GLEW REQUIRED)
@@ -84,6 +60,7 @@ find_path(STB_INCLUDE_DIRS "stb_image.h" REQUIRED)
 # Shared C++/OpenGL library
 add_library(RealTimeShadowsCommon STATIC
     src/Apps/AppUtils.cpp
+    src/EDT/Pba2DCompute.cpp
     src/IO/SceneLoader.cpp
     src/Scene/Mesh.cpp
     src/Scene/LightSource/QuadTreeLightSource.cpp
@@ -113,31 +90,11 @@ target_compile_definitions(RealTimeShadowsCommon PUBLIC
 
 target_link_libraries(RealTimeShadowsCommon PUBLIC
     OpenGL::GL
-    $<$<TARGET_EXISTS:OpenGL::GLU>:OpenGL::GLU>
     GLEW::GLEW
     ${RTS_GLUT_TARGET}
     glm::glm
     tinyobjloader::tinyobjloader
 )
-
-# Shared CUDA Euclidean Distance Transform library (used by EDTSM, EDTSSM, SSEDTSSM)
-if(RTS_HAS_CUDA)
-    add_library(RealTimeShadowsEDT STATIC
-        src/EDT/pba2DHost.cu
-    )
-    # Keep CUDA on C++20 for CUDA Toolkit 12+ and CMake 3.20-3.31 compatibility
-    # (CMake 3.31 caps CMAKE_CUDA_STANDARD_LATEST at 20 for NVIDIA nvcc).
-    set_target_properties(RealTimeShadowsEDT PROPERTIES
-        CUDA_STANDARD 20
-        CUDA_STANDARD_REQUIRED ON
-    )
-    target_include_directories(RealTimeShadowsEDT PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    )
-    target_link_libraries(RealTimeShadowsEDT PUBLIC
-        CUDA::cudart
-    )
-endif()
 
 # Unified RealTimeShadows application (Shadow Volumes + Hard Shadow Mapping + Soft Shadow Mapping)
 add_executable(RealTimeShadows
@@ -146,7 +103,6 @@ add_executable(RealTimeShadows
     src/Apps/ShadowVolumesRenderer.cpp
     src/Apps/HardShadowRenderer.cpp
     src/Apps/SoftShadowRenderer.cpp
-    src/ShadowVolume.cpp
 )
 
 set_target_properties(RealTimeShadows PROPERTIES
@@ -157,11 +113,6 @@ set_target_properties(RealTimeShadows PROPERTIES
 )
 rts_configure_static_analysis(RealTimeShadows)
 target_link_libraries(RealTimeShadows PRIVATE RealTimeShadowsCommon)
-
-if(RTS_HAS_CUDA)
-    target_link_libraries(RealTimeShadows PRIVATE RealTimeShadowsEDT)
-    target_compile_definitions(RealTimeShadows PRIVATE RTS_HAS_CUDA)
-endif()
 
 # Code formatting targets (clang-format)
 find_program(RTS_CLANG_FORMAT_EXE
@@ -176,7 +127,6 @@ if(RTS_CLANG_FORMAT_EXE)
         CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cu"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
@@ -186,14 +136,14 @@ if(RTS_CLANG_FORMAT_EXE)
     add_custom_target(format
         COMMAND "${RTS_CLANG_FORMAT_EXE}" -i --style=file ${RTS_FORMAT_FILES}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Formatting project C++/CUDA sources with clang-format"
+        COMMENT "Formatting project C++ sources with clang-format"
         VERBATIM
     )
 
     add_custom_target(format-check
         COMMAND "${RTS_CLANG_FORMAT_EXE}" --dry-run --Werror --style=file ${RTS_FORMAT_FILES}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Checking C++/CUDA source formatting with clang-format"
+        COMMENT "Checking C++ source formatting with clang-format"
         VERBATIM
     )
 else()

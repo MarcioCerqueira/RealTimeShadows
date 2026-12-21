@@ -1,0 +1,24 @@
+#version 450 core
+
+layout(local_size_x = 32, local_size_y = 8) in;
+
+layout(rgba32f, binding = 0) readonly uniform image2D srcImage;
+layout(rgba32f, binding = 1) writeonly uniform image2D dstImage;
+
+shared vec4 tile[32][33];
+
+void main() {
+    ivec2 base = ivec2(gl_WorkGroupID.xy) * 32;
+    int lx = int(gl_LocalInvocationID.x);
+    int ly = int(gl_LocalInvocationID.y);
+
+    for (int i = 0; i < 32; i += 8) {
+        tile[ly + i][lx] = imageLoad(srcImage, ivec2(base.x + lx, base.y + ly + i));
+    }
+
+    barrier();
+
+    for (int i = 0; i < 32; i += 8) {
+        imageStore(dstImage, ivec2(base.y + lx, base.x + ly + i), tile[lx][ly + i]);
+    }
+}
