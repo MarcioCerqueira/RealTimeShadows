@@ -188,7 +188,7 @@ void SoftShadowRenderer::ensureInitialized(AppContext &ctx) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[HARD_SHADOW_MAP_COLOR], 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    const std::array<GLenum, 3> bufs = {{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2}};
+    constexpr std::array<GLenum, 3> bufs{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
     glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[GBUFFER_FRAMEBUFFER]);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[GBUFFER_MAP_DEPTH], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[VERTEX_MAP_COLOR], 0);
@@ -218,7 +218,7 @@ void SoftShadowRenderer::ensureInitialized(AppContext &ctx) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[VISIBILITY_MAP_COLOR], 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    const std::array<GLenum, 2> cudaBufferAttachments = {{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1}};
+    constexpr std::array<GLenum, 2> cudaBufferAttachments{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
     glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer[CUDA_FRAMEBUFFER]);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[CUDA_MAP_DEPTH], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[CUDA_MAP_COLOR], 0);
@@ -526,7 +526,7 @@ std::array<int, 4> SoftShadowRenderer::computeChildIndices(int level, int nodeIn
     const int y = nodeIndex / div;
     const int baseIndex = 2 * x + powerOfTwo(level + 2) * y;
     const int rowStride = powerOfTwo(level + 1);
-    return {{baseIndex, baseIndex + 1, baseIndex + rowStride, baseIndex + rowStride + 1}};
+    return {baseIndex, baseIndex + 1, baseIndex + rowStride, baseIndex + rowStride + 1};
 }
 
 bool SoftShadowRenderer::evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex) {
@@ -688,8 +688,7 @@ void SoftShadowRenderer::renderSubAreaLightSource(AppContext &ctx, QuadTreeLight
         const auto y = static_cast<size_t>(iy);
 
         if (quadTreeShadowMapIndices[x][y]) {
-            const int index = quadTreeHash[x][y];
-            if (index >= 0 && index < ShadowParams::kMaxLightSamples) {
+            if (const int index = quadTreeHash[x][y]; index >= 0 && index < ShadowParams::kMaxLightSamples) {
                 params.accFactor[static_cast<size_t>(index)] = static_cast<float>(level);
             }
             continue;
@@ -1173,8 +1172,7 @@ void SoftShadowRenderer::toggleSAT(AppContext &ctx) {
 }
 
 void SoftShadowRenderer::adjustKernelSize(AppContext &ctx, int delta) {
-    const int nextSize = ctx.shadowParams.kernelSize + delta;
-    if (nextSize >= 1) {
+    if (const int nextSize = ctx.shadowParams.kernelSize + delta; nextSize >= 1) {
         ctx.shadowParams.kernelSize = nextSize;
     }
 }
@@ -1199,34 +1197,14 @@ void SoftShadowRenderer::cleanup() {
 #endif
 
     if (std::exchange(initialized, false)) {
-        const std::array<GLuint *, 25> shaders = {{&clearImageShader,
-                                                   &copyImageShader,
-                                                   &hardShadowShader,
-                                                   &rsmssShader,
-                                                   &smsrShader,
-                                                   &discontinuityShader,
-                                                   &momentShader,
-                                                   &exponentialShader,
-                                                   &satHorizontalPassShader,
-                                                   &satVerticalPassShader,
-                                                   &prepareMinMaxShader,
-                                                   &minMaxShader,
-                                                   &partialBlockerSearchShader,
-                                                   &partialShadowFilteringShader,
-                                                   &screenSpacePenumbraSizeEstimationShader,
-                                                   &screenSpaceSoftShadowShader,
-                                                   &meanFilterShader,
-                                                   &edgeFilterShader,
-                                                   &quadTreeReprojectionShader,
-                                                   &quadTreeEvaluationShader,
-                                                   &revectorizationBasedQuadTreeReprojectionShader,
-                                                   &plausibleSoftShadowShader,
-                                                   &rbssmShader,
-                                                   &accurateSoftShadowShader,
-                                                   &revectorizationBasedAccurateSoftShadowShader}};
-        for (GLuint *shader : shaders) {
-            deleteShaderProgram(*shader);
-        }
+        deleteShaderPrograms(clearImageShader, copyImageShader, hardShadowShader, rsmssShader, smsrShader,
+                             discontinuityShader, momentShader, exponentialShader, satHorizontalPassShader,
+                             satVerticalPassShader, prepareMinMaxShader, minMaxShader, partialBlockerSearchShader,
+                             partialShadowFilteringShader, screenSpacePenumbraSizeEstimationShader,
+                             screenSpaceSoftShadowShader, meanFilterShader, edgeFilterShader,
+                             quadTreeReprojectionShader, quadTreeEvaluationShader,
+                             revectorizationBasedQuadTreeReprojectionShader, plausibleSoftShadowShader, rbssmShader,
+                             accurateSoftShadowShader, revectorizationBasedAccurateSoftShadowShader);
         auto deleteHandles = [](auto &handles, auto deleter) {
             if (handles[0] != 0) {
                 deleter(static_cast<GLsizei>(handles.size()), handles.data());

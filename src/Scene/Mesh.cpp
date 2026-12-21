@@ -59,7 +59,7 @@ void Mesh::computeNormals() {
         const glm::vec3 pc(pointCloud[sc * 3 + 0], pointCloud[sc * 3 + 1], pointCloud[sc * 3 + 2]);
         const glm::vec3 normal = glm::normalize(glm::cross(pb - pa, pc - pa));
 
-        const std::array<int, 3> v = {{a, b, c}};
+        const std::array v{a, b, c};
         for (int curV : v) {
             const size_t idx = static_cast<size_t>(curV);
             nbSeen[idx]++;
@@ -94,7 +94,7 @@ glm::vec3 Mesh::computeCentroid() const {
     return centroid / static_cast<float>(numPoints);
 }
 
-void Mesh::loadOBJFile(const std::string &filename) {
+void Mesh::loadOBJFile(const std::filesystem::path &filename) {
     OBJModel model = loadOBJ(filename);
 
     const size_t numVertices = model.numVertices();
@@ -109,9 +109,10 @@ void Mesh::loadOBJFile(const std::string &filename) {
 
     indices.resize(numTriangles * 3);
     for (size_t t = 0; t < numTriangles; t++) {
-        indices[t * 3 + 0] = model.triangles[t].vIndices[0];
-        indices[t * 3 + 1] = model.triangles[t].vIndices[1];
-        indices[t * 3 + 2] = model.triangles[t].vIndices[2];
+        const auto [v0, v1, v2] = model.triangles[t].vIndices;
+        indices[t * 3 + 0] = v0;
+        indices[t * 3 + 1] = v1;
+        indices[t * 3 + 2] = v2;
     }
 
     // Reserve the 3rd coordinate to select the proper texture for rendering.
@@ -135,7 +136,7 @@ void Mesh::loadOBJFile(const std::string &filename) {
     }
 }
 
-void Mesh::loadTexture(const std::string &filename, int id) {
+void Mesh::loadTexture(const std::filesystem::path &filename, int id) {
     textures.clear();
     textures.emplace_back(filename);
 
@@ -145,10 +146,10 @@ void Mesh::loadTexture(const std::string &filename, int id) {
     }
 }
 
-void Mesh::loadColorFromOBJFile(const std::string &filename) {
+void Mesh::loadColorFromOBJFile(const std::filesystem::path &filename) {
     std::ifstream file(filename);
     if (!file.is_open()) {
-        throw std::runtime_error("loadColorFromOBJFile() failed: can't open file \"" + filename + "\".");
+        throw std::runtime_error("loadColorFromOBJFile() failed: can't open file \"" + filename.string() + "\".");
     }
 
     colors.assign(pointCloud.size(), 0.0f);
@@ -158,8 +159,7 @@ void Mesh::loadColorFromOBJFile(const std::string &filename) {
     std::string line;
     while (std::getline(file, line) && numVertices < maxVertices) {
         std::istringstream iss(line);
-        std::string token;
-        if (!(iss >> token) || token != "v") {
+        if (std::string token; !(iss >> token) || token != "v") {
             continue;
         }
 

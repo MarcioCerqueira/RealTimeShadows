@@ -3,8 +3,8 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
-#include <string>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include "Viewers/MyGLTextureViewer.h"
@@ -54,9 +54,9 @@ struct AppContext {
 
     bool cudaPbaInitialized = false;
 
-    void initCommonResources(const std::string &configurationFile);
-    glm::vec3 computeLightPosition() const;
-    glm::mat4 applySceneTransform(const glm::mat4 &baseModel) const;
+    void initCommonResources(const std::filesystem::path &configurationFile);
+    [[nodiscard]] glm::vec3 computeLightPosition() const;
+    [[nodiscard]] glm::mat4 applySceneTransform(const glm::mat4 &baseModel) const;
     void drawSceneMesh(const glm::vec3 &lightPos);
     void resetAllShadowParams();
     void ensureCudaPbaInitialized();

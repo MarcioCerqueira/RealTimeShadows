@@ -1,20 +1,21 @@
 #include "IO/SceneLoader.h"
 
 #include <fstream>
-#include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
-SceneLoader::SceneLoader(std::string filename, Mesh &mesh) : filename(std::move(filename)), mesh(mesh) {}
+SceneLoader::SceneLoader(std::filesystem::path filename, Mesh &mesh) : filename(std::move(filename)), mesh(mesh) {}
 
 void SceneLoader::load() {
     std::ifstream file(filename);
     if (!file.is_open()) {
-        throw std::runtime_error("SceneLoader::load() failed: can't open config file \"" + filename + "\".");
+        throw std::runtime_error("SceneLoader::load() failed: can't open config file \"" + filename.string() + "\".");
     }
 
-    std::unique_ptr<Mesh> temp;
+    std::optional<Mesh> temp;
     int numberOfTextures = 0;
 
     std::string line;
@@ -35,15 +36,13 @@ void SceneLoader::load() {
         };
 
         if (key == "o") {
-            std::string path;
-            if (split >> path) {
-                temp = std::make_unique<Mesh>();
-                temp->loadOBJFile(path);
-                temp->computeNormals();
+            if (std::string path; split >> path) {
+                Mesh &created = temp.emplace();
+                created.loadOBJFile(path);
+                created.computeNormals();
             }
         } else if (key == "m") {
-            std::string path;
-            if (temp && (split >> path)) {
+            if (std::string path; temp && (split >> path)) {
                 numberOfTextures++;
                 temp->loadTexture(path, numberOfTextures);
             }
@@ -67,8 +66,7 @@ void SceneLoader::load() {
         } else if (key == "la") {
             split >> lightAt.x >> lightAt.y >> lightAt.z;
         } else if (key == "cf") {
-            std::string path;
-            if (temp && (split >> path)) {
+            if (std::string path; temp && (split >> path)) {
                 temp->loadColorFromOBJFile(path);
             }
         } else if (key == "c") {

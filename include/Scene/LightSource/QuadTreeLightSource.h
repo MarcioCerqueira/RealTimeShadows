@@ -18,13 +18,15 @@ class QuadTreeLightSource : public LightSource {
     void buildFirstLevel();
     void condense();
     void configureLeafNodes();
-    glm::vec3 getEye(int sampleIndex) const;
-    glm::vec3 getAt(int sampleIndex) const;
-    QuadTreeLightSource *getChildNode(int index) { return nodes[static_cast<size_t>(index)].get(); }
-    const QuadTreeLightSource *getChildNode(int index) const { return nodes[static_cast<size_t>(index)].get(); }
-    int getLevel() const { return level; }
-    float getWeight() const { return weight; }
-    bool hasAnyChildren() const { return hasChildren; }
+    [[nodiscard]] glm::vec3 getEye(int sampleIndex) const;
+    [[nodiscard]] glm::vec3 getAt(int sampleIndex) const;
+    [[nodiscard]] QuadTreeLightSource *getChildNode(int index) { return nodes[static_cast<size_t>(index)].get(); }
+    [[nodiscard]] const QuadTreeLightSource *getChildNode(int index) const {
+        return nodes[static_cast<size_t>(index)].get();
+    }
+    [[nodiscard]] int getLevel() const { return level; }
+    [[nodiscard]] float getWeight() const { return weight; }
+    [[nodiscard]] bool hasAnyChildren() const { return hasChildren; }
     void subdivide();
     void updateReferenceSamples(const glm::vec3 &referenceSampleEye, const glm::vec3 &referenceSampleAt);
 

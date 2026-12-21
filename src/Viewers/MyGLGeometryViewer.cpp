@@ -19,36 +19,28 @@ auto makeBiasMatrix() {
     return bias;
 }
 
-void setUniformValue(GLint location, int value) {
-    glUniform1i(location, value);
-}
+template <typename> inline constexpr bool kAlwaysFalse = false;
 
-void setUniformValue(GLint location, bool value) {
-    glUniform1i(location, value ? 1 : 0);
-}
-
-void setUniformValue(GLint location, float value) {
-    glUniform1f(location, value);
-}
-
-void setUniformValue(GLint location, const glm::vec2 &value) {
-    glUniform2f(location, value.x, value.y);
-}
-
-void setUniformValue(GLint location, const glm::vec3 &value) {
-    glUniform3f(location, value.x, value.y, value.z);
-}
-
-void setUniformValue(GLint location, const glm::vec4 &value) {
-    glUniform4f(location, value.x, value.y, value.z, value.w);
-}
-
-void setUniformValue(GLint location, const glm::mat3 &value) {
-    glUniformMatrix3fv(location, 1, GL_FALSE, &value[0][0]);
-}
-
-void setUniformValue(GLint location, const glm::mat4 &value) {
-    glUniformMatrix4fv(location, 1, GL_FALSE, &value[0][0]);
+template <typename T> void setUniformValue(GLint location, const T &value) {
+    if constexpr (std::is_same_v<T, int>) {
+        glUniform1i(location, value);
+    } else if constexpr (std::is_same_v<T, bool>) {
+        glUniform1i(location, value ? 1 : 0);
+    } else if constexpr (std::is_same_v<T, float>) {
+        glUniform1f(location, value);
+    } else if constexpr (std::is_same_v<T, glm::vec2>) {
+        glUniform2f(location, value.x, value.y);
+    } else if constexpr (std::is_same_v<T, glm::vec3>) {
+        glUniform3f(location, value.x, value.y, value.z);
+    } else if constexpr (std::is_same_v<T, glm::vec4>) {
+        glUniform4f(location, value.x, value.y, value.z, value.w);
+    } else if constexpr (std::is_same_v<T, glm::mat3>) {
+        glUniformMatrix3fv(location, 1, GL_FALSE, &value[0][0]);
+    } else if constexpr (std::is_same_v<T, glm::mat4>) {
+        glUniformMatrix4fv(location, 1, GL_FALSE, &value[0][0]);
+    } else {
+        static_assert(kAlwaysFalse<T>, "Unsupported uniform value type");
+    }
 }
 
 } // namespace
@@ -109,13 +101,13 @@ void MyGLGeometryViewer::configureGBuffer(const ShadowParams &shadowParams) {
 }
 
 void MyGLGeometryViewer::configureLight() {
-    const std::array<GLfloat, 4> ambient = {{0.1f, 0.1f, 0.1f, 1.0f}};
-    const std::array<GLfloat, 4> diffuse = {{0.9f, 0.9f, 0.9f, 1.0f}};
-    const std::array<GLfloat, 4> specular = {{1.0f, 1.0f, 1.0f, 1.0f}};
-    const std::array<GLfloat, 4> position = {{10.0f, 40.0f, 0.0f, 1.0f}};
+    constexpr std::array ambient{0.1f, 0.1f, 0.1f, 1.0f};
+    constexpr std::array diffuse{0.9f, 0.9f, 0.9f, 1.0f};
+    constexpr std::array specular{1.0f, 1.0f, 1.0f, 1.0f};
+    constexpr std::array position{10.0f, 40.0f, 0.0f, 1.0f};
 
-    const std::array<GLfloat, 4> specularity = {{1.0f, 1.0f, 1.0f, 1.0f}};
-    const GLint shininess = 60;
+    constexpr std::array specularity{1.0f, 1.0f, 1.0f, 1.0f};
+    constexpr GLint shininess = 60;
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
@@ -239,8 +231,8 @@ void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams) {
         const GLint lightMVPsID = glGetUniformLocation(shaderProg, "lightMVPs");
         std::array<glm::mat4, ShadowParams::kQuadTreeCorners> quadTreeLightMVPs;
         for (size_t index = 0; index < quadTreeLightMVPs.size(); index++) {
-            const int hashIndex = shadowParams.localQuadTreeHash[index];
-            if (hashIndex >= 0 && hashIndex < ShadowParams::kMaxLightSamples) {
+            if (const int hashIndex = shadowParams.localQuadTreeHash[index];
+                hashIndex >= 0 && hashIndex < ShadowParams::kMaxLightSamples) {
                 quadTreeLightMVPs[index] = bias * shadowParams.lightMVPs[static_cast<size_t>(hashIndex)];
             } else {
                 quadTreeLightMVPs[index] = glm::mat4(1.0f);
@@ -249,8 +241,8 @@ void MyGLGeometryViewer::configureShadow(const ShadowParams &shadowParams) {
         glUniformMatrix4fv(lightMVPsID, ShadowParams::kQuadTreeCorners, GL_FALSE, &quadTreeLightMVPs[0][0][0]);
     } else if (shadowParams.monteCarlo || (shadowParams.adaptiveSampling && !shadowParams.quadTreeEvaluation)) {
         const GLint lightMVPTransID = glGetUniformLocation(shaderProg, "lightMVPTrans");
-        const int sampleCount = std::max(0, std::min(shadowParams.numberOfSamples, ShadowParams::kMaxLightSamples));
-        if (sampleCount > 0) {
+        if (const int sampleCount = std::clamp(shadowParams.numberOfSamples, 0, ShadowParams::kMaxLightSamples);
+            sampleCount > 0) {
             std::vector<glm::vec4> lightTrans(static_cast<size_t>(sampleCount));
             for (size_t index = 0; index < static_cast<size_t>(sampleCount); index++) {
                 const glm::mat4 sampleMVP = bias * shadowParams.lightMVPs[index];
@@ -455,7 +447,7 @@ void MyGLGeometryViewer::configureRevectorization(const ShadowParams &shadowPara
     glDisable(GL_TEXTURE_2D);
 }
 
-void MyGLGeometryViewer::drawPlane(float x, float /*y*/, float z) {
+void MyGLGeometryViewer::drawPlane(float x, [[maybe_unused]] float y, float z) {
     glBegin(GL_QUADS);
     glVertex3f(-x, 0.0f, -z);
     glVertex3f(+x, 0.0f, -z);

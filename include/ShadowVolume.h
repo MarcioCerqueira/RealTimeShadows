@@ -9,7 +9,7 @@ class ShadowVolume {
 
     void build(const Mesh &scene, const glm::vec3 &lightPosition);
     void update(const Mesh &scene, const glm::vec3 &lightPosition);
-    const Mesh &getData() const { return quads; }
+    [[nodiscard]] const Mesh &getData() const { return quads; }
 
   private:
     Mesh quads;

@@ -1,15 +1,18 @@
 #include "Viewers/shader.h"
 
+#include <charconv>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace {
 
 template <typename GetIvFn, typename GetLogFn>
-void printInfoLog(GLuint handle, const char *label, GetIvFn getIv, GetLogFn getLog) {
+void printInfoLog(GLuint handle, std::string_view label, GetIvFn getIv, GetLogFn getLog) {
     GLint infologLength = 0;
     GLsizei charsWritten = 0;
 
@@ -19,13 +22,13 @@ void printInfoLog(GLuint handle, const char *label, GetIvFn getIv, GetLogFn getL
 
     if (infologLength > 0) {
         std::string infoLog(static_cast<size_t>(infologLength), '\0');
-        getLog(handle, infologLength, &charsWritten, &infoLog[0]);
+        getLog(handle, infologLength, &charsWritten, infoLog.data());
         std::cout << label << " InfoLog:\n" << infoLog.c_str() << "\n\n";
     }
     printOpenGLError();
 }
 
-constexpr const char *shaderExtension(ShaderType shaderType) noexcept {
+constexpr std::string_view shaderExtension(ShaderType shaderType) noexcept {
     switch (shaderType) {
     case ShaderType::Vertex:
         return ".vert";
@@ -35,45 +38,42 @@ constexpr const char *shaderExtension(ShaderType shaderType) noexcept {
     return "";
 }
 
-std::string resolveShaderPath(const std::string &fileName, ShaderType shaderType) {
-    const std::string ext = shaderExtension(shaderType);
+std::filesystem::path resolveShaderPath(std::string_view fileName, ShaderType shaderType) {
+    std::string localName(fileName);
+    localName += shaderExtension(shaderType);
+    std::filesystem::path localCandidate(localName);
 
-    std::string localCandidate = fileName + ext;
-    {
-        std::ifstream probe(localCandidate);
-        if (probe.is_open()) {
-            return localCandidate;
-        }
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(localCandidate, ec) && !ec) {
+        return localCandidate;
     }
 
 #ifdef RTS_SHADER_BASE_DIR
-    std::string baseCandidate = std::string(RTS_SHADER_BASE_DIR) + "/" + fileName + ext;
-    {
-        std::ifstream probe(baseCandidate);
-        if (probe.is_open()) {
-            return baseCandidate;
-        }
+    std::filesystem::path baseCandidate = std::filesystem::path(RTS_SHADER_BASE_DIR) / localCandidate;
+    ec.clear();
+    if (std::filesystem::is_regular_file(baseCandidate, ec) && !ec) {
+        return baseCandidate;
     }
 #endif
 
     return localCandidate;
 }
 
-bool readShaderFile(const std::string &fileName, ShaderType shaderType, std::string &outSource) {
-    const std::string path = resolveShaderPath(fileName, shaderType);
-    std::ifstream file(path);
-    if (!file.is_open()) {
-        return false;
+std::optional<std::string> readShaderFile(std::string_view fileName, ShaderType shaderType) {
+    const std::filesystem::path path = resolveShaderPath(fileName, shaderType);
+    if (std::ifstream file(path); file.is_open()) {
+        std::ostringstream buffer;
+        buffer << file.rdbuf();
+        if (file.bad()) {
+            return std::nullopt;
+        }
+        std::string source = buffer.str();
+        if (source.empty()) {
+            return std::nullopt;
+        }
+        return source;
     }
-
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    if (file.bad()) {
-        return false;
-    }
-
-    outSource = buffer.str();
-    return !outSource.empty();
+    return std::nullopt;
 }
 
 GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shFragment) {
@@ -127,21 +127,19 @@ GLuint compileAndLinkProgram(const std::string &shVertex, const std::string &shF
 
 } // namespace
 
-bool readShaderSource(const std::string &fileName, std::string &vertexShader, std::string &fragmentShader) {
-    if (!readShaderFile(fileName, ShaderType::Vertex, vertexShader)) {
+std::optional<ShaderSources> readShaderSource(std::string_view fileName) {
+    auto vertex = readShaderFile(fileName, ShaderType::Vertex);
+    if (!vertex) {
         std::cerr << "ERROR: Cannot read shader file " << fileName << ".vert\n";
-        vertexShader.clear();
-        fragmentShader.clear();
-        return false;
+        return std::nullopt;
     }
-    if (!readShaderFile(fileName, ShaderType::Fragment, fragmentShader)) {
+    auto fragment = readShaderFile(fileName, ShaderType::Fragment);
+    if (!fragment) {
         std::cerr << "ERROR: Cannot read shader file " << fileName << ".frag\n";
-        vertexShader.clear();
-        fragmentShader.clear();
-        return false;
+        return std::nullopt;
     }
 
-    return true;
+    return ShaderSources{std::move(*vertex), std::move(*fragment)};
 }
 
 int printOglError(const char *file, int line) {
@@ -156,46 +154,56 @@ int printOglError(const char *file, int line) {
     return retCode;
 }
 
-void getGlVersion(int &major, int &minor) {
+std::optional<GLVersion> getGlVersion() {
     const auto *verstr = reinterpret_cast<const char *>(glGetString(GL_VERSION));
     if (verstr == nullptr) {
-        major = 0;
-        minor = 0;
         std::cerr << "Invalid GL_VERSION format!!!\n";
-        return;
+        return std::nullopt;
     }
 
-    std::istringstream iss(verstr);
-    char dot = '\0';
-    if (!(iss >> major >> dot >> minor) || dot != '.') {
-        major = 0;
-        minor = 0;
+    const std::string_view versionView(verstr);
+    const char *const end = versionView.data() + versionView.size();
+    GLVersion version;
+
+    const auto [majorEnd, majorEc] =
+        std::from_chars(versionView.data(), end, version.major); // NOLINT(bugprone-suspicious-stringview-data-usage)
+    if (majorEc != std::errc{} || majorEnd == end || *majorEnd != '.') {
         std::cerr << "Invalid GL_VERSION format!!!\n";
+        return std::nullopt;
     }
+
+    if (const auto [minorEnd, minorEc] = std::from_chars(majorEnd + 1, end, version.minor); minorEc != std::errc{}) {
+        std::cerr << "Invalid GL_VERSION format!!!\n";
+        return std::nullopt;
+    }
+
+    return version;
 }
 
-GLuint loadShaderProgram(const std::string &shaderName) {
+GLuint loadShaderProgram(std::string_view shaderName) {
     static bool versionChecked = false;
     if (!versionChecked) {
-        int glMajor = 0;
-        int glMinor = 0;
-        getGlVersion(glMajor, glMinor);
-        std::cout << "GL_VERSION major=" << glMajor << " minor=" << glMinor << '\n';
-        if (glMajor < 2) {
+        if (const auto version = getGlVersion(); version) {
+            const auto [glMajor, glMinor] = *version;
+            std::cout << "GL_VERSION major=" << glMajor << " minor=" << glMinor << '\n';
+            if (glMajor < 2) {
+                throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
+            }
+        } else {
             throw std::runtime_error("Support for OpenGL 2.0 is required for this demo.");
         }
         versionChecked = true;
     }
 
-    std::string vertexShaderSource;
-    std::string fragmentShaderSource;
-    if (!readShaderSource(shaderName, vertexShaderSource, fragmentShaderSource)) {
-        throw std::runtime_error("Failed to read shader: " + shaderName);
+    const auto sources = readShaderSource(shaderName);
+    if (!sources) {
+        throw std::runtime_error("Failed to read shader: " + std::string(shaderName));
     }
 
+    const auto &[vertexShaderSource, fragmentShaderSource] = *sources;
     const GLuint program = compileAndLinkProgram(vertexShaderSource, fragmentShaderSource);
     if (program == 0) {
-        throw std::runtime_error("Failed to compile/link shader: " + shaderName);
+        throw std::runtime_error("Failed to compile/link shader: " + std::string(shaderName));
     }
 
     glUseProgram(0);

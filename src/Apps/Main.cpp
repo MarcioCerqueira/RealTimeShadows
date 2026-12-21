@@ -5,6 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <GL/glew.h>
 #include <GL/glut.h>
 #include "Apps/AppUtils.h"
@@ -75,15 +76,23 @@ void activateSoftShadow(SoftShadowTechnique technique) {
     g_activeCategory = ShadowCategory::SoftShadowMapping;
 }
 
+#ifdef RTS_HAS_CUDA
+constexpr bool kHasCuda = true;
+#else
+constexpr bool kHasCuda = false;
+#endif
+
 template <typename Technique> struct TechniqueEntry {
-    const char *name = nullptr;
+    std::string_view name;
     Technique technique{};
     bool requiresCuda = false;
 };
 
+template <typename Technique> TechniqueEntry(std::string_view, Technique, bool = false) -> TechniqueEntry<Technique>;
+
 enum class TechniqueLookupResult : std::uint8_t { NotFound, Activated, Unavailable };
 
-bool selectTechniqueByName(const std::string &name) {
+bool selectTechniqueByName(std::string_view name) {
     if (name.empty()) {
         activateHardShadow(HardShadowTechnique::TraditionalSM);
         return true;
@@ -96,64 +105,64 @@ bool selectTechniqueByName(const std::string &name) {
     }
 
     const auto tryActivateFromTable = [&](const auto &table, const auto &activate) -> TechniqueLookupResult {
-        for (const auto &entry : table) {
-            if (equalsIgnoreCase(name, entry.name)) {
-                if (entry.requiresCuda) {
-#ifdef RTS_HAS_CUDA
-                    activate(entry.technique);
-                    return TechniqueLookupResult::Activated;
-#else
-                    std::cerr << "ERROR: Technique " << std::quoted(name)
-                              << " requires CUDA Toolkit (build with nvcc enabled).\n";
-                    return TechniqueLookupResult::Unavailable;
-#endif
+        for (const auto &[entryName, technique, requiresCuda] : table) {
+            if (equalsIgnoreCase(name, entryName)) {
+                if (requiresCuda) {
+                    if constexpr (kHasCuda) {
+                        activate(technique);
+                        return TechniqueLookupResult::Activated;
+                    } else {
+                        std::cerr << "ERROR: Technique " << std::quoted(name)
+                                  << " requires CUDA Toolkit (build with nvcc enabled).\n";
+                        return TechniqueLookupResult::Unavailable;
+                    }
                 }
-                activate(entry.technique);
+                activate(technique);
                 return TechniqueLookupResult::Activated;
             }
         }
         return TechniqueLookupResult::NotFound;
     };
 
-    constexpr std::array<TechniqueEntry<HardShadowTechnique>, 13> hardTechniques = {{
-        {"TraditionalSM", HardShadowTechnique::TraditionalSM},
-        {"BilinearPCF", HardShadowTechnique::BilinearPCF},
-        {"TricubicPCF", HardShadowTechnique::TricubicPCF},
-        {"VSM", HardShadowTechnique::VSM},
-        {"ESM", HardShadowTechnique::ESM},
-        {"EVSM", HardShadowTechnique::EVSM},
-        {"MSM", HardShadowTechnique::MSM},
-        {"ConservativeSMSR", HardShadowTechnique::ConservativeSMSR},
-        {"NonConservativeSMSR", HardShadowTechnique::NonConservativeSMSR},
-        {"RSMSS", HardShadowTechnique::RSMSS},
-        {"RPCFPlusSMSR", HardShadowTechnique::RPCFPlusSMSR},
-        {"RPCFPlusRSMSS", HardShadowTechnique::RPCFPlusRSMSS},
-        {"EDTSM", HardShadowTechnique::EDTSM, true},
-    }};
-    const TechniqueLookupResult hardResult = tryActivateFromTable(hardTechniques, activateHardShadow);
-    if (hardResult != TechniqueLookupResult::NotFound) {
+    constexpr std::array hardTechniques{
+        TechniqueEntry{"TraditionalSM", HardShadowTechnique::TraditionalSM},
+        TechniqueEntry{"BilinearPCF", HardShadowTechnique::BilinearPCF},
+        TechniqueEntry{"TricubicPCF", HardShadowTechnique::TricubicPCF},
+        TechniqueEntry{"VSM", HardShadowTechnique::VSM},
+        TechniqueEntry{"ESM", HardShadowTechnique::ESM},
+        TechniqueEntry{"EVSM", HardShadowTechnique::EVSM},
+        TechniqueEntry{"MSM", HardShadowTechnique::MSM},
+        TechniqueEntry{"ConservativeSMSR", HardShadowTechnique::ConservativeSMSR},
+        TechniqueEntry{"NonConservativeSMSR", HardShadowTechnique::NonConservativeSMSR},
+        TechniqueEntry{"RSMSS", HardShadowTechnique::RSMSS},
+        TechniqueEntry{"RPCFPlusSMSR", HardShadowTechnique::RPCFPlusSMSR},
+        TechniqueEntry{"RPCFPlusRSMSS", HardShadowTechnique::RPCFPlusRSMSS},
+        TechniqueEntry{"EDTSM", HardShadowTechnique::EDTSM, true},
+    };
+    if (const TechniqueLookupResult hardResult = tryActivateFromTable(hardTechniques, activateHardShadow);
+        hardResult != TechniqueLookupResult::NotFound) {
         return hardResult == TechniqueLookupResult::Activated;
     }
 
-    constexpr std::array<TechniqueEntry<SoftShadowTechnique>, 15> softTechniques = {{
-        {"PCSS", SoftShadowTechnique::PCSS},
-        {"SAVSM", SoftShadowTechnique::SAVSM},
-        {"VSSM", SoftShadowTechnique::VSSM},
-        {"ESSM", SoftShadowTechnique::ESSM},
-        {"MSSM", SoftShadowTechnique::MSSM},
-        {"RBSSM", SoftShadowTechnique::RBSSM},
-        {"EDTSSM", SoftShadowTechnique::EDTSSM, true},
-        {"SSPCSS", SoftShadowTechnique::SSPCSS},
-        {"SSABSS", SoftShadowTechnique::SSABSS},
-        {"SSSM", SoftShadowTechnique::SSSM},
-        {"SSRBSSM", SoftShadowTechnique::SSRBSSM},
-        {"SSEDTSSM", SoftShadowTechnique::SSEDTSSM, true},
-        {"MonteCarlo", SoftShadowTechnique::MonteCarlo},
-        {"AdaptiveSampling", SoftShadowTechnique::AdaptiveSampling},
-        {"RBAdaptiveSampling", SoftShadowTechnique::RBAdaptiveSampling},
-    }};
-    const TechniqueLookupResult softResult = tryActivateFromTable(softTechniques, activateSoftShadow);
-    if (softResult != TechniqueLookupResult::NotFound) {
+    constexpr std::array softTechniques{
+        TechniqueEntry{"PCSS", SoftShadowTechnique::PCSS},
+        TechniqueEntry{"SAVSM", SoftShadowTechnique::SAVSM},
+        TechniqueEntry{"VSSM", SoftShadowTechnique::VSSM},
+        TechniqueEntry{"ESSM", SoftShadowTechnique::ESSM},
+        TechniqueEntry{"MSSM", SoftShadowTechnique::MSSM},
+        TechniqueEntry{"RBSSM", SoftShadowTechnique::RBSSM},
+        TechniqueEntry{"EDTSSM", SoftShadowTechnique::EDTSSM, true},
+        TechniqueEntry{"SSPCSS", SoftShadowTechnique::SSPCSS},
+        TechniqueEntry{"SSABSS", SoftShadowTechnique::SSABSS},
+        TechniqueEntry{"SSSM", SoftShadowTechnique::SSSM},
+        TechniqueEntry{"SSRBSSM", SoftShadowTechnique::SSRBSSM},
+        TechniqueEntry{"SSEDTSSM", SoftShadowTechnique::SSEDTSSM, true},
+        TechniqueEntry{"MonteCarlo", SoftShadowTechnique::MonteCarlo},
+        TechniqueEntry{"AdaptiveSampling", SoftShadowTechnique::AdaptiveSampling},
+        TechniqueEntry{"RBAdaptiveSampling", SoftShadowTechnique::RBAdaptiveSampling},
+    };
+    if (const TechniqueLookupResult softResult = tryActivateFromTable(softTechniques, activateSoftShadow);
+        softResult != TechniqueLookupResult::NotFound) {
         return softResult == TechniqueLookupResult::Activated;
     }
 
@@ -193,9 +202,9 @@ void display() {
         break;
     }
 
-    const FrameCaptureResult captureResult =
-        endFrameAndMaybeCapture(g_appOptions, g_ctx.windowWidth, g_ctx.windowHeight, g_ctx.outputFBO);
-    if (g_appOptions.offscreen) {
+    if (const FrameCaptureResult captureResult =
+            endFrameAndMaybeCapture(g_appOptions, g_ctx.windowWidth, g_ctx.windowHeight, g_ctx.outputFBO);
+        g_appOptions.offscreen) {
         if (captureResult != FrameCaptureResult::Continue) {
             g_offscreenDone = true;
             g_offscreenExitCode = (captureResult == FrameCaptureResult::Captured) ? 0 : 1;
@@ -219,7 +228,7 @@ void idle() {
     }
 }
 
-void keyboard(unsigned char key, int /*x*/, int /*y*/) {
+void keyboard(unsigned char key, [[maybe_unused]] int x, [[maybe_unused]] int y) {
     switch (key) {
     case 27:
         cleanupAll();
@@ -245,7 +254,7 @@ void keyboard(unsigned char key, int /*x*/, int /*y*/) {
     }
 }
 
-void specialKeyboard(int key, int /*x*/, int /*y*/) {
+void specialKeyboard(int key, [[maybe_unused]] int x, [[maybe_unused]] int y) {
     const float vel = static_cast<float>(g_ctx.vel);
     auto rotateCamera = [vel](float sign, const glm::vec3 &axis, bool preserveZ) {
         const float savedZ = g_ctx.cameraAt[2];
@@ -631,7 +640,7 @@ void otherFunctionsMenu(int id) {
     }
 }
 
-void mainMenu(int /*id*/) {}
+void mainMenu([[maybe_unused]] int id) {}
 
 void createMenu() {
     const GLint shadowVolumesMenuID = glutCreateMenu(shadowVolumesMenu);

@@ -34,7 +34,7 @@ class HardShadowRenderer {
     void selectTechnique(AppContext &ctx, HardShadowTechnique technique);
     void render(AppContext &ctx);
     void adjustGaussianKernelOrder(int delta);
-    int getGaussianKernelOrder() const;
+    [[nodiscard]] int getGaussianKernelOrder() const;
     void cleanup();
 
   private:

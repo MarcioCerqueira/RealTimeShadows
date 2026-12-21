@@ -1,6 +1,5 @@
 #include "Viewers/MyGLTextureViewer.h"
 
-#include <initializer_list>
 #include <type_traits>
 #include <utility>
 
@@ -106,16 +105,16 @@ void MyGLTextureViewer::loadQuad() {
         glBufferData(target, static_cast<GLsizeiptr>(data.size() * sizeof(ElementType)), data.data(), GL_STATIC_DRAW);
     };
 
-    const std::array<GLfloat, 8> cubeTexcoords = {{-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f}};
+    constexpr std::array cubeTexcoords{-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
     createStaticBuffer(vbo_cube_texcoords, GL_ARRAY_BUFFER, cubeTexcoords);
 
-    const std::array<GLuint, 6> cubeElements = {{3, 1, 0, 2, 3, 0}};
+    constexpr std::array<GLuint, 6> cubeElements{3, 1, 0, 2, 3, 0};
     createStaticBuffer(ibo_cube_elements, GL_ELEMENT_ARRAY_BUFFER, cubeElements);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
 void MyGLTextureViewer::cleanup() {
-    for (GLuint *buffer : {&vbo_cube_texcoords, &ibo_cube_elements}) {
+    for (GLuint *buffer : std::array{&vbo_cube_texcoords, &ibo_cube_elements}) {
         if (*buffer != 0) {
             const GLuint released = std::exchange(*buffer, 0u);
             glDeleteBuffers(1, &released);

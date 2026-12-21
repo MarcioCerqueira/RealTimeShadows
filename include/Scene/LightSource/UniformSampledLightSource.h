@@ -11,9 +11,9 @@ class UniformSampledLightSource : public LightSource {
     using LightSource::getAt;
     using LightSource::getEye;
 
-    int getNumberOfPointLights() const { return numberOfPointLights; }
-    glm::vec3 getEye(int sampleIndex) const;
-    glm::vec3 getAt(int sampleIndex) const;
+    [[nodiscard]] int getNumberOfPointLights() const { return numberOfPointLights; }
+    [[nodiscard]] glm::vec3 getEye(int sampleIndex) const;
+    [[nodiscard]] glm::vec3 getAt(int sampleIndex) const;
 
   private:
     glm::vec3 computeUniformSampling(glm::vec3 sample, int sampleIndex) const;

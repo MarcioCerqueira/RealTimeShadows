@@ -1,25 +1,25 @@
 #ifndef IMAGE_H
 #define IMAGE_H
 
-#include <string>
+#include <filesystem>
 #include <vector>
 
 class Image {
   public:
     Image() = default;
     Image(int width, int height, int channels);
-    explicit Image(const std::string &filename);
+    explicit Image(const std::filesystem::path &filename);
 
     void computeBoundingBoxFromOpenGLImage();
 
-    unsigned char *getData() { return data.data(); }
-    const unsigned char *getData() const { return data.data(); }
-    int getWidth() const { return width; }
-    int getHeight() const { return height; }
-    int getXMin() const { return xmin; }
-    int getXMax() const { return xmax; }
-    int getYMin() const { return ymin; }
-    int getYMax() const { return ymax; }
+    [[nodiscard]] unsigned char *getData() { return data.data(); }
+    [[nodiscard]] const unsigned char *getData() const { return data.data(); }
+    [[nodiscard]] int getWidth() const { return width; }
+    [[nodiscard]] int getHeight() const { return height; }
+    [[nodiscard]] int getXMin() const { return xmin; }
+    [[nodiscard]] int getXMax() const { return xmax; }
+    [[nodiscard]] int getYMin() const { return ymin; }
+    [[nodiscard]] int getYMax() const { return ymax; }
 
   private:
     std::vector<unsigned char> data;

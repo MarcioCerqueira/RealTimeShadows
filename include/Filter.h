@@ -8,11 +8,11 @@ class Filter {
     void buildGaussianKernel(int order);
     void buildBilateralKernel(int order);
 
-    int getOrder() const { return order; }
-    const std::vector<float> &getKernel() const { return kernel; }
-    float getSigmaSpace() const { return sigmaSpace; }
-    float getSigmaColor() const { return sigmaColor; }
-    int getIterations() const { return iterations; }
+    [[nodiscard]] int getOrder() const { return order; }
+    [[nodiscard]] const std::vector<float> &getKernel() const { return kernel; }
+    [[nodiscard]] float getSigmaSpace() const { return sigmaSpace; }
+    [[nodiscard]] float getSigmaColor() const { return sigmaColor; }
+    [[nodiscard]] int getIterations() const { return iterations; }
 
     void setSigmaSpace(float sigmaSpace) { this->sigmaSpace = sigmaSpace; }
     void setSigmaColor(float sigmaColor) { this->sigmaColor = sigmaColor; }

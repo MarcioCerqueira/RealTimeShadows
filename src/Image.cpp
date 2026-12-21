@@ -7,10 +7,10 @@ Image::Image(int width, int height, int channels)
     : data(static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(channels), 0), width(width),
       height(height) {}
 
-Image::Image(const std::string &filename) {
-    cv::Mat img = cv::imread(filename, cv::IMREAD_COLOR);
+Image::Image(const std::filesystem::path &filename) {
+    cv::Mat img = cv::imread(filename.string(), cv::IMREAD_COLOR);
     if (img.empty()) {
-        throw std::runtime_error("Failed to load image: " + filename);
+        throw std::runtime_error("Failed to load image: " + filename.string());
     }
 
 #if defined(CV_MAJOR_VERSION) && CV_MAJOR_VERSION < 3

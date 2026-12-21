@@ -1,26 +1,26 @@
 #ifndef SCENELOADER_H
 #define SCENELOADER_H
 
-#include <string>
+#include <filesystem>
 #include "glm/glm.hpp"
 #include "Scene/Mesh.h"
 
 class SceneLoader {
   public:
-    SceneLoader(std::string filename, Mesh &mesh);
+    SceneLoader(std::filesystem::path filename, Mesh &mesh);
 
     void load();
 
-    const glm::vec3 &getCameraPosition() const { return cameraPosition; }
-    const glm::vec3 &getCameraAt() const { return cameraAt; }
-    const glm::vec3 &getLightPosition() const { return lightPosition; }
-    const glm::vec3 &getLightAt() const { return lightAt; }
-    float getDepthThreshold() const { return depthThreshold; }
-    float getHSMAlpha() const { return HSMAlpha; }
-    float getHSMBeta() const { return HSMBeta; }
+    [[nodiscard]] const glm::vec3 &getCameraPosition() const { return cameraPosition; }
+    [[nodiscard]] const glm::vec3 &getCameraAt() const { return cameraAt; }
+    [[nodiscard]] const glm::vec3 &getLightPosition() const { return lightPosition; }
+    [[nodiscard]] const glm::vec3 &getLightAt() const { return lightAt; }
+    [[nodiscard]] float getDepthThreshold() const { return depthThreshold; }
+    [[nodiscard]] float getHSMAlpha() const { return HSMAlpha; }
+    [[nodiscard]] float getHSMBeta() const { return HSMBeta; }
 
   private:
-    std::string filename;
+    std::filesystem::path filename;
     Mesh &mesh;
     glm::vec3 cameraPosition{0.0f};
     glm::vec3 cameraAt{0.0f};

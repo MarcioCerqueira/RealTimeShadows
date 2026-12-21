@@ -100,8 +100,8 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[VERTEX_MAP_COLOR], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, textures[NORMAL_MAP_COLOR], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, textures[TEXTURE_MAP_COLOR], 0);
-    const std::array<GLenum, 3> gBufferAttachments = {
-        {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2}};
+    constexpr std::array<GLenum, 3> gBufferAttachments{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                                       GL_COLOR_ATTACHMENT2};
     glDrawBuffers(static_cast<GLsizei>(gBufferAttachments.size()), gBufferAttachments.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -109,7 +109,7 @@ void HardShadowRenderer::ensureInitialized(AppContext &ctx) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, textures[HARD_SHADOW_DEPTH], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[HARD_SHADOW_COLOR], 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, textures[POSITION_MAP_COLOR], 0);
-    const std::array<GLenum, 2> shadowBufferAttachments = {{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1}};
+    constexpr std::array<GLenum, 2> shadowBufferAttachments{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
     glDrawBuffers(static_cast<GLsizei>(shadowBufferAttachments.size()), shadowBufferAttachments.data());
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
         std::cout << "FBO OK\n";
@@ -453,8 +453,7 @@ void HardShadowRenderer::adjustGaussianKernelOrder(int delta) {
     if (!gaussianFilter) {
         return;
     }
-    const int nextOrder = gaussianFilter->getOrder() + delta;
-    if (nextOrder >= 3) {
+    if (const int nextOrder = gaussianFilter->getOrder() + delta; nextOrder >= 3) {
         gaussianFilter->buildGaussianKernel(nextOrder);
     }
 }
@@ -478,13 +477,9 @@ void HardShadowRenderer::cleanup() {
 #endif
 
     if (std::exchange(initialized, false)) {
-        const std::array<GLuint *, 11> shaders = {
-            {&shadowMappingShader, &momentsShader, &exponentialShader, &exponentialMomentShader, &gaussianFilterShader,
-             &logGaussianFilterShader, &meanFilterShader, &morphologyFilterShader, &conservativeRbsmShader,
-             &nonConservativeRbsmShader, &filteredRbsmShader}};
-        for (GLuint *shader : shaders) {
-            deleteShaderProgram(*shader);
-        }
+        deleteShaderPrograms(shadowMappingShader, momentsShader, exponentialShader, exponentialMomentShader,
+                             gaussianFilterShader, logGaussianFilterShader, meanFilterShader, morphologyFilterShader,
+                             conservativeRbsmShader, nonConservativeRbsmShader, filteredRbsmShader);
         auto deleteHandles = [](auto &handles, auto deleter) {
             if (handles[0] != 0) {
                 deleter(static_cast<GLsizei>(handles.size()), handles.data());

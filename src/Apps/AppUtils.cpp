@@ -2,15 +2,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <numeric>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <GL/glew.h>
@@ -24,54 +26,52 @@ bool g_timingActive = false;
 std::chrono::steady_clock::time_point g_frameStartTime;
 std::vector<double> g_frameTimesMs;
 
-void printUsage(const std::string &progName) {
+void printUsage(std::string_view progName) {
     std::cerr << "Usage: " << progName
               << " <scene_config_file> [--output <image_path>] [--technique <name>] [--frames <N>] [--width <W>] "
                  "[--height <H>] [--offscreen]\n"
               << "Example: " << progName << " Configs/Armadillo.txt\n";
 }
 
-bool parsePositiveInt(const std::string &text, int &outValue) {
-    try {
-        size_t pos = 0;
-        const int value = std::stoi(text, &pos, 10);
-        if (pos != text.size() || value < 1) {
-            return false;
-        }
-        outValue = value;
-        return true;
-    } catch (const std::exception &) {
-        return false;
+std::optional<int> parsePositiveInt(std::string_view text) {
+    int value = 0;
+    const char *const end = text.data() + text.size();
+    if (const auto [ptr, ec] =
+            std::from_chars(text.data(), end, value); // NOLINT(bugprone-suspicious-stringview-data-usage)
+        ec == std::errc{} && ptr == end && value >= 1) {
+        return value;
     }
+    return std::nullopt;
 }
 
 } // namespace
 
-bool equalsIgnoreCase(const std::string &a, const std::string &b) {
+bool equalsIgnoreCase(std::string_view a, std::string_view b) {
     return std::equal(std::cbegin(a), std::cend(a), std::cbegin(b), std::cend(b), [](char ca, char cb) {
         return std::tolower(static_cast<unsigned char>(ca)) == std::tolower(static_cast<unsigned char>(cb));
     });
 }
 
 bool parseAppArguments(int argc, char **argv, AppOptions &options) {
-    using namespace std::string_literals;
+    using namespace std::string_view_literals;
     if (argc < 2) {
-        printUsage(argc > 0 ? std::string(argv[0]) : "RealTimeShadows"s);
+        printUsage(argc > 0 ? std::string_view(argv[0]) : "RealTimeShadows"sv);
         return false;
     }
 
-    const std::string progName = argv[0];
+    const std::string_view progName = argv[0];
     options.configFile = argv[1];
     for (int i = 2; i < argc; i++) {
-        const std::string arg = argv[i];
-        const auto parseIntOption = [&](const char *flag, int &target) {
-            const std::string val = argv[++i];
-            if (!parsePositiveInt(val, target)) {
-                std::cerr << "ERROR: " << flag << " must be a positive integer (got " << std::quoted(val) << ")\n";
-                printUsage(progName);
-                return false;
+        const std::string_view arg = argv[i];
+        const auto parseIntOption = [&](std::string_view flag, int &target) {
+            const std::string_view val = argv[++i];
+            if (const auto parsed = parsePositiveInt(val); parsed) {
+                target = *parsed;
+                return true;
             }
-            return true;
+            std::cerr << "ERROR: " << flag << " must be a positive integer (got " << std::quoted(val) << ")\n";
+            printUsage(progName);
+            return false;
         };
 
         if (arg == "--output" && i + 1 < argc) {
@@ -210,7 +210,7 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
     std::sort(sorted.begin(), sorted.end());
     const size_t n = sorted.size();
     const double medianFrameMs = (n % 2 == 1) ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
-    const double sumMs = std::accumulate(std::cbegin(sorted), std::cend(sorted), 0.0);
+    const double sumMs = std::reduce(std::cbegin(sorted), std::cend(sorted), 0.0);
     const double avgFrameMs = sumMs / static_cast<double>(n);
     const double minFrameMs = sorted.front();
     const double maxFrameMs = sorted.back();
@@ -237,8 +237,9 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
     cv::cvtColor(flipped, bgr, cv::COLOR_RGB2BGR);
 #endif
 
-    if (!cv::imwrite(options.outputImagePath, bgr)) {
-        std::cerr << "ERROR: Failed to write output image to \"" << options.outputImagePath << "\"\n";
+    const std::string outputPathStr = options.outputImagePath.string();
+    if (!cv::imwrite(outputPathStr, bgr)) {
+        std::cerr << "ERROR: Failed to write output image to \"" << outputPathStr << "\"\n";
         std::cout.flush();
         std::cerr.flush();
         if (!options.offscreen) {
@@ -247,8 +248,7 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
         return FrameCaptureResult::Failed;
     }
 
-    std::cout << "Saved rendered frame to " << options.outputImagePath << " (" << windowWidth << "x" << windowHeight
-              << ")\n";
+    std::cout << "Saved rendered frame to " << outputPathStr << " (" << windowWidth << "x" << windowHeight << ")\n";
     std::cout.flush();
     if (!options.offscreen) {
         std::exit(0);

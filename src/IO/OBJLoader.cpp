@@ -1,9 +1,13 @@
 #include "IO/OBJLoader.h"
 
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 
 namespace {
 
@@ -20,29 +24,27 @@ inline const char *skipWhitespace(const char *p) {
     return p;
 }
 
-inline bool parseFloat(const char *&p, float &out) {
+inline std::optional<float> parseFloat(const char *&p) {
     p = skipWhitespace(p);
     if (*p == '\0' || *p == '#') {
-        return false;
+        return std::nullopt;
     }
     char *endPtr = nullptr;
-    out = std::strtof(p, &endPtr);
+    const float value = std::strtof(p, &endPtr);
     if (endPtr == p) {
-        return false;
+        return std::nullopt;
     }
     p = endPtr;
-    return true;
+    return value;
 }
 
-inline bool parseInt(const char *&p, int &out) {
-    char *endPtr = nullptr;
-    const long value = std::strtol(p, &endPtr, 10);
-    if (endPtr == p) {
-        return false;
+inline std::optional<int> parseInt(const char *&p, const char *end) {
+    int value = 0;
+    if (const auto [ptr, ec] = std::from_chars(p, end, value); ec == std::errc{}) {
+        p = ptr;
+        return value;
     }
-    out = static_cast<int>(value);
-    p = endPtr;
-    return true;
+    return std::nullopt;
 }
 
 constexpr int resolveIndex(int rawIndex, std::size_t count) noexcept {
@@ -55,40 +57,37 @@ constexpr int resolveIndex(int rawIndex, std::size_t count) noexcept {
     return -1;
 }
 
-bool parseFaceCorner(const char *&p, std::size_t numVertices, std::size_t numTexcoords, std::size_t numNormals,
-                     FaceCorner &corner) {
+std::optional<FaceCorner> parseFaceCorner(const char *&p, const char *end, std::size_t numVertices,
+                                          std::size_t numTexcoords, std::size_t numNormals) {
     p = skipWhitespace(p);
     if (*p == '\0' || *p == '#') {
-        return false;
+        return std::nullopt;
     }
 
-    int rawV = 0;
-    if (!parseInt(p, rawV)) {
-        return false;
+    FaceCorner corner;
+    if (const auto rawV = parseInt(p, end); rawV) {
+        corner.v = resolveIndex(*rawV, numVertices);
+    } else {
+        return std::nullopt;
     }
-
-    corner = FaceCorner{resolveIndex(rawV, numVertices)};
 
     if (*p == '/') {
         ++p;
         if (*p == '/') {
             // v//n
             ++p;
-            int rawN = 0;
-            if (parseInt(p, rawN)) {
-                corner.n = resolveIndex(rawN, numNormals);
+            if (const auto rawN = parseInt(p, end); rawN) {
+                corner.n = resolveIndex(*rawN, numNormals);
             }
         } else if (*p != '\0' && std::isspace(static_cast<unsigned char>(*p)) == 0) {
             // v/t or v/t/n
-            int rawT = 0;
-            if (parseInt(p, rawT)) {
-                corner.t = resolveIndex(rawT, numTexcoords);
+            if (const auto rawT = parseInt(p, end); rawT) {
+                corner.t = resolveIndex(*rawT, numTexcoords);
             }
             if (*p == '/') {
                 ++p;
-                int rawN = 0;
-                if (parseInt(p, rawN)) {
-                    corner.n = resolveIndex(rawN, numNormals);
+                if (const auto rawN = parseInt(p, end); rawN) {
+                    corner.n = resolveIndex(*rawN, numNormals);
                 }
             }
         }
@@ -99,15 +98,15 @@ bool parseFaceCorner(const char *&p, std::size_t numVertices, std::size_t numTex
         ++p;
     }
 
-    return true;
+    return corner;
 }
 
 } // namespace
 
-OBJModel loadOBJ(const std::string &filename) {
+OBJModel loadOBJ(const std::filesystem::path &filename) {
     std::ifstream file(filename);
     if (!file.is_open()) {
-        throw std::runtime_error("loadOBJ() failed: can't open data file \"" + filename + "\".");
+        throw std::runtime_error("loadOBJ() failed: can't open data file \"" + filename.string() + "\".");
     }
 
     OBJModel model;
@@ -118,6 +117,7 @@ OBJModel loadOBJ(const std::string &filename) {
     corners.reserve(8);
 
     while (std::getline(file, line)) {
+        const char *const lineEnd = line.data() + line.size();
         const char *p = skipWhitespace(line.c_str());
         if (*p == '\0' || *p == '#') {
             continue;
@@ -127,33 +127,33 @@ OBJModel loadOBJ(const std::string &filename) {
             if (std::isspace(static_cast<unsigned char>(p[1])) != 0) {
                 // Vertex position (optional trailing vertex colors are ignored here)
                 p += 2;
-                float x = 0.0f;
-                float y = 0.0f;
-                float z = 0.0f;
-                if (parseFloat(p, x) && parseFloat(p, y) && parseFloat(p, z)) {
-                    model.vertices.push_back(x);
-                    model.vertices.push_back(y);
-                    model.vertices.push_back(z);
+                const auto x = parseFloat(p);
+                const auto y = parseFloat(p);
+                const auto z = parseFloat(p);
+                if (x && y && z) {
+                    model.vertices.push_back(*x);
+                    model.vertices.push_back(*y);
+                    model.vertices.push_back(*z);
                 }
             } else if (p[1] == 'n' && std::isspace(static_cast<unsigned char>(p[2])) != 0) {
                 // Vertex normal
                 p += 3;
-                float nx = 0.0f;
-                float ny = 0.0f;
-                float nz = 0.0f;
-                if (parseFloat(p, nx) && parseFloat(p, ny) && parseFloat(p, nz)) {
-                    model.normals.push_back(nx);
-                    model.normals.push_back(ny);
-                    model.normals.push_back(nz);
+                const auto nx = parseFloat(p);
+                const auto ny = parseFloat(p);
+                const auto nz = parseFloat(p);
+                if (nx && ny && nz) {
+                    model.normals.push_back(*nx);
+                    model.normals.push_back(*ny);
+                    model.normals.push_back(*nz);
                 }
             } else if (p[1] == 't' && std::isspace(static_cast<unsigned char>(p[2])) != 0) {
                 // Texture coordinate
                 p += 3;
-                float u = 0.0f;
-                float v = 0.0f;
-                if (parseFloat(p, u) && parseFloat(p, v)) {
-                    model.texcoords.push_back(u);
-                    model.texcoords.push_back(v);
+                const auto u = parseFloat(p);
+                const auto v = parseFloat(p);
+                if (u && v) {
+                    model.texcoords.push_back(*u);
+                    model.texcoords.push_back(*v);
                 }
             }
         } else if (p[0] == 'f' && std::isspace(static_cast<unsigned char>(p[1])) != 0) {
@@ -163,16 +163,15 @@ OBJModel loadOBJ(const std::string &filename) {
             const std::size_t tCount = model.numTexcoords();
             const std::size_t nCount = model.numNormals();
 
-            FaceCorner corner;
-            while (parseFaceCorner(p, vCount, tCount, nCount, corner)) {
-                corners.push_back(corner);
+            while (const auto corner = parseFaceCorner(p, lineEnd, vCount, tCount, nCount)) {
+                corners.push_back(*corner);
             }
 
             if (corners.size() >= 3) {
                 for (std::size_t i = 2; i < corners.size(); i++) {
-                    model.triangles.push_back(OBJTriangle{{{corners[0].v, corners[i - 1].v, corners[i].v}},
-                                                          {{corners[0].t, corners[i - 1].t, corners[i].t}},
-                                                          {{corners[0].n, corners[i - 1].n, corners[i].n}}});
+                    model.triangles.push_back(OBJTriangle{std::array{corners[0].v, corners[i - 1].v, corners[i].v},
+                                                          std::array{corners[0].t, corners[i - 1].t, corners[i].t},
+                                                          std::array{corners[0].n, corners[i - 1].n, corners[i].n}});
                 }
             }
         }

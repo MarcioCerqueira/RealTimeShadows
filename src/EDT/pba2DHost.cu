@@ -46,20 +46,19 @@ DAMAGE.
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <initializer_list>
 #include <utility>
 
 #include "EDT/pba2D.h"
 
 // Parameters for CUDA kernel executions
-#define BLOCKX 16
-#define BLOCKY 16
-#define BLOCKSIZE 64
-#define TILE_DIM 16
-#define BLOCK_ROWS 8
+[[maybe_unused]] constexpr int BLOCKX = 16;
+[[maybe_unused]] constexpr int BLOCKY = 16;
+constexpr int BLOCKSIZE = 64;
+constexpr int TILE_DIM = 16;
+constexpr int BLOCK_ROWS = 8;
 
 /****** Global Variables *******/
-std::array<short2 *, 2> pbaTextures = {{nullptr, nullptr}}; // Two textures used to compute 2D Voronoi Diagram
+std::array<short2 *, 2> pbaTextures{nullptr, nullptr}; // Two textures used to compute 2D Voronoi Diagram
 short2 *pbaTransposed = nullptr;
 
 int pbaMemSize = 0;    // Size (in bytes) of a padded texture
@@ -73,8 +72,28 @@ cudaTextureObject_t pbaTexObj1 = 0;
 cudaTextureObject_t pbaTexObjTransposed = 0;
 cudaTextureObject_t pbaTexImage = 0;
 cudaTextureObject_t pbaTexGlobalPosition = 0;
-std::array<cudaArray *, 2> arrayDevice = {{nullptr, nullptr}};
+std::array<cudaArray *, 2> arrayDevice{nullptr, nullptr};
 static float *GPUNormalizedEDTImage = nullptr;
+
+template <typename... TexObjs> void destroyTextureObjects(TexObjs &...texObjs) {
+    (
+        [&](cudaTextureObject_t &texObj) {
+            if (texObj) {
+                cudaDestroyTextureObject(std::exchange(texObj, 0));
+            }
+        }(texObjs),
+        ...);
+}
+
+template <typename... Ptrs> void freeDevicePointers(Ptrs &...ptrs) {
+    (
+        [&](auto *&ptr) {
+            if (ptr != nullptr) {
+                cudaFree(std::exchange(ptr, nullptr));
+            }
+        }(ptrs),
+        ...);
+}
 
 static cudaTextureObject_t createLinearTextureObject(short2 *devPtr, size_t sizeInBytes) {
     cudaResourceDesc resDesc = {};
@@ -142,16 +161,8 @@ void pba2DInitialization(int textureWidth, int textureHeight) {
 //
 ///////////////////////////////////////////////////////////////////////////
 void pba2DDeinitialization() {
-    for (cudaTextureObject_t *texObj : {&pbaTexObj0, &pbaTexObj1, &pbaTexObjTransposed}) {
-        if (*texObj) {
-            cudaDestroyTextureObject(std::exchange(*texObj, 0));
-        }
-    }
-    cudaFree(pbaTextures[0]);
-    cudaFree(pbaTextures[1]);
-    pbaTextures.fill(nullptr);
-    cudaFree(std::exchange(pbaTransposed, nullptr));
-    cudaFree(std::exchange(GPUNormalizedEDTImage, nullptr));
+    destroyTextureObjects(pbaTexObj0, pbaTexObj1, pbaTexObjTransposed);
+    freeDevicePointers(pbaTextures[0], pbaTextures[1], pbaTransposed, GPUNormalizedEDTImage);
 }
 
 // Copy input to GPU
@@ -281,11 +292,7 @@ void pbaCudaBindTexture(cudaGraphicsResource_t *resource) {
 }
 
 void pbaCudaUnbindTexture(cudaGraphicsResource_t *resource) {
-    for (cudaTextureObject_t *texObj : {&pbaTexImage, &pbaTexGlobalPosition}) {
-        if (*texObj) {
-            cudaDestroyTextureObject(std::exchange(*texObj, 0));
-        }
-    }
+    destroyTextureObjects(pbaTexImage, pbaTexGlobalPosition);
     cudaGraphicsUnmapResources(2, resource);
 }
 

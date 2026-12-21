@@ -12,7 +12,7 @@ struct ShadowParams {
     glm::mat4 lightMVP{1.0f};
     glm::mat4 lightMV{1.0f};
     glm::mat4 lightP{1.0f};
-    std::array<glm::mat4, kMaxLightSamples> lightMVPs;
+    std::array<glm::mat4, kMaxLightSamples> lightMVPs{};
     std::array<int, kQuadTreeCorners> localQuadTreeHash = {};
     std::array<float, kMaxLightSamples> accFactor = {}; // adaptiveSampling
 

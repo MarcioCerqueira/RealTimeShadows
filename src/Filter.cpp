@@ -43,9 +43,10 @@ void Filter::buildBilateralKernel(int order) {
     kernel.assign(static_cast<size_t>(order), 0.0f);
     const int kernelCenter = order / 2;
 
+    constexpr float kInvSqrt2Pi = 0.39894f;
     for (int i = 0; i <= kernelCenter; i++) {
         const float value =
-            0.39894f * std::exp((-0.5f * static_cast<float>(i * i)) / (sigmaSpace * sigmaSpace)) / sigmaSpace;
+            kInvSqrt2Pi * std::exp((-0.5f * static_cast<float>(i * i)) / (sigmaSpace * sigmaSpace)) / sigmaSpace;
         kernel[static_cast<size_t>(kernelCenter - i)] = value;
         if (kernelCenter + i < order) {
             kernel[static_cast<size_t>(kernelCenter) + static_cast<size_t>(i)] = value;

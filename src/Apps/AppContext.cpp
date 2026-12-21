@@ -9,7 +9,7 @@
 #include "EDT/pba2D.h"
 #endif
 
-void AppContext::initCommonResources(const std::string &configurationFile) {
+void AppContext::initCommonResources(const std::filesystem::path &configurationFile) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glShadeModel(GL_SMOOTH);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -152,9 +152,7 @@ void AppContext::cleanup() {
 
     textureViewer.cleanup();
 
-    deleteShaderProgram(commonSceneShader);
-    deleteShaderProgram(commonGBufferShader);
-    deleteShaderProgram(commonPhongShadingShader);
+    deleteShaderPrograms(commonSceneShader, commonGBufferShader, commonPhongShadingShader);
     auto deleteHandles = [](auto &handles, auto deleter) {
         if (handles[0] != 0) {
             deleter(static_cast<GLsizei>(handles.size()), handles.data());

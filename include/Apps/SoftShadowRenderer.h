@@ -42,9 +42,9 @@ class SoftShadowRenderer {
     void setAdaptiveSamplingLowerAccuracy(AppContext &ctx);
     void toggleSAT(AppContext &ctx);
     void adjustKernelSize(AppContext &ctx, int delta);
-    int getQuadTreeShadowMapSamples() const { return quadTreeShadowMapSamples; }
-    glm::vec3 getLightEye(const AppContext &ctx) const;
-    glm::vec3 getLightAt(const AppContext &ctx) const;
+    [[nodiscard]] int getQuadTreeShadowMapSamples() const { return quadTreeShadowMapSamples; }
+    [[nodiscard]] glm::vec3 getLightEye(const AppContext &ctx) const;
+    [[nodiscard]] glm::vec3 getLightAt(const AppContext &ctx) const;
 
     void cleanup();
 
@@ -59,7 +59,7 @@ class SoftShadowRenderer {
     void displaySceneFromLightPOV(AppContext &ctx);
     void displaySceneFromCameraPOV(AppContext &ctx, GLuint shader);
     void displaySceneFromGBuffer(AppContext &ctx, GLuint shader);
-    std::array<int, 4> computeChildIndices(int level, int nodeIndex) const;
+    [[nodiscard]] std::array<int, 4> computeChildIndices(int level, int nodeIndex) const;
     bool evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
     void evaluateAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
     void renderSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);

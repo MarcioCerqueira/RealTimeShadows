@@ -1,54 +1,24 @@
 #include "ShadowVolume.h"
 
+#include <array>
+
 namespace {
 
 void writeQuadIndices(std::vector<int> &indices, int triangle, bool frontFacing) {
-    const size_t base = static_cast<size_t>(triangle) * 18;
+    constexpr std::array frontOffsets{1, 0, 3, 1, 3, 4, 2, 1, 4, 2, 4, 5, 0, 2, 5, 0, 5, 3};
+    constexpr std::array backOffsets{4, 3, 0, 4, 0, 1, 5, 4, 1, 5, 1, 2, 3, 5, 2, 3, 2, 0};
+
+    const auto &offsets = frontFacing ? frontOffsets : backOffsets;
+    const size_t base = static_cast<size_t>(triangle) * offsets.size();
     const int vBase = triangle * 6;
-
-    if (frontFacing) {
-        indices[base + 0] = vBase + 1;
-        indices[base + 1] = vBase + 0;
-        indices[base + 2] = vBase + 3;
-        indices[base + 3] = vBase + 1;
-        indices[base + 4] = vBase + 3;
-        indices[base + 5] = vBase + 4;
-
-        indices[base + 6] = vBase + 2;
-        indices[base + 7] = vBase + 1;
-        indices[base + 8] = vBase + 4;
-        indices[base + 9] = vBase + 2;
-        indices[base + 10] = vBase + 4;
-        indices[base + 11] = vBase + 5;
-
-        indices[base + 12] = vBase + 0;
-        indices[base + 13] = vBase + 2;
-        indices[base + 14] = vBase + 5;
-        indices[base + 15] = vBase + 0;
-        indices[base + 16] = vBase + 5;
-        indices[base + 17] = vBase + 3;
-    } else {
-        indices[base + 0] = vBase + 4;
-        indices[base + 1] = vBase + 3;
-        indices[base + 2] = vBase + 0;
-        indices[base + 3] = vBase + 4;
-        indices[base + 4] = vBase + 0;
-        indices[base + 5] = vBase + 1;
-
-        indices[base + 6] = vBase + 5;
-        indices[base + 7] = vBase + 4;
-        indices[base + 8] = vBase + 1;
-        indices[base + 9] = vBase + 5;
-        indices[base + 10] = vBase + 1;
-        indices[base + 11] = vBase + 2;
-
-        indices[base + 12] = vBase + 3;
-        indices[base + 13] = vBase + 5;
-        indices[base + 14] = vBase + 2;
-        indices[base + 15] = vBase + 3;
-        indices[base + 16] = vBase + 2;
-        indices[base + 17] = vBase + 0;
+    for (size_t i = 0; i < offsets.size(); i++) {
+        indices[base + i] = vBase + offsets[i];
     }
+}
+
+glm::vec3 readVec3(const std::vector<float> &buffer, size_t vertexIndex) {
+    const size_t base = vertexIndex * 3;
+    return glm::vec3(buffer[base + 0], buffer[base + 1], buffer[base + 2]);
 }
 
 } // namespace
@@ -101,11 +71,8 @@ void ShadowVolume::build(const Mesh &scene, const glm::vec3 &lightPosition) {
             }
         }
 
-        const glm::vec3 nx0(sceneNormals[v0 * 3 + 0], sceneNormals[v0 * 3 + 1], sceneNormals[v0 * 3 + 2]);
-        const glm::vec3 nx1(sceneNormals[v1 * 3 + 0], sceneNormals[v1 * 3 + 1], sceneNormals[v1 * 3 + 2]);
-        const glm::vec3 nx2(sceneNormals[v2 * 3 + 0], sceneNormals[v2 * 3 + 1], sceneNormals[v2 * 3 + 2]);
-        const glm::vec3 n = (nx0 + nx1 + nx2) / 3.0f;
-
+        const glm::vec3 n =
+            (readVec3(sceneNormals, v0) + readVec3(sceneNormals, v1) + readVec3(sceneNormals, v2)) / 3.0f;
         writeQuadIndices(quadIndices, triangle, glm::dot(n, lightPosition) >= 0.0f);
     }
 }
@@ -135,11 +102,8 @@ void ShadowVolume::update(const Mesh &scene, const glm::vec3 &lightPosition) {
             quadPoints[quadBase + 5 * 3 + axis] = (scenePoints[v2 * 3 + axis] - lightPosition[axis]) * inf;
         }
 
-        const glm::vec3 nx0(sceneNormals[v0 * 3 + 0], sceneNormals[v0 * 3 + 1], sceneNormals[v0 * 3 + 2]);
-        const glm::vec3 nx1(sceneNormals[v1 * 3 + 0], sceneNormals[v1 * 3 + 1], sceneNormals[v1 * 3 + 2]);
-        const glm::vec3 nx2(sceneNormals[v2 * 3 + 0], sceneNormals[v2 * 3 + 1], sceneNormals[v2 * 3 + 2]);
-        const glm::vec3 n = (nx0 + nx1 + nx2) / 3.0f;
-
+        const glm::vec3 n =
+            (readVec3(sceneNormals, v0) + readVec3(sceneNormals, v1) + readVec3(sceneNormals, v2)) / 3.0f;
         writeQuadIndices(quadIndices, triangle, glm::dot(n, lightPosition) >= 0.0f);
     }
 }
