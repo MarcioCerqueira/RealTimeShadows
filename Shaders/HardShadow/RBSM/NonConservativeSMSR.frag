@@ -372,7 +372,7 @@ void main()
 {	
 
 	vec4 vertex = texture(vertexMap, f_texcoord);	
-	if(vertex.x == 0.0) discard; //Discard background scene
+	if(vertex.w == 0.0) discard; //Discard background scene
 
 	vec4 normal = texture(normalMap, f_texcoord);
 	vec4 shadowCoord = lightMVP * vertex;
@@ -380,7 +380,7 @@ void main()
 	float shadow = computePreEvaluationBasedOnNormalOrientation(vertex, normal);
 	float preEvaluatedShadow = shadow;
 
-	if(shadow == 1.0) {
+	if(shadowCoord.w > 0.0 && shadow == 1.0) {
 
 		if(SMSR == 1 || EDTSM == 1) shadow = computeShadowFromSMSR(normalizedLightCoord);
 		else shadow = computeShadowFromAccurateRPCF(normalizedLightCoord);
@@ -398,7 +398,7 @@ void main()
 		depth = depth * 0.5 + 0.5;
 		
 		fragOut0 = vec4(shadow, depth, preEvaluatedShadow, 1.0);
-		fragOut1 = position;
+		fragOut1 = MV * vertex;
 
 	}
 	

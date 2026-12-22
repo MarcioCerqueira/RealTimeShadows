@@ -1,8 +1,8 @@
 #ifndef SHADOW_VOLUMES_RENDERER_H
 #define SHADOW_VOLUMES_RENDERER_H
 
-#include "Apps/AppContext.h"
-#include "Viewers/GLResources.h"
+#include "AppContext.h"
+#include "GLResources.h"
 
 class ShadowVolumesRenderer {
   public:

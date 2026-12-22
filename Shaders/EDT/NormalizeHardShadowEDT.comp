@@ -15,6 +15,8 @@ uniform int origHeight;
 uniform int paddedWidth;
 uniform float penumbraSize;
 uniform float shadowIntensity;
+uniform float zNear;
+uniform float zFar;
 
 const int MARKER = -32768;
 
@@ -23,9 +25,9 @@ ivec2 unpackSite(int p) {
 }
 
 float linearize(float depth) {
-    const float n = 1.0;
-    const float f = 1000.0;
-    return (2.0 * n) / (f + n - depth * (f - n));
+    float zNdc = 2.0 * depth - 1.0;
+    float eyeZ = (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+    return eyeZ / zFar;
 }
 
 void main() {
@@ -38,7 +40,8 @@ void main() {
     ivec2 nearestSite = unpackSite(nearestSites[py * paddedWidth + px]);
     vec4 imagePixel = texelFetch(pbaImage, ivec2(px, py), 0);
 
-    if (nearestSite.x == MARKER) {
+    if (nearestSite.x == MARKER || nearestSite.y == MARKER || nearestSite.x < 0 || nearestSite.y < 0 ||
+        nearestSite.x >= origWidth || nearestSite.y >= origHeight) {
         imageStore(edtOutput, ivec2(px, py), vec4(imagePixel.x, imagePixel.y, 0.0, 1.0));
         return;
     }
@@ -49,13 +52,13 @@ void main() {
     float dist = distance(p1.xyz, p2.xyz);
 
     float outShadow;
-    if (nearestSiteImagePixel.z != 1.0 || abs(linearize(nearestSiteImagePixel.y) - linearize(imagePixel.y)) > 0.0005 ||
-        dist > penumbraSize * 0.5) {
+    if (nearestSiteImagePixel.z != 1.0 || abs(linearize(nearestSiteImagePixel.y) - linearize(imagePixel.y)) > 0.0025 ||
+        penumbraSize <= 1e-4 || dist > penumbraSize * 0.5) {
         outShadow = imagePixel.x;
-    } else if (imagePixel.x == shadowIntensity) {
-        outShadow = mix(0.5 - dist / penumbraSize, 1.0, shadowIntensity);
+    } else if (imagePixel.x <= shadowIntensity + 1e-4) {
+        outShadow = mix(shadowIntensity, 1.0, clamp(0.5 - dist / penumbraSize, 0.0, 1.0));
     } else {
-        outShadow = mix(0.5 + dist / penumbraSize, 1.0, shadowIntensity);
+        outShadow = mix(shadowIntensity, 1.0, clamp(0.5 + dist / penumbraSize, 0.0, 1.0));
     }
 
     imageStore(edtOutput, ivec2(px, py), vec4(outShadow, imagePixel.y, 0.0, 1.0));

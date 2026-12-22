@@ -1,8 +1,30 @@
-#include "Scene/LightSource/QuadTreeLightSource.h"
+#include "QuadTreeLightSource.h"
 
+#include <cmath>
 #include <ranges>
 
 namespace {
+
+struct TangentBasis {
+    glm::vec3 right;
+    glm::vec3 up;
+};
+
+TangentBasis computeLightTangentBasis(const glm::vec3 &eye, const glm::vec3 &at, const glm::vec3 &worldUp) {
+    const glm::vec3 diff = at - eye;
+    const float lenSq = glm::dot(diff, diff);
+    if (lenSq < 1e-8f) {
+        return {.right = {1.0f, 0.0f, 0.0f}, .up = {0.0f, 1.0f, 0.0f}};
+    }
+    const glm::vec3 forward = diff / std::sqrt(lenSq);
+    glm::vec3 right = glm::cross(forward, worldUp);
+    if (glm::dot(right, right) < 1e-6f) {
+        right = glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f));
+    }
+    right = glm::normalize(right);
+    const glm::vec3 orthoUp = glm::normalize(glm::cross(right, forward));
+    return {.right = right, .up = orthoUp};
+}
 
 constexpr int powerOfTwo(int exponent) noexcept {
     if (exponent <= 0) {
@@ -20,8 +42,8 @@ constexpr float computeLevelWeight(int level) noexcept {
 
 QuadTreeLightSource::QuadTreeLightSource(const QuadTreeLightSource &parent, const glm::vec3 &referenceSampleEye,
                                          const glm::vec3 &referenceSampleAt)
-    : up(parent.up), size(parent.size), referenceSampleEye(referenceSampleEye), referenceSampleAt(referenceSampleAt),
-      level(parent.level + 1) {
+    : eye(parent.eye), at(parent.at), up(parent.up), size(parent.size), referenceSampleEye(referenceSampleEye),
+      referenceSampleAt(referenceSampleAt), level(parent.level + 1) {
     weight = computeLevelWeight(level);
     configureLeafNodes();
 }
@@ -76,10 +98,10 @@ glm::vec3 QuadTreeLightSource::computeUniformSamples(glm::vec3 sample, int sampl
     const int col = sampleIndex % 2;
     const int row = sampleIndex / 2;
 
-    sample[0] += -step + (2.0f * step * static_cast<float>(col));
-    sample[1] += -step + (2.0f * step * static_cast<float>(row));
-
-    return sample;
+    const TangentBasis basis = computeLightTangentBasis(eye, at, up);
+    const float dx = -step + (2.0f * step * static_cast<float>(col));
+    const float dy = -step + (2.0f * step * static_cast<float>(row));
+    return sample + dx * basis.right + dy * basis.up;
 }
 
 glm::vec3 QuadTreeLightSource::computeReferenceSamples(glm::vec3 sample, int sampleIndex) const {
@@ -88,10 +110,10 @@ glm::vec3 QuadTreeLightSource::computeReferenceSamples(glm::vec3 sample, int sam
     const int col = sampleIndex % 2;
     const int row = sampleIndex / 2;
 
-    sample[0] += -step + (2.0f * step * static_cast<float>(col));
-    sample[1] += -step + (2.0f * step * static_cast<float>(row));
-
-    return sample;
+    const TangentBasis basis = computeLightTangentBasis(eye, at, up);
+    const float dx = -step + (2.0f * step * static_cast<float>(col));
+    const float dy = -step + (2.0f * step * static_cast<float>(row));
+    return sample + dx * basis.right + dy * basis.up;
 }
 
 void QuadTreeLightSource::updateReferenceSamples(const glm::vec3 &referenceSampleEye,

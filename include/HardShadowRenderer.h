@@ -3,8 +3,8 @@
 
 #include <vector>
 #include <GL/glew.h>
-#include "Apps/AppContext.h"
-#include "Viewers/GLResources.h"
+#include "AppContext.h"
+#include "GLResources.h"
 
 class HardShadowRenderer {
   public:
@@ -33,12 +33,14 @@ class HardShadowRenderer {
     Texture2D shadowMapColor;
     Texture2D filterXColor;
     Texture2D filterYColor;
+    Texture2D edtFilterXColor;
     Texture2D hardShadowColor;
     Texture2D positionMapColor;
 
     Framebuffer shadowFBO;
     Framebuffer filterXFBO;
     Framebuffer filterYFBO;
+    Framebuffer edtFilterXFBO;
     Framebuffer hardShadowFBO;
 
     glm::mat4 lightMVP{1.0f};

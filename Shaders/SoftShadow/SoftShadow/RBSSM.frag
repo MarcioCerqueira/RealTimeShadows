@@ -12,8 +12,9 @@ uniform vec3 lightPosition;
 uniform vec2 shadowMapStep;
 uniform float shadowIntensity;
 uniform float depthThreshold;
-uniform int zNear;
-uniform int zFar;
+uniform float zNear;
+uniform float zFar;
+uniform float fov;
 uniform int shadowMapWidth;
 uniform int shadowMapHeight;
 uniform int maxSearch;
@@ -366,7 +367,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					
 						float a = clamp(subCoord.x - (normalizedDiscontinuity.y - 1.0), 0.0, 1.0);
 						float b = clamp((1.0 - subCoord.x) - (normalizedDiscontinuity.y - 1.0), 0.0, 1.0);
-						float c = mix(1.0 - subCoord.y, subCoord.y, step(discontinuity.g, 1.0));
+						float c = mix(1.0 - subCoord.y, subCoord.y, step(0.5, discontinuity.g));
 						return min(min(a, b), c);
 
 					}
@@ -392,7 +393,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					//According to the x-axis discontinuity, determine y-axis discontinuity
 					lightCoord.x += mix(shadowMapStep.x, -shadowMapStep.x, step(1.0, float(left)));
 				
-					bottom = getDisc(lightCoord, vec2(0.0, 0.25), vec4(0.5, 0.0, 0.0, discontinuity.b));
+					bottom = getDisc(lightCoord, vec2(1.0, 0.0), vec4(0.0, 0.5, 0.0, discontinuity.b));
 					top = !bottom;
 
 				} else {
@@ -415,7 +416,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					
 						float a = clamp(subCoord.y - (normalizedDiscontinuity.x - 1.0), 0.0, 1.0);
 						float b = clamp((1.0 - subCoord.y) - (normalizedDiscontinuity.x - 1.0), 0.0, 1.0);
-						float c = mix(1.0 - subCoord.x, subCoord.x, step(discontinuity.r, 1.0));
+						float c = mix(1.0 - subCoord.x, subCoord.x, step(0.5, discontinuity.r));
 						return min(min(a, b), c);
 					
 					}
@@ -1149,58 +1150,73 @@ vec4 computeDiscontinuity(vec4 normalizedLightCoord, float distanceFromLight)
 		
 }
 
-float computeAverageBlockerDepthBasedOnPCF(vec4 normalizedShadowCoord) 
+float linearizeEyeDepth(float depth)
 {
+	float zNdc = 2.0 * depth - 1.0;
+	return (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+}
 
-	float averageDepth = 0.0;
+float computeBlockerSearchWidthUV(float receiverEyeZ)
+{
+	float frustumWidthAtZ = 2.0 * receiverEyeZ * tan(radians(fov) * 0.5);
+	return clamp(float(lightSourceRadius) / max(frustumWidthAtZ, 1e-4), 0.002, 0.15);
+}
+
+float computeAverageBlockerDepthBasedOnPCF(vec4 normalizedShadowCoord, float receiverEyeZ)
+{
+	float sumEyeZ = 0.0;
 	int numberOfBlockers = 0;
-	float blockerSearchWidth;
-	if(shadowMapWidth <= 1024.0) blockerSearchWidth = float(lightSourceRadius)/float(shadowMapWidth);
-	else blockerSearchWidth = float(lightSourceRadius)/float(1024.0);
-	int halfFilter = (blockerSearchSize - 1) / 2;
-	float uvStep = (halfFilter > 0) ? (blockerSearchWidth / float(halfFilter)) : 0.0;
-	
+	float blockerSearchWidth = computeBlockerSearchWidthUV(receiverEyeZ);
+	int halfFilter = max((blockerSearchSize - 1) / 2, 1);
+	float uvStep = blockerSearchWidth / float(halfFilter);
+
 	for(int h = -halfFilter; h <= halfFilter; h++) {
 		for(int w = -halfFilter; w <= halfFilter; w++) {
-		
 			float distanceFromLight = texture(shadowMap, normalizedShadowCoord.xy + vec2(float(w), float(h)) * uvStep).z;
 			if(normalizedShadowCoord.z > distanceFromLight) {
-				averageDepth += distanceFromLight;
+				sumEyeZ += linearizeEyeDepth(distanceFromLight);
 				numberOfBlockers++;
-			} 
-				
+			}
 		}
 	}
 
 	if(numberOfBlockers == 0)
-		return 1.0;
-	else
-		return averageDepth / float(numberOfBlockers);
-	
+		return -1.0;
+	return sumEyeZ / float(numberOfBlockers);
 }
 
-float computePenumbraWidth(float averageDepth, float distanceToLight)
+float computePenumbraWidth(float blockerEyeZ, float receiverEyeZ)
 {
-
-	if(averageDepth < 0.99)
+	if(blockerEyeZ <= 0.0 || blockerEyeZ >= receiverEyeZ)
 		return 0.0;
-
-	float penumbraWidth = ((distanceToLight - averageDepth)/averageDepth) * float(lightSourceRadius);
-	return (float(zNear) * penumbraWidth)/distanceToLight;
-	
+	float wWorld = float(lightSourceRadius) * ((receiverEyeZ - blockerEyeZ) / blockerEyeZ);
+	float frustumWidthAtZ = 2.0 * receiverEyeZ * tan(radians(fov) * 0.5);
+	return clamp(wWorld / max(frustumWidthAtZ, 1e-4), 0.0, 0.15);
 }
 
-float computeVisibilityFromHSM(float penumbraWidth, vec4 normalizedShadowCoord) 
+float computeVisibilityFromHSM(float searchHalfWidthUV, vec4 normalizedShadowCoord)
 {
+	float texelFootprint = max(2.0 * searchHalfWidthUV * float(shadowMapWidth), 1.0);
+	int maxMip = int(floor(log2(float(shadowMapWidth))));
+	int level = clamp(int(ceil(log2(texelFootprint))), 0, maxMip);
+	ivec2 mipSize = textureSize(hierarchicalShadowMap, level);
+	vec2 mipCoord = normalizedShadowCoord.xy * vec2(mipSize) - 0.5;
+	ivec2 base = ivec2(floor(mipCoord));
 
-	float mipLevel = float(shadowMapWidth)/1024.0 + 0.5;
-	if(shadowMapWidth > 1024) mipLevel = 1.75;
-	vec2 minMax = textureLod(hierarchicalShadowMap, normalizedShadowCoord.xy, mipLevel).xy;
-	
-	if(normalizedShadowCoord.z <= minMax.x) return 1.0;
-	else if(normalizedShadowCoord.z > minMax.y) return shadowIntensity;
-	else return 0.555;
-	
+	float minD = 1.0;
+	float maxD = 0.0;
+	for(int dy = 0; dy <= 1; dy++) {
+		for(int dx = 0; dx <= 1; dx++) {
+			ivec2 c = clamp(base + ivec2(dx, dy), ivec2(0), mipSize - ivec2(1));
+			vec2 mm = texelFetch(hierarchicalShadowMap, c, level).xy;
+			minD = min(minD, mm.x);
+			maxD = max(maxD, mm.y);
+		}
+	}
+
+	if(normalizedShadowCoord.z <= minD) return 1.0;
+	if(normalizedShadowCoord.z > maxD) return shadowIntensity;
+	return 0.555;
 }
 
 float RBSSM(float penumbraWidth, vec4 normalizedShadowCoord)
@@ -1343,32 +1359,39 @@ float RBSSM(float penumbraWidth, vec4 normalizedShadowCoord)
 
 }
 
-float revectorizationBasedShadowMappingSmoothing(vec4 normalizedShadowCoord) 
+float revectorizationBasedShadowMappingSmoothing(vec4 normalizedShadowCoord)
 {
-	
-	//float visibility = computeVisibilityFromHSM(0.0, normalizedShadowCoord);
-	//if(visibility == shadowIntensity || visibility == 1.0) 
-	//	return visibility;
-	
-	float averageDepth = computeAverageBlockerDepthBasedOnPCF(normalizedShadowCoord);
-	float penumbraWidth = computePenumbraWidth(averageDepth, normalizedShadowCoord.z);
-	
-	float stepSize = 2.0 * penumbraWidth/float(kernelSize);
-	if(stepSize <= 0.0 || stepSize >= 1.0)
+	float receiverEyeZ = linearizeEyeDepth(normalizedShadowCoord.z);
+	float searchWidthUV = computeBlockerSearchWidthUV(receiverEyeZ);
+	float visibility = computeVisibilityFromHSM(searchWidthUV, normalizedShadowCoord);
+	if(visibility == shadowIntensity || visibility == 1.0)
+		return visibility;
+
+	float blockerEyeZ = computeAverageBlockerDepthBasedOnPCF(normalizedShadowCoord, receiverEyeZ);
+	if(blockerEyeZ < 0.0)
 		return 1.0;
-	
-	//if(penumbraWidth <= 0.0001) return 1.0;
-	//else if(penumbraWidth > 0.0001) return 0.0;
-	//else 
+	float penumbraWidth = computePenumbraWidth(blockerEyeZ, receiverEyeZ);
+
+	if(penumbraWidth <= 0.5 / float(shadowMapWidth)) {
+		float distanceFromLight = texture(shadowMap, normalizedShadowCoord.xy).z;
+		vec4 disc = computeDiscontinuity(normalizedShadowCoord, distanceFromLight);
+		if(disc.r > 0.0 || disc.g > 0.0) {
+			vec2 subCoord = fract(vec2(normalizedShadowCoord.x * float(shadowMapWidth), normalizedShadowCoord.y * float(shadowMapHeight)));
+			vec4 ds = orientateDS(normalizedShadowCoord, disc, subCoord);
+			vec2 r = normalizeDS(normalizedShadowCoord, disc, subCoord, ds).xy;
+			return mix(smoothONDS(normalizedShadowCoord, vec4(r, 0.0, 0.0), disc, subCoord), 1.0, shadowIntensity);
+		}
+		return (normalizedShadowCoord.z <= distanceFromLight) ? 1.0 : shadowIntensity;
+	}
+
 	return RBSSM(penumbraWidth, normalizedShadowCoord);
-	
 }
 
 void main()
 {	
 
 	vec4 vertex = texture(vertexMap, f_texcoord);
-	if(vertex.x == 0.0) discard; //Discard background scene
+	if(vertex.w == 0.0) discard; //Discard background scene
 
 	vec4 normal = texture(normalMap, f_texcoord);
 	vec4 shadowCoord = lightMVP * vertex;

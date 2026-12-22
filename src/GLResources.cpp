@@ -1,4 +1,4 @@
-#include "Viewers/GLResources.h"
+#include "GLResources.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include "Scene/Mesh.h"
+#include "Mesh.h"
 
 namespace {
 
@@ -457,6 +457,8 @@ void Texture2D::createDepth32F(int width, int height) {
     glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    constexpr std::array<float, 4> kWhiteBorder{1.0f, 1.0f, 1.0f, 1.0f};
+    glTextureParameterfv(handle, GL_TEXTURE_BORDER_COLOR, kWhiteBorder.data());
 
     // Core Profile depth textures default to (d, 0, 0, 1); swizzle so .r/.g/.b/.z all yield depth.
     constexpr std::array<GLint, 4> kDepthSwizzle{GL_RED, GL_RED, GL_RED, GL_ONE};
@@ -473,6 +475,20 @@ void Texture2D::createRGB8(int width, int height, const unsigned char *data) {
     glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     if (data != nullptr) {
         glTextureSubImage2D(handle, 0, 0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, data);
+    }
+}
+
+void Texture2D::setBorderColor(const glm::vec4 &color) const noexcept {
+    if (handle != 0) {
+        const std::array<float, 4> border{color.x, color.y, color.z, color.w};
+        glTextureParameterfv(handle, GL_TEXTURE_BORDER_COLOR, border.data());
+    }
+}
+
+void Texture2D::setFilter(GLint minFilter, GLint magFilter) const noexcept {
+    if (handle != 0) {
+        glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, minFilter);
+        glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, magFilter);
     }
 }
 
@@ -515,8 +531,12 @@ void Texture2DArray::createStorage(GLenum internalFormat, int width, int height,
     glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    constexpr std::array<float, 4> kWhiteBorder{1.0f, 1.0f, 1.0f, 1.0f};
+    glTextureParameterfv(handle, GL_TEXTURE_BORDER_COLOR, kWhiteBorder.data());
 
     if (isDepth) {
+        constexpr std::array<float, 4> kWhiteBorder{1.0f, 1.0f, 1.0f, 1.0f};
+        glTextureParameterfv(handle, GL_TEXTURE_BORDER_COLOR, kWhiteBorder.data());
         constexpr std::array<GLint, 4> kDepthSwizzle{GL_RED, GL_RED, GL_RED, GL_ONE};
         glTextureParameteriv(handle, GL_TEXTURE_SWIZZLE_RGBA, kDepthSwizzle.data());
     }
@@ -534,6 +554,48 @@ void Texture2DArray::reset() noexcept {
     if (handle != 0) {
         const GLuint released = std::exchange(handle, 0u);
         glDeleteTextures(1, &released);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sampler
+// ---------------------------------------------------------------------------
+
+Sampler::~Sampler() {
+    reset();
+}
+
+Sampler::Sampler(Sampler &&other) noexcept : handle(std::exchange(other.handle, 0u)) {}
+
+Sampler &Sampler::operator=(Sampler &&other) noexcept {
+    if (this != &other) {
+        reset();
+        handle = std::exchange(other.handle, 0u);
+    }
+    return *this;
+}
+
+void Sampler::createShadowPCF() {
+    reset();
+    glCreateSamplers(1, &handle);
+    glSamplerParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glSamplerParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glSamplerParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glSamplerParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    constexpr std::array<float, 4> kWhiteBorder{1.0f, 1.0f, 1.0f, 1.0f};
+    glSamplerParameterfv(handle, GL_TEXTURE_BORDER_COLOR, kWhiteBorder.data());
+    glSamplerParameteri(handle, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glSamplerParameteri(handle, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+}
+
+void Sampler::bind(GLuint unit) const noexcept {
+    glBindSampler(unit, handle);
+}
+
+void Sampler::reset() noexcept {
+    if (handle != 0) {
+        const GLuint released = std::exchange(handle, 0u);
+        glDeleteSamplers(1, &released);
     }
 }
 

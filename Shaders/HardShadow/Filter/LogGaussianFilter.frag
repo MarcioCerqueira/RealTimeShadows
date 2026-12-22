@@ -13,7 +13,10 @@ in vec2 f_texcoord;
 layout(location = 0) out vec4 fragColor;
 
 float log_conv(float x0, float X, float y0, float Y) {
-    return X + log(x0 + (y0 * exp(Y - X)));
+    if (Y > X) {
+        return Y + log(y0 + x0 * exp(X - Y));
+    }
+    return X + log(x0 + y0 * exp(Y - X));
 }
 
 vec4 blur(vec2 stepSize, vec2 center, vec2 dir) {

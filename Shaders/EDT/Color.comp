@@ -84,7 +84,8 @@ void main() {
 
         barrier();
 
-        outSites[ty * width + tx] = packSite(ivec2(last2.x, lasty));
+        outSites[ty * width + tx] =
+            (last2.x == MARKER) ? packSite(ivec2(MARKER, MARKER)) : packSite(ivec2(last2.x, lasty));
 
         if (tid == 15) {
             s_last1[col] = packSite(last1);

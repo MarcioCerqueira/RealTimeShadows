@@ -67,7 +67,7 @@ vec4 computeDiscontinuity(vec4 normalizedLightCoord, float distanceFromLight, in
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 

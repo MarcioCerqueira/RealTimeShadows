@@ -5,9 +5,9 @@
 #include <optional>
 #include <vector>
 #include <GL/glew.h>
-#include "Apps/AppContext.h"
-#include "Scene/LightSource/QuadTreeLightSource.h"
-#include "Viewers/GLResources.h"
+#include "AppContext.h"
+#include "QuadTreeLightSource.h"
+#include "GLResources.h"
 
 class SoftShadowRenderer {
   public:
@@ -26,16 +26,17 @@ class SoftShadowRenderer {
 
   private:
     void ensureLightCreated(const AppContext &ctx);
+    void ensureSatBuffers();
     void ensureAccurateSoftShadowResources(const AppContext &ctx, bool needDiscontinuityArray);
     void computeEDT(AppContext &ctx);
     void updateLight(const AppContext &ctx);
     void displaySceneFromLightPOV(AppContext &ctx);
     void displaySceneFromGBuffer(AppContext &ctx, const ShaderProgram &shader);
     [[nodiscard]] std::array<int, 4> computeChildIndices(int level, int nodeIndex) const noexcept;
-    bool evaluateSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
-    void evaluateAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
+    void evaluateAreaLightSourceBFS(AppContext &ctx, QuadTreeLightSource &root);
     void renderSubAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
     void renderAreaLightSource(AppContext &ctx, QuadTreeLightSource &quadTree, int nodeIndex);
+    void renderBatchShadowMaps(AppContext &ctx, const std::vector<glm::mat4> &batchMvps, int baseLayer);
     void renderHSM(AppContext &ctx);
     void renderSAT(AppContext &ctx);
     void renderMonteCarlo(AppContext &ctx);
@@ -82,8 +83,11 @@ class SoftShadowRenderer {
     Framebuffer quadTreeReprojFBO;
     Framebuffer edtFBO;
 
-    GLuint queryObject = 0;
+    static constexpr size_t kMaxLevelQueries = 64;
+    std::array<GLuint, kMaxLevelQueries> queryObjects = {};
     GLuint lightMvpSsbo = 0;
+    GLuint satTempSsbo = 0;
+    GLuint satSsbo = 0;
 
     glm::mat4 lightMVP{1.0f};
 

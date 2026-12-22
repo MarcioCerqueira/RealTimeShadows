@@ -5,10 +5,12 @@ layout(std430, binding = 0) readonly buffer LightMvpBuffer {
 };
 
 layout(location = 0) in vec3 vertex;
+uniform int baseLayer;
 
 out int vLayer;
 
 void main() {
-    gl_Position = lightMVPs[gl_InstanceID] * vec4(vertex, 1.0);
-    vLayer = gl_InstanceID;
+    int layer = baseLayer + gl_InstanceID;
+    gl_Position = lightMVPs[layer] * vec4(vertex, 1.0);
+    vLayer = layer;
 }

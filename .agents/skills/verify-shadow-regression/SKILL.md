@@ -11,7 +11,7 @@ description: >-
 
 # Verify Shadow Regression
 
-**Do NOT run the entire 29-test suite on every change.** Use CTest `-R <regex>` or `-L <label>` filters to execute only the tests affected by the files modified in the branch (e.g., editing a PCSS shader only requires running `SoftShadowMapping_PCSS`). Reserve the full suite for broad changes to shared plumbing (`Viewers/`, `Shaders/Common/`, `Scene/`, `IO/`, `src/Apps/Main.cpp`, `src/Apps/AppContext.cpp`, `CMakeLists.txt`, or `tests/`).
+**Do NOT run the entire 29-test suite on every change.** Use CTest `-R <regex>` or `-L <label>` filters to execute only the tests affected by the files modified in the branch (e.g., editing a PCSS shader only requires running `SoftShadowMapping_PCSS`). Reserve the full suite for broad changes to shared plumbing (`GLResources.*`, `ShadowParams.h`, `Shaders/Common/`, `Mesh.*`, `SceneLoader.*`, `src/Main.cpp`, `src/AppContext.cpp`, `CMakeLists.txt`, or `tests/`).
 
 ## Visual & Performance Evaluation
 
@@ -33,8 +33,8 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width 1
 | `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
 | `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|NonConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
 | `Shaders/HardShadow/RBSM/FilteredRBSM.*` | `-R "ShadowMapping_(RSMSS\|RPCFPlusRSMSS)"` |
-| `src/Apps/HardShadowRenderer.cpp`, `include/Apps/HardShadowRenderer.h` | `-L ShadowMapping` |
-| `src/Apps/ShadowVolumesRenderer.cpp`, `include/Apps/ShadowVolumesRenderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/*` | `-R ShadowVolumes_HardShadow` |
+| `src/HardShadowRenderer.cpp`, `include/HardShadowRenderer.h` | `-L ShadowMapping` |
+| `src/ShadowVolumesRenderer.cpp`, `include/ShadowVolumesRenderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/*` | `-R ShadowVolumes_HardShadow` |
 | `Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.*` (PCSS/SAVSM/VSSM/ESSM/MSSM) | `-R "SoftShadowMapping_(PCSS\|SAVSM\|VSSM\|ESSM\|MSSM)"` (or just `-R SoftShadowMapping_PCSS` if only PCSS logic changed) |
 | `Shaders/SoftShadow/SoftShadow/RBSSM.*` | `-R SoftShadowMapping_RBSSM` |
 | `Shaders/SoftShadow/SoftShadow/AccurateSoftShadow.*` | `-R "SoftShadowMapping_(MonteCarlo\|AdaptiveSampling)"` |
@@ -43,9 +43,9 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width 1
 | `Shaders/SoftShadow/Moments/*`, `Shaders/SoftShadow/Exponential.*` | `-R "SoftShadowMapping_(SAVSM\|VSSM\|ESSM\|MSSM\|RBSSM\|SSRBSSM)"` |
 | `Shaders/SoftShadow/HardShadow/*` | `-R "SoftShadowMapping_(EDTSSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|SSEDTSSM\|RBAdaptiveSampling)"` |
 | `Shaders/SoftShadow/ScreenSpace/*` | `-L ScreenSpaceSoftShadow` (or single test, e.g. `-R SoftShadowMapping_SSEDTSSM`) |
-| `src/EDT/*`, `include/EDT/*` | `-R "EDTSM\|EDTSSM\|SSEDTSSM"` |
-| `src/Apps/SoftShadowRenderer.cpp`, `include/Apps/SoftShadowRenderer.h`, `include/Scene/LightSource/*`, `src/Scene/LightSource/*` | `-L SoftShadowMapping` |
-| `Shaders/Common/*`, `src/Viewers/*`, `include/Viewers/*`, `src/Scene/Mesh.cpp`, `include/Scene/Mesh.h`, `src/IO/*`, `include/IO/*`, `src/Apps/Main.cpp`, `src/Apps/AppContext.cpp`, `include/Apps/AppContext.h`, `src/Apps/AppUtils.cpp`, `include/Apps/AppUtils.h`, `Configs/*`, `OBJ/*`, `tests/*`, `CMakeLists.txt` | Full suite (all built tests) |
+| `src/Pba2DCompute.cpp`, `include/Pba2DCompute.h` | `-R "EDTSM\|EDTSSM\|SSEDTSSM"` |
+| `src/SoftShadowRenderer.cpp`, `include/SoftShadowRenderer.h`, `include/QuadTreeLightSource.h`, `src/QuadTreeLightSource.cpp` | `-L SoftShadowMapping` |
+| `Shaders/Common/*`, `src/GLResources.cpp`, `include/GLResources.h`, `include/ShadowParams.h`, `src/Mesh.cpp`, `include/Mesh.h`, `src/SceneLoader.cpp`, `include/SceneLoader.h`, `src/Main.cpp`, `src/AppContext.cpp`, `include/AppContext.h`, `src/AppUtils.cpp`, `include/AppUtils.h`, `Configs/*`, `OBJ/*`, `tests/*`, `CMakeLists.txt` | Full suite (all built tests) |
 
 Available CTest labels: `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `HardShadow`, `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM`, `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow`.
 
@@ -120,9 +120,9 @@ After modifying C++ files in `src/`, `include/`, `tests/`, or `CMakeLists.txt`, 
 
 | Modified Path | Visual Studio Target (`.vcxproj`) |
 | --- | --- |
-| `src/Apps/Main.cpp`, `src/Apps/AppContext.cpp`, `include/Apps/AppContext.h`, `src/Apps/*Renderer.cpp`, `include/Apps/*Renderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h` | `build\RealTimeShadows.vcxproj` |
+| `src/Main.cpp`, `src/AppContext.cpp`, `include/AppContext.h`, `src/*Renderer.cpp`, `include/*Renderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h` | `build\RealTimeShadows.vcxproj` |
 | `tests/ValidateRenderTest.cpp` | `build\tests\ValidateRenderTest.vcxproj` |
-| Any other file in `src/` or `include/` (excluding `include/glm/` and `src/EDT/`) | `build\RealTimeShadowsCommon.vcxproj` *(plus `build\RealTimeShadows.vcxproj` if a shared header changed)* |
+| Any other file in `src/` or `include/` (excluding `include/glm/`) | `build\RealTimeShadowsCommon.vcxproj` *(plus `build\RealTimeShadows.vcxproj` if a shared header changed)* |
 
 ### Windows (Visual Studio 2022)
 

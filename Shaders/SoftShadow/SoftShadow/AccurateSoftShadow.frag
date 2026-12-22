@@ -8,6 +8,7 @@ uniform mat4 MV;
 uniform mat3 normalMatrix;
 uniform vec3 lightPosition;
 uniform vec4 lightMVPTrans[289];
+uniform float lightSampleWeights[289];
 uniform float shadowIntensity;
 uniform int numberOfSamples;
 uniform int windowWidth;
@@ -22,26 +23,35 @@ in vec2 f_texcoord;
 
 layout(location = 0) out vec4 fragColor;
 
-float myPow(float value, int exponent) {
-    if (exponent == 0) {
-        return 1.0;
+float computePreEvaluationBasedOnNormalOrientation(vec4 vertex, vec4 normal) {
+    vertex = MV * vertex;
+    normal.xyz = normalize(normalMatrix * normal.xyz);
+
+    vec3 L = normalize(lightPosition.xyz - vertex.xyz);
+    if (!bool(normal.w)) {
+        normal.xyz *= -1.0;
     }
-    float result = 1.0;
-    for (int e = 1; e <= exponent; e++) {
-        result *= value;
+
+    if (max(dot(normal.xyz, L), 0.0) == 0.0) {
+        return shadowIntensity;
     }
-    return result;
+    return 1.0;
 }
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
+    }
+
+    vec4 normal = texture(normalMap, f_texcoord);
+    if (computePreEvaluationBasedOnNormalOrientation(vertex, normal) == shadowIntensity) {
+        fragColor = vec4(shadowIntensity, 0.0, 0.0, 1.0);
+        return;
     }
 
     float accShadow = 0.0;
     float count = 0.0;
-    float accFactor = 1.0;
 
     vec4 commonShadowCoord;
     commonShadowCoord.x = lightMVP[0][0] * vertex.x + lightMVP[1][0] * vertex.y + lightMVP[2][0] * vertex.z;
@@ -50,20 +60,14 @@ void main() {
     commonShadowCoord.w = lightMVP[0][3] * vertex.x + lightMVP[1][3] * vertex.y + lightMVP[2][3] * vertex.z;
 
     for (int index = 0; index < numberOfSamples; index++) {
-        vec4 shadowCoord;
-        if (adaptiveSampling == 1) {
-            int quadTreeLevel = int(lightMVPTrans[index].w / 10000.0);
-            if (quadTreeLevel > 4) {
-                quadTreeLevel = 4;
-            }
-            float wValue = lightMVPTrans[index].w - float(quadTreeLevel * 10000);
-            accFactor = myPow(2.0, quadTreeLevel) + 1.0;
-            accFactor = 1.0 / (accFactor * accFactor);
-            shadowCoord = commonShadowCoord + vec4(lightMVPTrans[index].xyz, wValue);
-        } else {
-            shadowCoord = commonShadowCoord + lightMVPTrans[index];
+        float accFactor = lightSampleWeights[index];
+        if (accFactor <= 0.0) {
+            continue;
         }
-
+        vec4 shadowCoord = commonShadowCoord + lightMVPTrans[index];
+        if (shadowCoord.w <= 0.0) {
+            continue;
+        }
         shadowCoord /= shadowCoord.w;
         float layer = float(index);
 

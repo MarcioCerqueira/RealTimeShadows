@@ -10,12 +10,13 @@ uniform mat4 lightMVP;
 uniform mat4 MV;
 uniform mat3 normalMatrix;
 uniform vec4 lightMVPTrans[289];
+uniform float lightSampleWeights[289];
 uniform vec3 lightPosition;
 uniform vec2 shadowMapStep;
 uniform float shadowIntensity;
 uniform float depthThreshold;
-uniform int zNear;
-uniform int zFar;
+uniform float zNear;
+uniform float zFar;
 uniform int numberOfSamples;
 uniform int windowWidth;
 uniform int windowHeight;
@@ -382,7 +383,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					
 						float a = clamp(subCoord.x - (normalizedDiscontinuity.y - 1.0), 0.0, 1.0);
 						float b = clamp((1.0 - subCoord.x) - (normalizedDiscontinuity.y - 1.0), 0.0, 1.0);
-						float c = mix(1.0 - subCoord.y, subCoord.y, step(discontinuity.g, 1.0));
+						float c = mix(1.0 - subCoord.y, subCoord.y, step(0.5, discontinuity.g));
 						return min(min(a, b), c);
 
 					}
@@ -408,7 +409,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					//According to the x-axis discontinuity, determine y-axis discontinuity
 					lightCoord.x += mix(shadowMapStep.x, -shadowMapStep.x, step(1.0, float(left)));
 				
-					bottom = getDisc(lightCoord, vec2(0.0, 0.25), vec4(0.5, 0.0, 0.0, discontinuity.b), shadowMapIndex);
+					bottom = getDisc(lightCoord, vec2(1.0, 0.0), vec4(0.0, 0.5, 0.0, discontinuity.b), shadowMapIndex);
 					top = !bottom;
 
 				} else {
@@ -431,7 +432,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					
 						float a = clamp(subCoord.y - (normalizedDiscontinuity.x - 1.0), 0.0, 1.0);
 						float b = clamp((1.0 - subCoord.y) - (normalizedDiscontinuity.x - 1.0), 0.0, 1.0);
-						float c = mix(1.0 - subCoord.x, subCoord.x, step(discontinuity.r, 1.0));
+						float c = mix(1.0 - subCoord.x, subCoord.x, step(0.5, discontinuity.r));
 						return min(min(a, b), c);
 					
 					}
@@ -462,7 +463,9 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 				float distanceFromLight; 
 
 				//While umbra in all directions
-				while(left && right) {
+				int _iterLR = 0;
+				while(left && right && _iterLR < maxSearch) {
+					_iterLR++;
 		
 					lightCoord.y += ((discontinuity.g - 0.75) * 4.0) * shadowMapStep.y;
 					left = getDisc(lightCoord, vec2(0.0, 1.0), vec4(0.5, 0.0, 0.0, discontinuity.b), shadowMapIndex);
@@ -502,7 +505,9 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 				float distanceFromLight;
 
 				//While umbra in all directions
-				while(topLeft && topRight && bottomLeft && bottomRight && (!topCenter || !bottomCenter)) {
+				int _iterTB = 0;
+				while(topLeft && topRight && bottomLeft && bottomRight && (!topCenter || !bottomCenter) && _iterTB < maxSearch) {
+					_iterTB++;
 	
 					if(!topCenter) {
 				
@@ -575,7 +580,9 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 				float distanceFromLight;
 
 				//While umbra in all directions
-				while(bottom && top) {	
+				int _iterBT = 0;
+				while(bottom && top && _iterBT < maxSearch) {
+					_iterBT++;	
 		
 					lightCoord.x -= ((0.5 - discontinuity.r) * 8.0 - 1) * shadowMapStep.x;
 					bottom = getDisc(lightCoord, vec2(1.0, 0.0), vec4(0.0, 0.5, 0.0, discontinuity.b), shadowMapIndex);
@@ -615,7 +622,9 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 				vec4 rightLightCoord = lightCoord;
 
 				//While umbra in all directions
-				while(topLeft && topRight && bottomLeft && bottomRight && (!rightCenter || !leftCenter)) {
+				int _iterRL = 0;
+				while(topLeft && topRight && bottomLeft && bottomRight && (!rightCenter || !leftCenter) && _iterRL < maxSearch) {
+					_iterRL++;
 
 					if(!rightCenter) {
 				
@@ -809,7 +818,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					int count = 0;
 					int mult;
 			
-					while(!left && !right) {
+					while(!left && !right && count < maxSearch) {
 
 						mult = (count / 2) + 1;
 
@@ -823,7 +832,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 						right = getDisc(referenceCoord, vec2(1.0, 0.0), 0.0, shadowMapIndex);
 				
 						//Break if the sample is out of the shadow
-						if(lightCoord.z <= texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
+						if(lightCoord.z <= texture(shadowMapArray, vec3(referenceCoord.xy, shadowMapIndex)).z)
 							break; 
 
 						count++;
@@ -878,7 +887,9 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 			
 					vec4 referenceCoord;
 			
-					while(!left && !right) {
+					int _iterE1 = 0;
+					while(!left && !right && _iterE1 < maxSearch) {
+						_iterE1++;
 
 						referenceCoord = lightCoord;
 				
@@ -938,7 +949,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					int count = 0;
 					int mult;
 			
-					while(!top && !bottom) {
+					while(!top && !bottom && count < maxSearch) {
 
 						mult = (count / 2) + 1;
 
@@ -952,7 +963,7 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 						bottom = getDisc(referenceCoord, vec2(0.0, 1.0), 0.0, shadowMapIndex);
 				
 						//Break if the sample is out of the shadow
-						if(lightCoord.z <= texture(shadowMapArray, vec3(lightCoord.xy, shadowMapIndex)).z)
+						if(lightCoord.z <= texture(shadowMapArray, vec3(referenceCoord.xy, shadowMapIndex)).z)
 							break; 
 				
 						count++;
@@ -1008,7 +1019,9 @@ float smoothONDS(vec4 lightCoord, vec4 normalizedDiscontinuity, vec4 discontinui
 					if(discontinuity.r == 0.75) 
 						return 0.0;
 			
-					while(!top && !bottom) {
+					int _iterE2 = 0;
+					while(!top && !bottom && _iterE2 < maxSearch) {
+						_iterE2++;
 
 						referenceCoord = lightCoord;
 				
@@ -1255,15 +1268,16 @@ void main()
 {	
 
 	vec4 vertex = texture(vertexMap, f_texcoord);
-	if(vertex.x == 0.0) discard; //Discard background scene
+	if(vertex.w == 0.0) discard; //Discard background scene
 	
 	vec4 normal = texture(normalMap, f_texcoord);
 	float shadow = computePreEvaluationBasedOnNormalOrientation(vertex, normal);
 	
-	if(shadow == 1.0)
-		shadow = clamp(texture(visibilityMap, f_texcoord).r, shadowIntensity, 1.0);	
+	float visClass = (shadow == 1.0) ? texture(visibilityMap, f_texcoord).r : 0.0;
+	if(shadow == 1.0 && visClass != 0.5)
+		shadow = clamp(visClass, shadowIntensity, 1.0);
 
-	if(shadow == 0.5) {
+	if(shadow == 1.0 && visClass == 0.5) {
 	
 		vec4 shadowCoord;
 		vec4 commonShadowCoord;
@@ -1281,12 +1295,8 @@ void main()
 
 		for(int index = 0; index < numberOfSamples; index++) {
 			
-			int quadTreeLevel = int(lightMVPTrans[index].w / 10000.0);
-			if(quadTreeLevel > 4) quadTreeLevel = 4;
-			float wValue = lightMVPTrans[index].w - float(quadTreeLevel * 10000);
-			accFactor = myPow(2.0, quadTreeLevel) + 1.0;
-			accFactor = 1.0/(accFactor * accFactor);
-			shadowCoord = commonShadowCoord + vec4(lightMVPTrans[index].xyz, wValue);
+			accFactor = lightSampleWeights[index];
+			shadowCoord = commonShadowCoord + lightMVPTrans[index];
 			shadowCoord /= shadowCoord.w;
 			
 			if(RPCF == 0) {
@@ -1325,7 +1335,7 @@ void main()
 
 		}
 
-		shadow = accShadow/count;
+		shadow = (count > 0.0) ? (accShadow / count) : 1.0;
 	
 	}
 	

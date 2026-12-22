@@ -2,21 +2,23 @@
 
 in vec4 position;
 
-uniform int zNear;
-uniform int zFar;
+uniform float zNear;
+uniform float zFar;
+uniform float lightDepthMin;
+uniform float lightDepthMax;
 
 layout(location = 0) out vec4 fragColor;
 
-float linearize(float depth) {
-    float n = float(zNear);
-    float f = float(zFar);
-    return (2.0 * n) / (f + n - depth * (f - n));
+float linearizeLightTight(float depth) {
+    float zNdc = 2.0 * depth - 1.0;
+    float eyeZ = (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+    return clamp((eyeZ - lightDepthMin) / max(lightDepthMax - lightDepthMin, 1e-4), 0.0, 1.0);
 }
 
 void main() {
     float depth = position.z / position.w;
     depth = depth * 0.5 + 0.5;
-    depth = linearize(depth);
+    depth = linearizeLightTight(depth);
 
-    fragColor = vec4(depth, 0.0, 0.0, 1.0);
+    fragColor = vec4(80.0 * depth, 0.0, 0.0, 1.0);
 }

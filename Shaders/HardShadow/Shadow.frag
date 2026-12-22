@@ -1,6 +1,7 @@
 #version 450 core
 
 uniform sampler2D shadowMap;
+uniform sampler2DShadow shadowMapCompare;
 uniform sampler2D vertexMap;
 uniform sampler2D normalMap;
 uniform mat4 MV;
@@ -14,6 +15,10 @@ uniform vec4 tQuantization;
 uniform vec3 lightPosition;
 uniform vec3 cameraPosition;
 uniform float shadowIntensity;
+uniform float zNear;
+uniform float zFar;
+uniform float lightDepthMin;
+uniform float lightDepthMax;
 uniform int shadowMapWidth;
 uniform int shadowMapHeight;
 uniform int bilinearPCF;
@@ -23,8 +28,6 @@ uniform int ESM;
 uniform int EVSM;
 uniform int MSM;
 uniform int naive;
-uniform int zNear;
-uniform int zFar;
 uniform int kernelOrder;
 uniform int penumbraSize;
 uniform mat4 MVP;
@@ -34,10 +37,14 @@ in vec2 f_texcoord;
 
 layout(location = 0) out vec4 fragColor;
 
-float linearize(float depth) {
-    float n = float(zNear);
-    float f = float(zFar);
-    return (2.0 * n) / (f + n - depth * (f - n));
+float linearizeLightTight(float depth) {
+    float zNdc = 2.0 * depth - 1.0;
+    float eyeZ = (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+    return clamp((eyeZ - lightDepthMin) / max(lightDepthMax - lightDepthMin, 1e-4), 0.0, 1.0);
+}
+
+float reduceLightBleeding(float pMax, float amount) {
+    return clamp((pMax - amount) / (1.0 - amount), 0.0, 1.0);
 }
 
 vec4 cubic(float v) {
@@ -50,12 +57,11 @@ vec4 cubic(float v) {
     return vec4(x, y, z, w) * (1.0 / 6.0);
 }
 
-vec4 textureBicubic(sampler2D samplerTex, vec2 texCoords) {
+float textureBicubicPCF(sampler2DShadow samplerTex, vec3 shadowCoord) {
     vec2 texSize = vec2(textureSize(samplerTex, 0));
     vec2 invTexSize = 1.0 / texSize;
 
-    texCoords = texCoords * texSize - 0.5;
-
+    vec2 texCoords = shadowCoord.xy * texSize - 0.5;
     vec2 fxy = fract(texCoords);
     texCoords -= fxy;
 
@@ -63,16 +69,14 @@ vec4 textureBicubic(sampler2D samplerTex, vec2 texCoords) {
     vec4 ycubic = cubic(fxy.y);
 
     vec4 c = texCoords.xxyy + vec2(-0.5, +1.5).xyxy;
-
     vec4 s = vec4(xcubic.xz + xcubic.yw, ycubic.xz + ycubic.yw);
     vec4 offset = c + vec4(xcubic.yw, ycubic.yw) / s;
-
     offset *= invTexSize.xxyy;
 
-    vec4 sample0 = texture(samplerTex, offset.xz);
-    vec4 sample1 = texture(samplerTex, offset.yz);
-    vec4 sample2 = texture(samplerTex, offset.xw);
-    vec4 sample3 = texture(samplerTex, offset.yw);
+    float sample0 = texture(samplerTex, vec3(offset.xz, shadowCoord.z));
+    float sample1 = texture(samplerTex, vec3(offset.yz, shadowCoord.z));
+    float sample2 = texture(samplerTex, vec3(offset.xw, shadowCoord.z));
+    float sample3 = texture(samplerTex, vec3(offset.yw, shadowCoord.z));
 
     float sx = s.x / (s.x + s.y);
     float sy = s.z / (s.z + s.w);
@@ -84,27 +88,17 @@ float PCF(vec3 normalizedShadowCoord) {
     float incrWidth = 1.0 / float(shadowMapWidth);
     float incrHeight = 1.0 / float(shadowMapHeight);
     float illuminationCount = 0.0;
-    float offset = float(penumbraSize);
-    float stepSize = 2.0 * offset / float(kernelOrder);
-    float distanceFromLight = 0.0;
+    int halfR = max(kernelOrder / 2, 1);
+    float stepTexels = float(max(penumbraSize, 1)) / float(halfR);
     int count = 0;
 
-    for (float w = -offset; w < offset; w += stepSize) {
-        for (float h = -offset; h < offset; h += stepSize) {
-            vec2 uv = vec2(normalizedShadowCoord.s + w * incrWidth, normalizedShadowCoord.t + h * incrHeight);
-            if (tricubicPCF == 1) {
-                distanceFromLight = textureBicubic(shadowMap, uv).z;
-            }
-            if (bilinearPCF == 1) {
-                distanceFromLight = texture(shadowMap, uv).z;
-            }
-
-            if (normalizedShadowCoord.z <= distanceFromLight) {
-                illuminationCount += 1.0;
-            } else {
-                illuminationCount += shadowIntensity;
-            }
-
+    for (int h = -halfR; h <= halfR; h++) {
+        for (int w = -halfR; w <= halfR; w++) {
+            vec2 uv =
+                normalizedShadowCoord.st + vec2(float(w) * stepTexels * incrWidth, float(h) * stepTexels * incrHeight);
+            float vis = (tricubicPCF == 1) ? textureBicubicPCF(shadowMapCompare, vec3(uv, normalizedShadowCoord.z))
+                                           : texture(shadowMapCompare, vec3(uv, normalizedShadowCoord.z));
+            illuminationCount += mix(shadowIntensity, 1.0, vis);
             count++;
         }
     }
@@ -112,48 +106,45 @@ float PCF(vec3 normalizedShadowCoord) {
     return illuminationCount / float(max(count, 1));
 }
 
-float chebyshevUpperBound(vec2 moments, float distanceToLight) {
-    if (distanceToLight <= moments.x) {
+float chebyshevUpperBound(vec2 moments, float t, float minVariance, float bleedReduction) {
+    if (t <= moments.x) {
         return 1.0;
     }
 
-    float variance = moments.y - (moments.x * moments.x);
-    float d = distanceToLight - moments.x;
-    float p_max = variance / (variance + d * d);
-    float p = float(distanceToLight <= moments.x);
-    p_max = max(p, p_max);
-    return mix(p_max, 1.0, shadowIntensity);
+    float variance = max(moments.y - (moments.x * moments.x), minVariance);
+    float d = t - moments.x;
+    float pMax = variance / (variance + d * d);
+    return reduceLightBleeding(pMax, bleedReduction);
 }
 
 float varianceShadowMapping(vec3 normalizedShadowCoord) {
     vec2 moments = texture(shadowMap, normalizedShadowCoord.st).xy;
-    normalizedShadowCoord.z = linearize(normalizedShadowCoord.z);
-    return chebyshevUpperBound(moments, normalizedShadowCoord.z);
+    float linZ = linearizeLightTight(normalizedShadowCoord.z);
+    float p = chebyshevUpperBound(moments, linZ, 1e-5, 0.2);
+    return mix(shadowIntensity, 1.0, p);
 }
 
 float exponentialShadowMapping(vec3 normalizedShadowCoord) {
     float c = 80.0;
-    float e2 = texture(shadowMap, normalizedShadowCoord.st).x;
-    e2 = exp(c * e2);
-
-    normalizedShadowCoord.z = linearize(normalizedShadowCoord.z);
-    float e1 = exp(-c * normalizedShadowCoord.z);
-
-    return clamp(e1 * e2, shadowIntensity, 1.0);
+    float filteredCD = texture(shadowMap, normalizedShadowCoord.st).x;
+    float linZ = linearizeLightTight(normalizedShadowCoord.z);
+    float vis = clamp(exp(filteredCD - c * linZ), 0.0, 1.0);
+    return mix(shadowIntensity, 1.0, vis);
 }
 
 float exponentialVarianceShadowMapping(vec3 normalizedShadowCoord) {
-    normalizedShadowCoord.z = linearize(normalizedShadowCoord.z);
+    float linZ = linearizeLightTight(normalizedShadowCoord.z);
+    float zWarp = 2.0 * linZ - 1.0;
+    float wPos = exp(40.0 * zWarp);
+    float wNeg = -exp(-40.0 * zWarp);
 
-    vec2 moments = texture(shadowMap, normalizedShadowCoord.st).xy;
-    float variance = chebyshevUpperBound(moments, normalizedShadowCoord.z);
+    vec4 moments = texture(shadowMap, normalizedShadowCoord.st);
+    vec2 depthScale = 0.0001 * vec2(40.0, 40.0) * vec2(wPos, wNeg);
+    vec2 minVar = depthScale * depthScale;
 
-    float c = 60.0;
-    float e1 = exp(-c * normalizedShadowCoord.z);
-    float e2 = exp(c * texture(shadowMap, normalizedShadowCoord.st).z);
-    float exponential = clamp(e1 * e2, shadowIntensity, 1.0);
-
-    return min(variance, exponential);
+    float pPos = chebyshevUpperBound(moments.xy, wPos, minVar.x, 0.1);
+    float pNeg = chebyshevUpperBound(moments.zw, wNeg, minVar.y, 0.1);
+    return mix(shadowIntensity, 1.0, min(pPos, pNeg));
 }
 
 float hamburger4MSM(vec3 normalizedShadowCoord) {
@@ -162,15 +153,15 @@ float hamburger4MSM(vec3 normalizedShadowCoord) {
     b = mQuantizationInverse * (b - tQuantization);
     float bias = 0.00003;
 
-    z.x = linearize(normalizedShadowCoord.z);
+    z.x = linearizeLightTight(normalizedShadowCoord.z) - 0.0005;
     b = (1.0 - bias) * b + bias * vec4(0.5, 0.5, 0.5, 0.5);
     d = vec3(1.0, z.x, z.x * z.x);
 
     float L10 = b.x;
     float L20 = b.y;
-    float D11 = b.y - L10 * L10;
+    float D11 = max(b.y - L10 * L10, 1e-7);
     float L21 = (b.z - L20 * L10) / D11;
-    float D22 = b.w - L20 * L20 - L21 * L21 * D11;
+    float D22 = max(b.w - L20 * L20 - L21 * L21 * D11, 1e-7);
 
     float y0 = d.x;
     float y1 = d.y - L10 * y0;
@@ -183,23 +174,32 @@ float hamburger4MSM(vec3 normalizedShadowCoord) {
     c.y = y1 - L21 * c.z;
     c.x = y0 - L10 * c.y - L20 * c.z;
 
+    if (abs(c.z) < 1e-7) {
+        return 1.0;
+    }
+
     float p = c.y / c.z;
     float q = c.x / c.z;
     float D = ((p * p) / 4.0) - q;
-    float r = sqrt(D);
+    float r = sqrt(max(D, 0.0));
     z.y = -(p / 2.0) - r;
     z.z = -(p / 2.0) + r;
 
+    float vis = 1.0;
     if (z.x <= z.y) {
-        return 1.0;
+        vis = 1.0;
     } else if (z.x <= z.z) {
-        return clamp((1.0 - clamp((z.x * z.z - b.x * (z.x + z.z) + b.y) / ((z.z - z.y) * (z.x - z.y)), 0.0, 1.0)),
-                     shadowIntensity, 1.0);
+        float denom = (z.z - z.y) * (z.x - z.y);
+        float num = z.x * z.z - b.x * (z.x + z.z) + b.y;
+        vis = (abs(denom) > 1e-7) ? (1.0 - clamp(num / denom, 0.0, 1.0)) : 1.0;
     } else {
-        return clamp(
-            (1.0 - clamp(1.0 - (z.y * z.z - b.x * (z.y + z.z) + b.y) / ((z.x - z.y) * (z.x - z.z)), 0.0, 1.0)),
-            shadowIntensity, 1.0);
+        float denom = (z.x - z.y) * (z.x - z.z);
+        float num = z.y * z.z - b.x * (z.y + z.z) + b.y;
+        vis = (abs(denom) > 1e-7) ? clamp(num / denom, 0.0, 1.0) : 1.0;
     }
+
+    vis = reduceLightBleeding(vis, 0.05);
+    return mix(shadowIntensity, 1.0, vis);
 }
 
 float computePreEvaluationBasedOnNormalOrientation(vec4 vertex, vec4 normal) {
@@ -221,7 +221,7 @@ float computePreEvaluationBasedOnNormalOrientation(vec4 vertex, vec4 normal) {
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 

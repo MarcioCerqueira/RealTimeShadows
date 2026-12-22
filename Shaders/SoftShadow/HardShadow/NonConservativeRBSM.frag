@@ -13,6 +13,8 @@ uniform vec3 lightPosition;
 uniform vec2 shadowMapStep;
 uniform float shadowIntensity;
 uniform float depthThreshold;
+uniform float zNear;
+uniform float zFar;
 uniform int shadowMapWidth;
 uniform int shadowMapHeight;
 uniform int maxSearch;
@@ -322,7 +324,7 @@ void main()
 {	
 
 	vec4 vertex = texture(vertexMap, f_texcoord);	
-	if(vertex.x == 0.0) discard; //Discard background scene
+	if(vertex.w == 0.0) discard; //Discard background scene
 
 	vec4 normal = texture(normalMap, f_texcoord);
 	vec4 shadowCoord = lightMVP * vertex;
@@ -334,7 +336,15 @@ void main()
 	float depth = position.z/position.w;
 	depth = depth * 0.5 + 0.5;
 
-	if(shadow == 1.0) shadow = computeShadow(normalizedLightCoord);
-	fragColor = vec4(shadow, depth, preEvaluatedShadow, 0.0);
+	float blockerEyeZ = 0.0;
+	if(shadowCoord.w > 0.0 && shadow == 1.0) {
+		shadow = computeShadow(normalizedLightCoord);
+		if(shadow <= shadowIntensity + 1e-4) {
+			float smDepth = texture(shadowMap, normalizedLightCoord.st).z;
+			float zNdc = 2.0 * smDepth - 1.0;
+			blockerEyeZ = (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+		}
+	}
+	fragColor = vec4(shadow, depth, preEvaluatedShadow, blockerEyeZ);
 	
 }

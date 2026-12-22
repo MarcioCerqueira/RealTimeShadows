@@ -1,50 +1,57 @@
 #version 450 core
 
-layout(local_size_x = 512) in;
+layout(local_size_x = 256) in;
 
-layout(rgba32f, binding = 0) readonly uniform image2D srcImage;
-layout(rgba32f, binding = 1) writeonly uniform image2D dstImage;
+layout(binding = 0) uniform sampler2D srcTexture;
+layout(std430, binding = 0) readonly buffer SrcBuffer {
+    dvec4 srcData[];
+};
+layout(std430, binding = 1) writeonly buffer DstBuffer {
+    dvec4 dstData[];
+};
 
-shared vec4 sdata[1024];
+uniform int width;
+uniform int readFromTexture;
+
+shared dvec4 blockSums[256];
 
 void main() {
     uint tid = gl_LocalInvocationID.x;
     int row = int(gl_WorkGroupID.x);
+    int baseX = int(tid) * 4;
 
-    vec4 v0 = imageLoad(srcImage, ivec2(int(2u * tid), row));
-    vec4 v1 = imageLoad(srcImage, ivec2(int(2u * tid + 1u), row));
-    sdata[2u * tid] = v0;
-    sdata[2u * tid + 1u] = v1;
+    dvec4 vals[4];
+    dvec4 localSum = dvec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        int x = baseX + i;
+        dvec4 v = dvec4(0.0);
+        if (x < width) {
+            if (readFromTexture == 1) {
+                v = dvec4(texelFetch(srcTexture, ivec2(x, row), 0));
+            } else {
+                v = srcData[row * width + x];
+            }
+        }
+        localSum += v;
+        vals[i] = localSum;
+    }
+
+    blockSums[tid] = localSum;
     barrier();
 
-    uint offset = 1u;
-    for (uint d = 512u; d > 0u; d >>= 1u) {
-        if (tid < d) {
-            uint ai = offset * (2u * tid + 1u) - 1u;
-            uint bi = offset * (2u * tid + 2u) - 1u;
-            sdata[bi] += sdata[ai];
-        }
-        offset <<= 1u;
+    // Inclusive Hillis-Steele scan across 256 thread sums in double precision
+    for (uint offset = 1u; offset < 256u; offset <<= 1u) {
+        dvec4 addVal = (tid >= offset) ? blockSums[tid - offset] : dvec4(0.0);
+        barrier();
+        blockSums[tid] += addVal;
         barrier();
     }
 
-    if (tid == 0u) {
-        sdata[1023u] = vec4(0.0);
-    }
-    barrier();
-
-    for (uint d = 1u; d < 1024u; d <<= 1u) {
-        offset >>= 1u;
-        if (tid < d) {
-            uint ai = offset * (2u * tid + 1u) - 1u;
-            uint bi = offset * (2u * tid + 2u) - 1u;
-            vec4 tmp = sdata[ai];
-            sdata[ai] = sdata[bi];
-            sdata[bi] += tmp;
+    dvec4 prefix = (tid > 0u) ? blockSums[tid - 1u] : dvec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        int x = baseX + i;
+        if (x < width) {
+            dstData[row * width + x] = prefix + vals[i];
         }
-        barrier();
     }
-
-    imageStore(dstImage, ivec2(int(2u * tid), row), sdata[2u * tid] + v0);
-    imageStore(dstImage, ivec2(int(2u * tid + 1u), row), sdata[2u * tid + 1u] + v1);
 }

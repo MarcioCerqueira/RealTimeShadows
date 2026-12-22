@@ -37,7 +37,7 @@ vec4 phong(vec4 vertex, vec4 normal, float shadow) {
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 

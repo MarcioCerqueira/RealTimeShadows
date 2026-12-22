@@ -2,29 +2,28 @@
 
 in vec4 position;
 
-uniform int zNear;
-uniform int zFar;
+uniform float zNear;
+uniform float zFar;
+uniform float lightDepthMin;
+uniform float lightDepthMax;
 
 layout(location = 0) out vec4 fragColor;
 
-float linearize(float depth) {
-    float n = float(zNear);
-    float f = float(zFar);
-    return (2.0 * n) / (f + n - depth * (f - n));
+float linearizeLightTight(float depth) {
+    float zNdc = 2.0 * depth - 1.0;
+    float eyeZ = (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+    return clamp((eyeZ - lightDepthMin) / max(lightDepthMax - lightDepthMin, 1e-4), 0.0, 1.0);
 }
 
 void main() {
     float depth = position.z / position.w;
     depth = depth * 0.5 + 0.5;
-    depth = linearize(depth);
+    depth = linearizeLightTight(depth);
 
-    vec2 moment;
-    moment.x = depth;
-    moment.y = depth * depth;
+    // Lauritzen & McCool (2008) EVSM4 dual exponential warp
+    float z = 2.0 * depth - 1.0;
+    float wPos = exp(40.0 * z);
+    float wNeg = -exp(-40.0 * z);
 
-    float dx = dFdx(depth);
-    float dy = dFdy(depth);
-    moment.y += 0.25 * (dx * dx + dy * dy);
-
-    fragColor = vec4(moment.x, moment.y, depth, 1.0);
+    fragColor = vec4(wPos, wPos * wPos, wNeg, wNeg * wNeg);
 }

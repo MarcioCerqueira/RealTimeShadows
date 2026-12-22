@@ -12,6 +12,8 @@ uniform int origWidth;
 uniform int origHeight;
 uniform int paddedWidth;
 uniform int paddedHeight;
+uniform float zNear;
+uniform float zFar;
 
 const int MARKER = -32768;
 
@@ -20,9 +22,9 @@ int packSite(ivec2 v) {
 }
 
 float linearize(float depth) {
-    const float n = 1.0;
-    const float f = 1000.0;
-    return (2.0 * n) / (f + n - depth * (f - n));
+    float zNdc = 2.0 * depth - 1.0;
+    float eyeZ = (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+    return eyeZ / zFar;
 }
 
 void main() {

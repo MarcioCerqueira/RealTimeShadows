@@ -18,6 +18,7 @@ uniform int shadowMapWidth;
 uniform int shadowMapHeight;
 uniform int maxSearch;
 uniform int RPCFPlusSMSR;
+uniform int RSMSS;
 uniform int SMSR;
 uniform int EDTSM;
 uniform int kernelOrder;
@@ -372,7 +373,7 @@ void main()
 {	
 
 	vec4 vertex = texture(vertexMap, f_texcoord);	
-	if(vertex.x == 0.0) discard; //Discard background scene
+	if(vertex.w == 0.0) discard; //Discard background scene
 
 	vec4 normal = texture(normalMap, f_texcoord);
 	vec4 shadowCoord = lightMVP * vertex;
@@ -380,27 +381,13 @@ void main()
 	float shadow = computePreEvaluationBasedOnNormalOrientation(vertex, normal);
 	float preEvaluatedShadow = shadow;
 
-	if(shadow == 1.0) {
+	if(shadowCoord.w > 0.0 && shadow == 1.0) {
 
-		//if(SMSR == 1 || EDTSM == 1) shadow = computeShadowFromSMSR(normalizedLightCoord);
-		//else shadow = computeShadowFromAccurateRPCF(normalizedLightCoord);
-		shadow = computeShadowFromAccurateRPCF(normalizedLightCoord);
-
-	}
-
-	if(SMSR == 1 || RPCFPlusSMSR == 1) {
-		
-		fragOut0 = vec4(shadow, 0.0, 0.0, 1.0);
-
-	} else { 
-
-		vec4 position = MVP * vertex;
-		float depth = position.z/position.w;
-		depth = depth * 0.5 + 0.5;
-		
-		fragOut0 = vec4(shadow, depth, preEvaluatedShadow, 1.0);
-		fragOut1 = position;
+		if(RSMSS == 1) shadow = computeShadowFromSMSR(normalizedLightCoord);
+		else shadow = computeShadowFromAccurateRPCF(normalizedLightCoord);
 
 	}
+
+	fragOut0 = vec4(shadow, 0.0, 0.0, 1.0);
 	
 }

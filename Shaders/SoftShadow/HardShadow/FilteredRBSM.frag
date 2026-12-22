@@ -322,7 +322,7 @@ void main()
 {	
 
 	vec4 vertex = texture(vertexMap, f_texcoord);	
-	if(vertex.x == 0.0) discard; //Discard background scene
+	if(vertex.w == 0.0) discard; //Discard background scene
 
 	vec4 normal = texture(normalMap, f_texcoord);
 	vec4 shadowCoord = lightMVP * vertex;

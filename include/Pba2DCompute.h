@@ -2,7 +2,7 @@
 #define PBA2D_COMPUTE_H
 
 #include <GL/glew.h>
-#include "Viewers/GLResources.h"
+#include "GLResources.h"
 
 class Pba2DCompute {
   public:
@@ -15,8 +15,9 @@ class Pba2DCompute {
     Pba2DCompute &operator=(Pba2DCompute &&) = delete;
 
     void ensureInitialized(int width, int height);
-    void computeHardShadowEDT(GLuint hardShadowTex, GLuint positionTex, float penumbraSize, float shadowIntensity);
-    void computeSoftShadowEDT(GLuint inputTex, GLuint positionTex, float shadowIntensity);
+    void computeHardShadowEDT(GLuint hardShadowTex, GLuint positionTex, float penumbraSize, float shadowIntensity,
+                              float zNear, float zFar);
+    void computeSoftShadowEDT(GLuint inputTex, GLuint positionTex, float shadowIntensity, float zNear, float zFar);
 
     [[nodiscard]] GLuint outputTexture() const noexcept { return edtOutputTex.id(); }
     void reset() noexcept;

@@ -10,23 +10,23 @@ uniform int height;
 uniform int order;
 uniform int horizontal;
 uniform int vertical;
-uniform int zNear;
-uniform int zFar;
+uniform float zNear;
+uniform float zFar;
 
 in vec2 f_texcoord;
 
 layout(location = 0) out vec4 fragColor;
 
 float linearize(float depth) {
-    float n = float(zNear);
-    float f = float(zFar);
-    return (2.0 * n) / (f + n - depth * (f - n));
+    float zNdc = 2.0 * depth - 1.0;
+    float eyeZ = (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+    return eyeZ / zFar;
 }
 
 float adjustColor(float centralColor, float currentColor, float centralDepth, float currentDepth) {
     if (currentColor == 0.0) {
         return centralColor;
-    } else if (abs(linearize(currentDepth) - linearize(centralDepth)) >= 0.0005) {
+    } else if (abs(linearize(currentDepth) - linearize(centralDepth)) >= 0.0025) {
         return centralColor;
     } else {
         return currentColor;
@@ -38,9 +38,9 @@ vec4 blur(vec2 stepSize, vec2 center, vec2 dir, vec4 vertex) {
     int count = 0;
     float sum = 0.0;
     float deye = -(MV * vertex).z;
-    float dscreen = 1.0 / (2.0 * tan(fov / 2.0));
-    float scaleFactor = 50.0;
-    float kernelCenter = (dscreen * float(order) * scaleFactor) / (deye * 2.0);
+    float dscreen = 1.0 / (2.0 * tan(radians(fov) * 0.5));
+    float scaleFactor = 1.5;
+    float kernelCenter = clamp((dscreen * float(order) * scaleFactor) / max(deye * 2.0, 1e-4), 0.0, 16.0);
 
     for (float tap = -kernelCenter; tap <= kernelCenter; tap += 1.0) {
         vec4 currentColor = texture(image, center + dir * tap * stepSize);
@@ -55,7 +55,7 @@ vec4 blur(vec2 stepSize, vec2 center, vec2 dir, vec4 vertex) {
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 

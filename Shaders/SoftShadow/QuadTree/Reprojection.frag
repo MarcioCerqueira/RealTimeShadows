@@ -11,13 +11,17 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 
     float shadow[4];
     for (int i = 0; i < 4; i++) {
         vec4 shadowCoord = lightMVPs[i] * vertex;
+        if (shadowCoord.w <= 0.0) {
+            shadow[i] = 1.0;
+            continue;
+        }
         shadowCoord /= shadowCoord.w;
         shadow[i] =
             (shadowCoord.z <= texture(shadowMapArray, vec3(shadowCoord.xy, float(shadowMapIndices[i]))).z) ? 1.0 : 0.0;

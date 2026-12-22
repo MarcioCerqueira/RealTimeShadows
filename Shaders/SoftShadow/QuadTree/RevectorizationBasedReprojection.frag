@@ -6,7 +6,6 @@ uniform sampler2D vertexMap;
 uniform sampler2D visibilityMap;
 uniform mat4 lightMVPs[4];
 uniform int shadowMapIndices[4];
-uniform int shadowIntensity;
 uniform int windowWidth;
 uniform int windowHeight;
 uniform int quadTreeLevel;
@@ -18,7 +17,7 @@ layout(location = 1) out vec4 fragOut1;
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 
@@ -27,8 +26,12 @@ void main() {
 
     for (int i = 0; i < 4; i++) {
         vec4 shadowCoord = lightMVPs[i] * vertex;
-        shadowCoord /= shadowCoord.w;
         float layer = float(shadowMapIndices[i]);
+        if (shadowCoord.w <= 0.0) {
+            shadow[i] = 1.0;
+            continue;
+        }
+        shadowCoord /= shadowCoord.w;
         shadow[i] = (shadowCoord.z <= texture(shadowMapArray, vec3(shadowCoord.xy, layer)).z) ? 1.0 : 0.0;
         vec4 discontinuity = texture(discontinuityMapArray, vec3(f_texcoord, layer));
         if ((discontinuity.r + discontinuity.g) > 0.0) {

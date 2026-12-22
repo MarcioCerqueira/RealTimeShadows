@@ -7,7 +7,7 @@ A unified C++/GLSL application implementing hard and soft real-time shadow algor
 | Path | Description |
 | --- | --- |
 | `include/` | Consolidated C++ headers (app context/renderers, scene/mesh/light loaders, viewers, and compute-shader PBA2D EDT). |
-| `src/` | Consolidated C++ implementation files, including the shared library (`RealTimeShadowsCommon`) and the unified application in `src/Apps/`. |
+| `src/` | Consolidated C++ implementation files, including the shared library (`RealTimeShadowsCommon`) and the unified application. |
 | `Shaders/` | Consolidated GLSL 450 core shaders organized into `Common/`, `ShadowVolumes/`, `HardShadow/`, `SoftShadow/`, and `EDT/`. |
 | `RBSMinUnity/` | Unity shader includes (`UnityShadowLibrary.cginc` and `RBSM.cginc`) for hard shadow anti-aliasing (see [Unity Shaders (RBSM)](#unity-shaders-rbsm) below). |
 | `tests/` | CTest runtime rendering smoke-test runner (`ValidateRenderTest`) verifying shadow image output across all 29 techniques in `RealTimeShadows`. |
@@ -18,7 +18,7 @@ A unified C++/GLSL application implementing hard and soft real-time shadow algor
 
 ### `RealTimeShadows` (Unified App: Shadow Volumes + Hard & Soft Shadow Mapping)
 
-A single C++/GLSL application (`src/Apps/Main.cpp`) that lazily initializes each shadow pipeline and supports switching techniques at startup (`--technique`) or interactively via the right-click context menu:
+A single C++/GLSL application (`src/Main.cpp`) that lazily initializes each shadow pipeline and supports switching techniques at startup (`--technique`) or interactively via the right-click context menu:
 
 #### Stencil Shadow Volumes (`ShadowVolumesRenderer`, GPU Geometry Shader)
 

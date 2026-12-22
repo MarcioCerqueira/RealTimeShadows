@@ -10,7 +10,7 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     float sum = texture(image, f_texcoord.st).r;
-    if (sum == 0.63 || sum == 0.0 || sum == 4.0 || sum == 5.0) {
+    if (sum < 0.99 || sum > 3.01) {
         discard;
     }
 

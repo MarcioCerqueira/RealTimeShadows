@@ -1,4 +1,4 @@
-#include "EDT/Pba2DCompute.h"
+#include "Pba2DCompute.h"
 
 #include <array>
 #include <utility>
@@ -161,12 +161,14 @@ void Pba2DCompute::runPba2D(int floodBand, int maurerBand, int colorBand) {
 }
 
 void Pba2DCompute::computeHardShadowEDT(GLuint hardShadowTex, GLuint positionTex, float penumbraSize,
-                                        float shadowIntensity) {
+                                        float shadowIntensity, float zNear, float zFar) {
     initHardShadowShader.use();
     initHardShadowShader.setUniform("origWidth", origWidth);
     initHardShadowShader.setUniform("origHeight", origHeight);
     initHardShadowShader.setUniform("paddedWidth", paddedWidth);
     initHardShadowShader.setUniform("paddedHeight", paddedHeight);
+    initHardShadowShader.setUniform("zNear", zNear);
+    initHardShadowShader.setUniform("zFar", zFar);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buf0);
     glBindTextureUnit(0, hardShadowTex);
     glDispatchCompute(ceilDiv(paddedWidth, 16), ceilDiv(paddedHeight, 16), 1u);
@@ -180,6 +182,8 @@ void Pba2DCompute::computeHardShadowEDT(GLuint hardShadowTex, GLuint positionTex
     normalizeHardShadowShader.setUniform("paddedWidth", paddedWidth);
     normalizeHardShadowShader.setUniform("penumbraSize", penumbraSize);
     normalizeHardShadowShader.setUniform("shadowIntensity", shadowIntensity);
+    normalizeHardShadowShader.setUniform("zNear", zNear);
+    normalizeHardShadowShader.setUniform("zFar", zFar);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buf1);
     glBindTextureUnit(0, hardShadowTex);
     glBindTextureUnit(1, positionTex);
@@ -189,7 +193,8 @@ void Pba2DCompute::computeHardShadowEDT(GLuint hardShadowTex, GLuint positionTex
     ShaderProgram::unbind();
 }
 
-void Pba2DCompute::computeSoftShadowEDT(GLuint inputTex, GLuint positionTex, float shadowIntensity) {
+void Pba2DCompute::computeSoftShadowEDT(GLuint inputTex, GLuint positionTex, float shadowIntensity, float zNear,
+                                        float zFar) {
     initSoftShadowShader.use();
     initSoftShadowShader.setUniform("origWidth", origWidth);
     initSoftShadowShader.setUniform("origHeight", origHeight);
@@ -208,6 +213,8 @@ void Pba2DCompute::computeSoftShadowEDT(GLuint inputTex, GLuint positionTex, flo
     softShadowEdtShader.setUniform("origHeight", origHeight);
     softShadowEdtShader.setUniform("paddedWidth", paddedWidth);
     softShadowEdtShader.setUniform("shadowIntensity", shadowIntensity);
+    softShadowEdtShader.setUniform("zNear", zNear);
+    softShadowEdtShader.setUniform("zFar", zFar);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buf1);
     glBindTextureUnit(0, inputTex);
     glBindTextureUnit(1, positionTex);

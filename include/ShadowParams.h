@@ -76,6 +76,8 @@ struct ShadowParams {
     float depthThreshold = 0.0f;
     float HSMAlpha = 0.0f;
     float HSMBeta = 0.0f;
+    float lightDepthMin = 1.0f;
+    float lightDepthMax = 1000.0f;
 
     // Dynamic pass/toggle state
     bool useSAT = false;
@@ -92,6 +94,7 @@ struct ShadowParams {
 
     // Bound texture handles
     GLuint shadowMap = 0;
+    GLuint shadowMapDepth = 0;
     GLuint shadowMapArray = 0;
     GLuint discontinuityMapArray = 0;
     GLuint SATShadowMap = 0;

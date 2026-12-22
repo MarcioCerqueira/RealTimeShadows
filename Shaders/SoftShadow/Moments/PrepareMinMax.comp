@@ -17,7 +17,5 @@ void main() {
     }
 
     float shadow = texelFetch(shadowMapDepth, coord, 0).x;
-    float minVal = (shadow == 0.0) ? 1.0 : shadow;
-    float maxVal = shadow;
-    imageStore(hsmMip0, coord, vec4(minVal + HSMAlpha, maxVal + HSMBeta, 0.0, 1.0));
+    imageStore(hsmMip0, coord, vec4(shadow + HSMAlpha, shadow + HSMBeta, 0.0, 1.0));
 }

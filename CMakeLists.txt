@@ -59,12 +59,12 @@ find_path(STB_INCLUDE_DIRS "stb_image.h" REQUIRED)
 
 # Shared C++/OpenGL library
 add_library(RealTimeShadowsCommon STATIC
-    src/Apps/AppUtils.cpp
-    src/EDT/Pba2DCompute.cpp
-    src/IO/SceneLoader.cpp
-    src/Scene/Mesh.cpp
-    src/Scene/LightSource/QuadTreeLightSource.cpp
-    src/Viewers/GLResources.cpp
+    src/AppUtils.cpp
+    src/Pba2DCompute.cpp
+    src/SceneLoader.cpp
+    src/Mesh.cpp
+    src/QuadTreeLightSource.cpp
+    src/GLResources.cpp
 )
 
 set_target_properties(RealTimeShadowsCommon PROPERTIES
@@ -98,11 +98,11 @@ target_link_libraries(RealTimeShadowsCommon PUBLIC
 
 # Unified RealTimeShadows application (Shadow Volumes + Hard Shadow Mapping + Soft Shadow Mapping)
 add_executable(RealTimeShadows
-    src/Apps/Main.cpp
-    src/Apps/AppContext.cpp
-    src/Apps/ShadowVolumesRenderer.cpp
-    src/Apps/HardShadowRenderer.cpp
-    src/Apps/SoftShadowRenderer.cpp
+    src/Main.cpp
+    src/AppContext.cpp
+    src/ShadowVolumesRenderer.cpp
+    src/HardShadowRenderer.cpp
+    src/SoftShadowRenderer.cpp
 )
 
 set_target_properties(RealTimeShadows PROPERTIES

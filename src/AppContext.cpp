@@ -1,4 +1,4 @@
-#include "Apps/AppContext.h"
+#include "AppContext.h"
 
 #include <algorithm>
 #include <array>
@@ -7,6 +7,37 @@
 #include <utility>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+
+namespace {
+
+glm::mat4 makeMSMQuantizationMatrix() noexcept {
+    glm::mat4 m;
+    m[0][0] = -2.07224649f;
+    m[0][1] = 32.2370378f;
+    m[0][2] = -68.5710746f;
+    m[0][3] = 39.3703274f;
+    m[1][0] = 13.7948857f;
+    m[1][1] = -59.4683976f;
+    m[1][2] = 82.035975f;
+    m[1][3] = -35.3649032f;
+    m[2][0] = 0.105877704f;
+    m[2][1] = -1.90774663f;
+    m[2][2] = 9.34965551f;
+    m[2][3] = -6.65434907f;
+    m[3][0] = 9.79240621f;
+    m[3][1] = -33.76521106f;
+    m[3][2] = 47.9456097f;
+    m[3][3] = -23.9728048f;
+    return glm::transpose(m);
+}
+
+constexpr glm::vec4 kMSMTQuantization{0.0359558848f, 0.0f, 0.0f, 0.0f};
+
+} // namespace
+
+glm::vec4 msmFarPlaneClearValue() noexcept {
+    return makeMSMQuantizationMatrix() * glm::vec4(1.0f) + kMSMTQuantization;
+}
 
 glm::mat4 makeBiasMatrix() noexcept {
     glm::mat4 bias(0.0f);
@@ -37,6 +68,24 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
 
     fullscreenQuad.init();
     sceneBuffers.upload(*scene, GL_STATIC_DRAW);
+    pcfSampler.createShadowPCF();
+
+    sceneMinBounds = glm::vec3(0.0f);
+    sceneMaxBounds = glm::vec3(0.0f);
+    if (const auto &pts = scene->getPointCloud(); pts.size() >= 3uz) {
+        glm::vec3 minB(pts[0], pts[1], pts[2]);
+        glm::vec3 maxB = minB;
+        for (size_t i = 3uz; i + 2uz < pts.size(); i += 3uz) {
+            minB.x = std::min(minB.x, pts[i]);
+            minB.y = std::min(minB.y, pts[i + 1uz]);
+            minB.z = std::min(minB.z, pts[i + 2uz]);
+            maxB.x = std::max(maxB.x, pts[i]);
+            maxB.y = std::max(maxB.y, pts[i + 1uz]);
+            maxB.z = std::max(maxB.z, pts[i + 2uz]);
+        }
+        sceneMinBounds = minB;
+        sceneMaxBounds = maxB;
+    }
 
     sceneTextures.clear();
     if (scene->textureFromImage()) {
@@ -93,9 +142,38 @@ glm::mat4 AppContext::cameraViewMatrix() const {
     return glm::lookAt(cameraEye, cameraAt, cameraUp);
 }
 
+glm::vec2 AppContext::computeLightDepthBounds(const glm::mat4 &lightView, const glm::mat4 &model) const noexcept {
+    const glm::mat4 lv = lightView * model;
+    const std::array<glm::vec3, 8> corners{{
+        {sceneMinBounds.x, sceneMinBounds.y, sceneMinBounds.z},
+        {sceneMaxBounds.x, sceneMinBounds.y, sceneMinBounds.z},
+        {sceneMinBounds.x, sceneMaxBounds.y, sceneMinBounds.z},
+        {sceneMaxBounds.x, sceneMaxBounds.y, sceneMinBounds.z},
+        {sceneMinBounds.x, sceneMinBounds.y, sceneMaxBounds.z},
+        {sceneMaxBounds.x, sceneMinBounds.y, sceneMaxBounds.z},
+        {sceneMinBounds.x, sceneMaxBounds.y, sceneMaxBounds.z},
+        {sceneMaxBounds.x, sceneMaxBounds.y, sceneMaxBounds.z},
+    }};
+
+    float minZ = 1e30f;
+    float maxZ = -1e30f;
+    for (const auto &c : corners) {
+        const float eyeDist = -(lv * glm::vec4(c, 1.0f)).z;
+        minZ = std::min(minZ, eyeDist);
+        maxZ = std::max(maxZ, eyeDist);
+    }
+
+    const float pad = std::max(2.0f, 0.05f * (maxZ - minZ));
+    minZ = std::max(zNear, minZ - pad);
+    maxZ = std::min(zFar, std::max(minZ + 1.0f, maxZ + pad));
+    return {minZ, maxZ};
+}
+
 void AppContext::configureLinearizationUniforms(const ShaderProgram &shader) const {
-    shader.setUniform("zNear", static_cast<int>(zNear));
-    shader.setUniform("zFar", static_cast<int>(zFar));
+    shader.setUniform("zNear", zNear);
+    shader.setUniform("zFar", zFar);
+    shader.setUniform("lightDepthMin", shadowParams.lightDepthMin);
+    shader.setUniform("lightDepthMax", shadowParams.lightDepthMax);
     shader.setUniform("fov", fov);
 }
 
@@ -108,25 +186,7 @@ void AppContext::configureMomentsUniforms(const ShaderProgram &shader) const {
     const bool isVSSM = (t == VSSM);
     const bool isMSSM = (t == MSSM);
 
-    glm::mat4 mQuantization;
-    mQuantization[0][0] = -2.07224649f;
-    mQuantization[0][1] = 32.2370378f;
-    mQuantization[0][2] = -68.5710746f;
-    mQuantization[0][3] = 39.3703274f;
-    mQuantization[1][0] = 13.7948857f;
-    mQuantization[1][1] = -59.4683976f;
-    mQuantization[1][2] = 82.035975f;
-    mQuantization[1][3] = -35.3649032f;
-    mQuantization[2][0] = 0.105877704f;
-    mQuantization[2][1] = -1.90774663f;
-    mQuantization[2][2] = 9.34965551f;
-    mQuantization[2][3] = -6.65434907f;
-    mQuantization[3][0] = 9.79240621f;
-    mQuantization[3][1] = -33.76521106f;
-    mQuantization[3][2] = 47.9456097f;
-    mQuantization[3][3] = -23.9728048f;
-
-    mQuantization = glm::transpose(mQuantization);
+    const glm::mat4 mQuantization = makeMSMQuantizationMatrix();
     const glm::mat4 mQuantizationInverse = glm::inverse(mQuantization);
 
     shader.setUniform("VSM", isVSM);
@@ -136,13 +196,13 @@ void AppContext::configureMomentsUniforms(const ShaderProgram &shader) const {
     shader.setUniform("MSSM", isMSSM);
 
     if (isMSM) {
-        shader.setUniform("tQuantization", glm::vec4(0.0359558848f, 0.0f, 0.0f, 0.0f));
+        shader.setUniform("tQuantization", kMSMTQuantization);
         shader.setUniform("mQuantization", mQuantization);
         shader.setUniform("mQuantizationInverse", mQuantizationInverse);
     }
 
     if (isMSSM) {
-        shader.setUniform("momentTranslationVector", glm::vec4(0.0359558848f, 0.0f, 0.0f, 0.0f));
+        shader.setUniform("momentTranslationVector", kMSMTQuantization);
         shader.setUniform("momentRotationMatrix", mQuantization);
         shader.setUniform("momentInverseRotationMatrix", mQuantizationInverse);
     }
@@ -154,17 +214,19 @@ void AppContext::configurePhongUniforms(const ShaderProgram &shader, const glm::
     const glm::mat4 mvp = proj * view * model;
     const glm::mat4 mv = view * model;
 
-    if (updateCameraNormalMatrix && !hasCameraNormalMatrix) {
+    if (updateCameraNormalMatrix) {
         cameraNormalMatrix = glm::inverseTranspose(glm::mat3(mv));
         hasCameraNormalMatrix = true;
     }
+
+    const glm::vec3 eyeLightPos = updateCameraNormalMatrix ? worldToEyeLightPos(view, lightPos) : lightPos;
 
     shader.setUniform("fov", fov);
     shader.setUniform("MVP", mvp);
     shader.setUniform("inverseMVP", glm::inverse(mvp));
     shader.setUniform("MV", mv);
     shader.setUniform("normalMatrix", cameraNormalMatrix);
-    shader.setUniform("lightPosition", lightPos);
+    shader.setUniform("lightPosition", eyeLightPos);
     shader.setUniform("cameraPosition", cameraEye);
 }
 
@@ -214,19 +276,13 @@ void AppContext::configureShadowUniforms(const ShaderProgram &shader) const {
     } else if (isMonteCarlo || (isAdaptive && !p.quadTreeEvaluation)) {
         if (const int sampleCount = std::clamp(p.numberOfSamples, 0, ShadowParams::kMaxLightSamples); sampleCount > 0) {
             const auto count = static_cast<size_t>(sampleCount);
-            auto lightTrans =
-                std::views::zip(std::span{p.lightMVPs}.first(count), std::span{p.accFactor}.first(count)) |
-                std::views::transform([&](const auto &sample) {
-                    const auto &[lightMvp, acc] = sample;
-                    const glm::mat4 sampleMVP = bias * lightMvp;
-                    glm::vec4 trans(sampleMVP[3][0], sampleMVP[3][1], sampleMVP[3][2], sampleMVP[3][3]);
-                    if (isAdaptive) {
-                        trans[3] += acc * 10'000.0f;
-                    }
-                    return trans;
-                }) |
-                std::ranges::to<std::vector>();
+            auto lightTrans = std::span{p.lightMVPs}.first(count) | std::views::transform([&](const auto &lightMvp) {
+                                  const glm::mat4 sampleMVP = bias * lightMvp;
+                                  return glm::vec4(sampleMVP[3][0], sampleMVP[3][1], sampleMVP[3][2], sampleMVP[3][3]);
+                              }) |
+                              std::ranges::to<std::vector>();
             shader.setUniformArray("lightMVPTrans", lightTrans);
+            shader.setUniformArray("lightSampleWeights", std::span{p.accFactor}.first(count));
         }
     }
 
@@ -253,7 +309,7 @@ void AppContext::configureShadowUniforms(const ShaderProgram &shader) const {
 
     if (t == SSSM) {
         shader.setUniform("blockerThreshold", p.blockerThreshold);
-        shader.setUniform("filterThreshold", static_cast<GLint>(p.filterThreshold));
+        shader.setUniform("filterThreshold", p.filterThreshold);
     } else if (t == RBSSM || t == SSRBSSM || isRBAdaptive || t == EDTSSM || t == SSEDTSSM) {
         shader.setUniform("maxSearch", p.maxSearch);
         shader.setUniform("depthThreshold", p.depthThreshold);
@@ -278,6 +334,13 @@ void AppContext::configureShadowUniforms(const ShaderProgram &shader) const {
 
     configureMomentsUniforms(shader);
     shader.bindTexture(0, "shadowMap", p.shadowMap);
+    glBindSampler(0, 0);
+    if (p.shadowMapDepth != 0) {
+        shader.bindTexture(14, "shadowMapCompare", p.shadowMapDepth);
+        pcfSampler.bind(14);
+    } else {
+        glBindSampler(14, 0);
+    }
 
     if (p.renderFromGBuffer) {
         shader.bindTexture(8, "vertexMap", gBufferVertexTex.id());
@@ -367,7 +430,7 @@ void AppContext::configureSeparableFilterUniforms(const ShaderProgram &shader, i
 }
 
 void AppContext::renderGBuffer(const glm::vec3 &shadingLightPos) {
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     gBufferFBO.bind();
     glViewport(0, 0, windowWidth, windowHeight);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -436,6 +499,10 @@ void AppContext::renderSceneFromLightPOV(const ShaderProgram &shader, const glm:
     const glm::mat4 view = glm::lookAt(lightEye, lightLookAt, lightUpVec);
     const glm::mat4 model = applySceneTransform(glm::mat4(1.0f));
 
+    const glm::vec2 depthBounds = computeLightDepthBounds(view, model);
+    shadowParams.lightDepthMin = depthBounds.x;
+    shadowParams.lightDepthMax = depthBounds.y;
+
     outLightMVP = proj * view * model;
     if (outLightMV != nullptr) {
         *outLightMV = view * model;
@@ -444,6 +511,7 @@ void AppContext::renderSceneFromLightPOV(const ShaderProgram &shader, const glm:
         *outLightP = proj;
     }
 
+    configureLinearizationUniforms(shader);
     configurePhongUniforms(shader, proj, view, model, lightEye, false);
     sceneBuffers.drawGeometryOnly();
     ShaderProgram::unbind();
@@ -464,6 +532,7 @@ void AppContext::ensurePba2DInitialized() {
 
 void AppContext::cleanup() {
     pba2D.reset();
+    pcfSampler.reset();
 
     fullscreenQuad.reset();
     sceneBuffers.reset();

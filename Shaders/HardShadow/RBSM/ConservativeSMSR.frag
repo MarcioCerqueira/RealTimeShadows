@@ -171,7 +171,7 @@ float computeShadowFromRPCF(vec4 normalizedLightCoord)
 				vec4 sampleLightCoord = vec4(normalizedLightCoord.x + w * incrWidth, normalizedLightCoord.y + h * incrHeight, normalizedLightCoord.zw);
 				vec4 d = computeDiscontinuity(sampleLightCoord);
 				
-				if(d.r == 0.0 && d.g == 0.0) {
+				if((d.r + d.g + d.b + d.a) == 0.0) {
 						
 					illuminationCount++;
 
@@ -220,7 +220,7 @@ void main()
 {	
 
 	vec4 vertex = texture(vertexMap, f_texcoord);	
-	if(vertex.x == 0.0) discard; //Discard background scene
+	if(vertex.w == 0.0) discard; //Discard background scene
 
 	vec4 normal = texture(normalMap, f_texcoord);
 	vec4 shadowCoord = lightMVP * vertex;
@@ -228,7 +228,7 @@ void main()
 	float shadow = computePreEvaluationBasedOnNormalOrientation(vertex, normal);
 	float preEvaluatedShadow = shadow;
 
-	if(shadow == 1.0) {
+	if(shadowCoord.w > 0.0 && shadow == 1.0) {
 
 		if(SMSR == 1 || EDTSM == 1) shadow = computeShadowFromSMSR(normalizedLightCoord);	
 		else shadow = computeShadowFromRPCF(normalizedLightCoord);

@@ -1,45 +1,65 @@
 #version 450 core
 
 layout(triangles) in;
-layout(triangle_strip, max_vertices = 12) out;
+layout(triangle_strip, max_vertices = 18) out;
 
 in vec3 vPos[];
 in vec3 vNormal[];
 
 uniform mat4 MVP;
 uniform vec3 lightPosition;
-uniform float infinity;
 
-void emitQuad(vec3 a, vec3 b, vec3 c, vec3 d) {
-    gl_Position = MVP * vec4(a, 1.0);
+void emitTri(vec4 a, vec4 b, vec4 c) {
+    gl_Position = MVP * a;
     EmitVertex();
-    gl_Position = MVP * vec4(b, 1.0);
+    gl_Position = MVP * b;
     EmitVertex();
-    gl_Position = MVP * vec4(c, 1.0);
+    gl_Position = MVP * c;
     EmitVertex();
-    gl_Position = MVP * vec4(d, 1.0);
+    EndPrimitive();
+}
+
+void emitQuad(vec4 a, vec4 b, vec4 c, vec4 d) {
+    gl_Position = MVP * a;
+    EmitVertex();
+    gl_Position = MVP * b;
+    EmitVertex();
+    gl_Position = MVP * c;
+    EmitVertex();
+    gl_Position = MVP * d;
     EmitVertex();
     EndPrimitive();
 }
 
 void main() {
-    vec3 avgNormal = (vNormal[0] + vNormal[1] + vNormal[2]) / 3.0;
-    bool frontFacing = dot(avgNormal, lightPosition) >= 0.0;
-
     vec3 v0 = vPos[0];
     vec3 v1 = vPos[1];
     vec3 v2 = vPos[2];
-    vec3 e0 = (v0 - lightPosition) * infinity;
-    vec3 e1 = (v1 - lightPosition) * infinity;
-    vec3 e2 = (v2 - lightPosition) * infinity;
 
-    if (frontFacing) {
-        emitQuad(v0, e0, v1, e1);
-        emitQuad(v1, e1, v2, e2);
-        emitQuad(v2, e2, v0, e0);
-    } else {
-        emitQuad(e0, v0, e1, v1);
-        emitQuad(e1, v1, e2, v2);
-        emitQuad(e2, v2, e0, v0);
+    vec3 faceNormal = cross(v1 - v0, v2 - v0);
+    if (dot(faceNormal, lightPosition - v0) <= 0.0) {
+        return;
     }
+
+    const float eps = 0.005;
+    vec3 d0 = v0 - lightPosition;
+    vec3 d1 = v1 - lightPosition;
+    vec3 d2 = v2 - lightPosition;
+
+    vec4 f0 = vec4(v0 + eps * normalize(d0), 1.0);
+    vec4 f1 = vec4(v1 + eps * normalize(d1), 1.0);
+    vec4 f2 = vec4(v2 + eps * normalize(d2), 1.0);
+
+    vec4 e0 = vec4(d0, 0.0);
+    vec4 e1 = vec4(d1, 0.0);
+    vec4 e2 = vec4(d2, 0.0);
+
+    // Front cap (CCW facing light = outward)
+    emitTri(f0, f1, f2);
+    // Back cap at homogeneous infinity (reversed winding = outward)
+    emitTri(e0, e2, e1);
+    // Three side quads (CCW outward)
+    emitQuad(f0, e0, f1, e1);
+    emitQuad(f1, e1, f2, e2);
+    emitQuad(f2, e2, f0, e0);
 }

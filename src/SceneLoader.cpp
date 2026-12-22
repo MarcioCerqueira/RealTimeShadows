@@ -1,4 +1,4 @@
-#include "IO/SceneLoader.h"
+#include "SceneLoader.h"
 
 #include <format>
 #include <fstream>

@@ -10,6 +10,8 @@ uniform mat4 lightMVP;
 uniform mat3 normalMatrix;
 uniform vec3 lightPosition;
 uniform float shadowIntensity;
+uniform float zNear;
+uniform float zFar;
 uniform int windowWidth;
 uniform int windowHeight;
 uniform int shadowMapWidth;
@@ -18,6 +20,11 @@ uniform int shadowMapHeight;
 in vec2 f_texcoord;
 
 layout(location = 0) out vec4 fragColor;
+
+float linearizeEyeDepth(float depth) {
+    float zNdc = 2.0 * depth - 1.0;
+    return (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+}
 
 float computePreEvaluationBasedOnNormalOrientation(vec4 vertex, vec4 normal) {
     vertex = MV * vertex;
@@ -38,7 +45,7 @@ float computePreEvaluationBasedOnNormalOrientation(vec4 vertex, vec4 normal) {
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 
@@ -52,7 +59,7 @@ void main() {
         float distanceFromLight = texture(shadowMap, normalizedShadowCoord.st).z;
         shadow.r = (normalizedShadowCoord.z <= distanceFromLight) ? 1.0 : shadowIntensity;
         if (shadow.r == shadowIntensity) {
-            shadow.g = distanceFromLight;
+            shadow.g = linearizeEyeDepth(distanceFromLight);
         }
     }
 

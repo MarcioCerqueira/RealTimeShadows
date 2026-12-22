@@ -3,7 +3,7 @@
 
 #include <filesystem>
 #include <glm/glm.hpp>
-#include "Scene/Mesh.h"
+#include "Mesh.h"
 
 class SceneLoader {
   public:

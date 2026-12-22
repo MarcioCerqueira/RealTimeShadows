@@ -5,6 +5,8 @@ uniform sampler2D texture1;
 uniform sampler2D texture2;
 uniform vec3 lightPosition;
 uniform vec3 cameraPosition;
+uniform float shadowFactor;
+uniform float shadowIntensity;
 uniform int useTextureForColoring;
 uniform int useMeshColor;
 
@@ -17,11 +19,19 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     vec4 light_ambient = vec4(0.4, 0.4, 0.4, 1.0);
+    vec4 light_specular = vec4(0.25, 0.25, 0.25, 1.0);
     vec4 light_diffuse = vec4(0.5, 0.5, 0.5, 1.0);
+    float shininess = 10.0;
+    float specShadow = shadowFactor - shadowIntensity;
 
+    vec3 norm = normalize(N);
     vec3 L = normalize(lightPosition.xyz - v);
+    vec3 E = normalize(-v);
+    vec3 R = normalize(-reflect(L, norm));
+
     vec4 Iamb = light_ambient;
-    vec4 Idiff = light_diffuse * max(dot(N, L), 0.0);
+    vec4 Idiff = light_diffuse * max(dot(norm, L), 0.0);
+    vec4 Ispec = specShadow * light_specular * pow(max(dot(R, E), 0.0), 0.3 * shininess);
 
     vec4 sceneColor;
     if (useTextureForColoring == 1) {
@@ -40,5 +50,5 @@ void main() {
         sceneColor = vec4(0.04, 0.04, 0.04, 1.0);
     }
 
-    fragColor = sceneColor * (Idiff + Iamb);
+    fragColor = shadowFactor * sceneColor * (Idiff + Ispec + Iamb);
 }

@@ -15,11 +15,11 @@
 #include <GL/glut.h>
 #endif
 #include <glm/gtc/matrix_transform.hpp>
-#include "Apps/AppContext.h"
-#include "Apps/AppUtils.h"
-#include "Apps/HardShadowRenderer.h"
-#include "Apps/ShadowVolumesRenderer.h"
-#include "Apps/SoftShadowRenderer.h"
+#include "AppContext.h"
+#include "AppUtils.h"
+#include "HardShadowRenderer.h"
+#include "ShadowVolumesRenderer.h"
+#include "SoftShadowRenderer.h"
 
 #ifdef _WIN32
 extern "C" {

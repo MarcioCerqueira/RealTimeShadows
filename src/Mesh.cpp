@@ -1,4 +1,4 @@
-#include "Scene/Mesh.h"
+#include "Mesh.h"
 
 #include <algorithm>
 #include <array>

@@ -101,6 +101,8 @@ class Texture2D {
     void createRGBA32F(int width, int height, GLint filter = GL_LINEAR_MIPMAP_LINEAR, bool allocateMipmaps = false);
     void createDepth32F(int width, int height);
     void createRGB8(int width, int height, const unsigned char *data);
+    void setBorderColor(const glm::vec4 &color) const noexcept;
+    void setFilter(GLint minFilter, GLint magFilter) const noexcept;
     void generateMipmap() const noexcept;
 
     [[nodiscard]] GLuint id() const noexcept { return handle; }
@@ -130,6 +132,27 @@ class Texture2DArray {
 
   private:
     void createStorage(GLenum internalFormat, int width, int height, int layers, bool isDepth);
+    GLuint handle = 0;
+};
+
+class Sampler {
+  public:
+    Sampler() = default;
+    ~Sampler();
+
+    Sampler(const Sampler &) = delete;
+    Sampler &operator=(const Sampler &) = delete;
+    Sampler(Sampler &&other) noexcept;
+    Sampler &operator=(Sampler &&other) noexcept;
+
+    void createShadowPCF();
+    void bind(GLuint unit) const noexcept;
+
+    [[nodiscard]] GLuint id() const noexcept { return handle; }
+    [[nodiscard]] explicit operator bool() const noexcept { return handle != 0; }
+    void reset() noexcept;
+
+  private:
     GLuint handle = 0;
 };
 

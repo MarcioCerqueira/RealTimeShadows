@@ -7,17 +7,18 @@
 #include <vector>
 #include <GL/glew.h>
 #include <glm/glm.hpp>
-#include "EDT/Pba2DCompute.h"
-#include "IO/SceneLoader.h"
-#include "Scene/Mesh.h"
-#include "Viewers/GLResources.h"
-#include "Viewers/ShadowParams.h"
+#include "Pba2DCompute.h"
+#include "SceneLoader.h"
+#include "Mesh.h"
+#include "GLResources.h"
+#include "ShadowParams.h"
 
-[[nodiscard]] inline glm::vec3 flipLightForShading(const glm::vec3 &v) noexcept {
-    return {-v.x, v.y, -v.z};
+[[nodiscard]] inline glm::vec3 worldToEyeLightPos(const glm::mat4 &view, const glm::vec3 &worldLightPos) noexcept {
+    return glm::vec3(view * glm::vec4(worldLightPos, 1.0f));
 }
 
 [[nodiscard]] glm::mat4 makeBiasMatrix() noexcept;
+[[nodiscard]] glm::vec4 msmFarPlaneClearValue() noexcept;
 
 struct AppContext {
     int windowWidth = 1280;
@@ -69,6 +70,10 @@ struct AppContext {
     int penumbraSize = 1;
     int blockerSearchSize = 7;
 
+    glm::vec3 sceneMinBounds{0.0f};
+    glm::vec3 sceneMaxBounds{0.0f};
+
+    Sampler pcfSampler;
     Pba2DCompute pba2D;
 
     void initCommonResources(const std::filesystem::path &configurationFile);
@@ -76,6 +81,7 @@ struct AppContext {
     [[nodiscard]] glm::mat4 applySceneTransform(const glm::mat4 &baseModel) const;
     [[nodiscard]] glm::mat4 cameraProjectionMatrix() const;
     [[nodiscard]] glm::mat4 cameraViewMatrix() const;
+    [[nodiscard]] glm::vec2 computeLightDepthBounds(const glm::mat4 &lightView, const glm::mat4 &model) const noexcept;
 
     void configureLinearizationUniforms(const ShaderProgram &shader) const;
     void configureMomentsUniforms(const ShaderProgram &shader) const;

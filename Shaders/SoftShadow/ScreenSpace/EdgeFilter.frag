@@ -13,8 +13,8 @@ uniform int height;
 uniform int shadowMapWidth;
 uniform int shadowMapHeight;
 uniform int blockerSearchSize;
-uniform int zNear;
-uniform int zFar;
+uniform float zNear;
+uniform float zFar;
 uniform int lightSourceRadius;
 
 in vec2 f_texcoord;
@@ -22,49 +22,53 @@ in vec2 f_texcoord;
 layout(location = 0) out vec4 fragOut0;
 layout(location = 1) out vec4 fragOut1;
 
-float computeAverageBlockerDepthBasedOnPCF(vec4 normalizedShadowCoord) {
-    float averageDepth = 0.0;
+float linearizeEyeDepth(float depth) {
+    float zNdc = 2.0 * depth - 1.0;
+    return (2.0 * zNear * zFar) / (zFar + zNear - zNdc * (zFar - zNear));
+}
+
+float linearize(float depth) {
+    return linearizeEyeDepth(depth) / zFar;
+}
+
+float computeBlockerSearchWidthUV(float receiverEyeZ) {
+    float frustumWidthAtZ = 2.0 * receiverEyeZ * tan(radians(fov) * 0.5);
+    return clamp(float(lightSourceRadius) / max(frustumWidthAtZ, 1e-4), 0.002, 0.15);
+}
+
+float computeAverageBlockerEyeDepthPCF(vec4 normalizedShadowCoord, float receiverEyeZ) {
+    float sumEyeZ = 0.0;
     int numberOfBlockers = 0;
-    float tempLightSourceRadius = (lightSourceRadius > 5) ? float(lightSourceRadius) : 24.0;
-    float blockerSearchWidth = tempLightSourceRadius / float(shadowMapWidth);
-    int halfFilter = (blockerSearchSize - 1) / 2;
-    float invHalf = (halfFilter > 0) ? (blockerSearchWidth / float(halfFilter)) : 0.0;
+    float blockerSearchWidth = computeBlockerSearchWidthUV(receiverEyeZ);
+    int halfFilter = max((blockerSearchSize - 1) / 2, 1);
+    float uvStep = blockerSearchWidth / float(halfFilter);
 
     for (int h = -halfFilter; h <= halfFilter; h++) {
         for (int w = -halfFilter; w <= halfFilter; w++) {
-            float distanceFromLight = texture(shadowMap, normalizedShadowCoord.xy + vec2(float(w), float(h)) * invHalf).z;
+            float distanceFromLight = texture(shadowMap, normalizedShadowCoord.xy + vec2(float(w), float(h)) * uvStep).z;
             if (normalizedShadowCoord.z > distanceFromLight) {
-                averageDepth += distanceFromLight;
+                sumEyeZ += linearizeEyeDepth(distanceFromLight);
                 numberOfBlockers++;
             }
         }
     }
 
     if (numberOfBlockers == 0) {
-        return 1.0;
-    } else {
-        return averageDepth / float(numberOfBlockers);
+        return -1.0;
     }
+    return sumEyeZ / float(numberOfBlockers);
 }
 
-float computePenumbraWidth(float averageDepth, float distanceToLight) {
-    if (averageDepth < 0.99) {
+float computePenumbraWorld(float blockerEyeZ, float receiverEyeZ) {
+    if (blockerEyeZ <= 0.0 || blockerEyeZ >= receiverEyeZ) {
         return 0.0;
     }
-
-    float penumbraWidth = ((distanceToLight - averageDepth) / averageDepth) * float(lightSourceRadius);
-    return penumbraWidth / distanceToLight;
-}
-
-float linearize(float depth) {
-    float n = float(zNear);
-    float f = float(zFar);
-    return (2.0 * n) / (f + n - depth * (f - n));
+    return float(lightSourceRadius) * ((receiverEyeZ - blockerEyeZ) / blockerEyeZ);
 }
 
 void main() {
     vec4 vertex = texture(vertexMap, f_texcoord);
-    if (vertex.x == 0.0) {
+    if (vertex.w == 0.0) {
         discard;
     }
 
@@ -75,25 +79,26 @@ void main() {
     vec4 normalizedLightCoord = shadowCoord / shadowCoord.w;
 
     vec4 currentFragment = texture(image, center);
-    float penumbraWidth = 0.0;
-    if (currentFragment.r == shadowIntensity) {
+    float penumbraWorld = 0.0;
+    if (currentFragment.r <= shadowIntensity + 1e-4) {
         bool found = false;
         for (int y = -1; y <= 1 && !found; y++) {
             for (int x = -1; x <= 1 && !found; x++) {
                 vec4 neighbourFragment = texture(image, center + vec2(float(x), float(y)) * stepSize);
-                if (currentFragment.r != neighbourFragment.r &&
+                if (abs(currentFragment.r - neighbourFragment.r) > 1e-3 &&
                     abs(linearize(currentFragment.g) - linearize(neighbourFragment.g)) <= 0.0025 &&
                     neighbourFragment.b == 1.0) {
-                    float averageDepth = computeAverageBlockerDepthBasedOnPCF(normalizedLightCoord);
-                    penumbraWidth = computePenumbraWidth(averageDepth, normalizedLightCoord.z);
+                    float receiverEyeZ = linearizeEyeDepth(normalizedLightCoord.z);
+                    float blockerEyeZ = computeAverageBlockerEyeDepthPCF(normalizedLightCoord, receiverEyeZ);
+                    if (blockerEyeZ > 0.0) {
+                        penumbraWorld = computePenumbraWorld(blockerEyeZ, receiverEyeZ);
+                    }
                     found = true;
                 }
             }
         }
     }
 
-    vec4 position = MVP * vertex;
-
-    fragOut0 = vec4(currentFragment.rgb, penumbraWidth);
-    fragOut1 = position;
+    fragOut0 = vec4(currentFragment.rgb, penumbraWorld);
+    fragOut1 = MV * vertex;
 }
