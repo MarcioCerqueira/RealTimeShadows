@@ -8,9 +8,9 @@ A unified C++/GLSL application implementing hard and soft real-time shadow algor
 | --- | --- |
 | `include/` | Consolidated C++ headers (app context/renderers, scene/mesh/light loaders, viewers, and compute-shader PBA2D EDT). |
 | `src/` | Consolidated C++ implementation files, including the shared library (`RealTimeShadowsCommon`) and the unified application. |
-| `Shaders/` | Consolidated GLSL 450 core shaders organized into `Common/`, `ShadowVolumes/`, `HardShadow/`, `SoftShadow/`, and `EDT/`. |
+| `Shaders/` | Consolidated GLSL 450 core shaders organized into `Common/`, `ShadowVolumes/`, `HardShadow/`, `SoftShadow/`, and `EDT/`, plus optional OptiX ray-tracing shaders in `RayTracing/`. |
 | `RBSMinUnity/` | Unity shader includes (`UnityShadowLibrary.cginc` and `RBSM.cginc`) for hard shadow anti-aliasing (see [Unity Shaders (RBSM)](#unity-shaders-rbsm) below). |
-| `tests/` | CTest runtime rendering smoke-test runner (`ValidateRenderTest`) verifying shadow image output across all 29 techniques in `RealTimeShadows`. |
+| `tests/` | CTest runtime rendering tests (`ValidateRenderTest`) verifying shadow image output, performance budgets, and OptiX reference quality metrics (PSNR/SSIM/RMSE/DiffPixel%) for hard shadows. |
 | `Configs/` | Scene configuration files (`.txt`) specifying meshes, textures, transforms, camera, and light positions. |
 | `OBJ/` | 3D mesh assets and textures referenced by `Configs/`. See [OBJ/Acknowledgments.txt](OBJ/Acknowledgments.txt). |
 
@@ -20,19 +20,26 @@ A unified C++/GLSL application implementing hard and soft real-time shadow algor
 
 A single C++/GLSL application (`src/Main.cpp`) that lazily initializes each shadow pipeline and supports switching techniques at startup (`--technique`) or interactively via the right-click context menu:
 
+#### Ray Tracing (`RayTracingRenderer`, optional NVIDIA OptiX 9.1)
+
+- OptiX Ray-Traced Hard Shadows (`RayTracing` / alias `OptiX`) — pure inline hardware RT-core ray tracing (`optixTraverse` for both primary and shadow rays with single-PBO `RGBA8` interop) used as the objective visual quality and performance reference for binary hard shadows.
+
 #### Stencil Shadow Volumes (`ShadowVolumesRenderer`, GPU Geometry Shader)
 
-- Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate ground-truth hard shadows with GPU geometry-shader extrusion.
+- Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate binary hard shadows with GPU geometry-shader extrusion.
 
-#### Hard Shadow Mapping (`HardShadowRenderer`, OpenGL 4.5)
+#### Hard Shadow Mapping — Binary (`HardShadowRenderer`, OpenGL 4.5)
 
 - Traditional Shadow Mapping (`TraditionalSM`)
+- Shadow Map Silhouette Revectorization (`ConservativeSMSR`, `NonConservativeSMSR`)
+
+#### Filtered Hard Shadows — Non-Binary (`HardShadowRenderer`, OpenGL 4.5)
+
 - Bilinear & Tricubic Percentage-Closer Filtering (`BilinearPCF`, `TricubicPCF`)
 - Variance Shadow Mapping (`VSM`)
 - Exponential Shadow Mapping (`ESM`)
 - Exponential Variance Shadow Mapping (`EVSM`)
 - Moment Shadow Mapping (`MSM`)
-- Shadow Map Silhouette Revectorization (`ConservativeSMSR`, `NonConservativeSMSR`)
 - Revectorization-Based Shadow Mapping (`RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`)
 - Euclidean Distance Transform Shadow Mapping (`EDTSM`, OpenGL Compute Shader PBA2D)
 
@@ -77,14 +84,14 @@ These Unity shader files are in the public domain. If this work is useful for yo
 
 - **C++23 compiler** (Visual Studio 2022 17.10+ / MSVC, GCC 14+, or Clang 18+)
 - **CMake** 3.20 or newer
-- **OpenGL 4.5+ Core Profile** capable GPU and driver (no CUDA or GLU required)
+- **OpenGL 4.5+ Core Profile** capable GPU and driver (GLU is not required; CUDA/OptiX is optional for the `RayTracing` hard shadow reference)
 - **GLEW**
 - **FreeGLUT** (or GLUT)
 - **GLM**
 - **stb** (`stb_image.h`, `stb_image_write.h`)
 - **tinyobjloader**
 
-All 29 shadow techniques (including `EDTSM`, `EDTSSM`, and `SSEDTSSM` via OpenGL 4.5 Compute Shader PBA2D) build and run on any OpenGL 4.5+ Core Profile GPU without CUDA.
+All 29 OpenGL shadow techniques (including `EDTSM`, `EDTSSM`, and `SSEDTSSM` via OpenGL 4.5 Compute Shader PBA2D) build and run on any OpenGL 4.5+ Core Profile GPU without CUDA. When the NVIDIA CUDA Toolkit is installed, CMake automatically enables the optional `RayTracing` (OptiX 9.1) hard shadow reference (fetching `NVIDIA/optix-dev` headers if not found locally, or overriding via `-DOPTIX_INCLUDE_DIR=<path>`).
 
 ## Installing Dependencies
 
@@ -139,6 +146,7 @@ The executable is written to `build/RealTimeShadows`.
 | Option | Default | Description |
 | --- | --- | --- |
 | `-DRTS_ENABLE_CLANG_TIDY=ON\|OFF` | `OFF` | Enable `clang-tidy` static analysis during C++ builds |
+| `-DRTS_ENABLE_OPTIX=ON\|OFF` | `ON` | Enable optional NVIDIA OptiX ray-traced hard shadow reference (requires CUDA Toolkit) |
 
 ## Formatting & Static Analysis
 
@@ -201,7 +209,7 @@ The executable is written to `build/RealTimeShadows`.
 
 ## Running Tests
 
-The repository includes **29 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`) exercising `RealTimeShadows` across shadow volumes, hard shadow mapping, and soft shadow mapping. Each test runs offscreen at 1920×1080 on `Configs/Door.txt` by default, saves its output to `build/test_outputs/`, and checks image validity and frame-time budgets. Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
+The repository includes **60 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`, or 58 without CUDA/OptiX) covering 30 techniques across **two default scenes** (`Configs/Door.txt` and `Configs/YeahRight.txt`). Each test runs offscreen at 1920×1080 and writes images to `build/test_outputs/<scene>/`. When OptiX is enabled, `<Scene>_RayTracing_HardShadow` runs first per scene as a fixture and the binary hard shadow techniques (`ShadowVolumes_HardShadow`, `TraditionalSM`, `ConservativeSMSR`, `NonConservativeSMSR`) report and validate objective PSNR, SSIM, RMSE, and diff-pixel metrics against `ray_tracing_hard.png`, emitting 4× amplified error heatmaps (`diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are not compared against ray tracing. Every test run updates an interactive multi-scene HTML dashboard at `build/test_outputs/report.html` (regenerable via `cmake --build build --config Release --target test-report` or `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html`). Override scenes via `-DRTS_TEST_SCENES="Configs/Door.txt;Configs/YeahRight.txt"` or single-scene `-DRTS_TEST_SCENE=Configs/Door.txt`. Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
 
 ```powershell
 # Windows (PowerShell)

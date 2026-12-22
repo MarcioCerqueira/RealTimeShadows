@@ -18,6 +18,7 @@
 #include "AppContext.h"
 #include "AppUtils.h"
 #include "HardShadowRenderer.h"
+#include "RayTracingRenderer.h"
 #include "ShadowVolumesRenderer.h"
 #include "SoftShadowRenderer.h"
 
@@ -30,10 +31,11 @@ __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 namespace {
 
 enum class MenuGroup : std::uint8_t {
+    RayTracing,
     ShadowVolumes,
     HardMain,
-    HardFiltering,
-    HardRbsm,
+    FilteredHardMain,
+    FilteredHardRbsm,
     SoftAccurate,
     SoftPlausible,
     SoftScreenSpace,
@@ -49,33 +51,38 @@ struct TechniqueDesc {
 };
 
 constexpr auto kTechniques = std::to_array<TechniqueDesc>({
+    {TechniqueId::RayTracing, ShadowCategory::RayTracing, MenuGroup::RayTracing, "RayTracing", "OptiX",
+     "OptiX Ray-Traced Hard Shadows"},
+
     {TechniqueId::ShadowVolumes, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "HardShadow", "ShadowVolumes",
      "Stencil Shadow Volumes (Hard Shadow)"},
 
     {TechniqueId::TraditionalSM, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "TraditionalSM", "",
      "Traditional Shadow Mapping"},
-    {TechniqueId::BilinearPCF, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "BilinearPCF", "",
-     "Bilinear Percentage-Closer Filtering"},
-    {TechniqueId::TricubicPCF, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "TricubicPCF", "",
-     "Tricubic Percentage-Closer Filtering"},
-    {TechniqueId::VSM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "VSM", "",
-     "Variance Shadow Mapping"},
-    {TechniqueId::ESM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "ESM", "",
-     "Exponential Shadow Mapping"},
-    {TechniqueId::EVSM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "EVSM", "",
-     "Exponential Variance Shadow Mapping"},
-    {TechniqueId::MSM, ShadowCategory::HardShadowMapping, MenuGroup::HardFiltering, "MSM", "", "Moment Shadow Mapping"},
-    {TechniqueId::ConservativeSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "ConservativeSMSR", "",
+    {TechniqueId::ConservativeSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "ConservativeSMSR", "",
      "Conservative Revectorization-based Shadow Mapping"},
-    {TechniqueId::NonConservativeSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "NonConservativeSMSR",
+    {TechniqueId::NonConservativeSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "NonConservativeSMSR",
      "", "Non-Conservative Revectorization-based Shadow Mapping"},
-    {TechniqueId::RSMSS, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "RSMSS", "",
+
+    {TechniqueId::BilinearPCF, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardMain, "BilinearPCF", "",
+     "Bilinear Percentage-Closer Filtering"},
+    {TechniqueId::TricubicPCF, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardMain, "TricubicPCF", "",
+     "Tricubic Percentage-Closer Filtering"},
+    {TechniqueId::VSM, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardMain, "VSM", "",
+     "Variance Shadow Mapping"},
+    {TechniqueId::ESM, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardMain, "ESM", "",
+     "Exponential Shadow Mapping"},
+    {TechniqueId::EVSM, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardMain, "EVSM", "",
+     "Exponential Variance Shadow Mapping"},
+    {TechniqueId::MSM, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardMain, "MSM", "",
+     "Moment Shadow Mapping"},
+    {TechniqueId::RSMSS, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardRbsm, "RSMSS", "",
      "Revectorization-based Filtering (1D)"},
-    {TechniqueId::RPCFPlusSMSR, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "RPCFPlusSMSR", "",
+    {TechniqueId::RPCFPlusSMSR, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardRbsm, "RPCFPlusSMSR", "",
      "Revectorization-based Percentage-Closer Filtering (v. 1)"},
-    {TechniqueId::RPCFPlusRSMSS, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "RPCFPlusRSMSS", "",
+    {TechniqueId::RPCFPlusRSMSS, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardRbsm, "RPCFPlusRSMSS", "",
      "Revectorization-based Percentage-Closer Filtering (v. 2)"},
-    {TechniqueId::EDTSM, ShadowCategory::HardShadowMapping, MenuGroup::HardRbsm, "EDTSM", "",
+    {TechniqueId::EDTSM, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardRbsm, "EDTSM", "",
      "Euclidean Distance Transform Shadow Mapping (Compute Shader)"},
 
     {TechniqueId::MonteCarlo, ShadowCategory::SoftShadowMapping, MenuGroup::SoftAccurate, "MonteCarlo", "",
@@ -118,6 +125,7 @@ bool g_offscreenDone = false;
 int g_offscreenExitCode = 0;
 
 AppContext g_ctx;
+RayTracingRenderer g_rayTracingRenderer;
 ShadowVolumesRenderer g_shadowVolumesRenderer;
 HardShadowRenderer g_hardShadowRenderer;
 SoftShadowRenderer g_softShadowRenderer;
@@ -153,10 +161,14 @@ void printValidTechniques() {
 
 void activateTechnique(const TechniqueDesc &desc) {
     switch (desc.category) {
+    case ShadowCategory::RayTracing:
+        g_rayTracingRenderer.selectTechnique(g_ctx, desc.id);
+        break;
     case ShadowCategory::ShadowVolumes:
         g_ctx.resetAllShadowParams(desc.id);
         break;
     case ShadowCategory::HardShadowMapping:
+    case ShadowCategory::FilteredHardShadow:
         g_hardShadowRenderer.selectTechnique(g_ctx, desc.id);
         break;
     case ShadowCategory::SoftShadowMapping:
@@ -188,6 +200,7 @@ bool selectTechniqueByName(std::string_view name) {
 }
 
 void cleanupAll() {
+    g_rayTracingRenderer.cleanup();
     g_shadowVolumesRenderer.cleanup();
     g_hardShadowRenderer.cleanup();
     g_softShadowRenderer.cleanup();
@@ -207,10 +220,14 @@ void display() {
     beginFrameTiming(g_appOptions);
 
     switch (g_activeCategory) {
+    case ShadowCategory::RayTracing:
+        g_rayTracingRenderer.render(g_ctx);
+        break;
     case ShadowCategory::ShadowVolumes:
         g_shadowVolumesRenderer.render(g_ctx);
         break;
     case ShadowCategory::HardShadowMapping:
+    case ShadowCategory::FilteredHardShadow:
         g_hardShadowRenderer.render(g_ctx);
         break;
     case ShadowCategory::SoftShadowMapping:
@@ -253,7 +270,8 @@ void keyboard(unsigned char key, [[maybe_unused]] int x, [[maybe_unused]] int y)
         g_softShadowRenderer.toggleSAT(g_ctx);
         break;
     case 'k':
-        if (g_activeCategory == ShadowCategory::HardShadowMapping) {
+        if (g_activeCategory == ShadowCategory::HardShadowMapping ||
+            g_activeCategory == ShadowCategory::FilteredHardShadow) {
             std::println("{}", g_hardShadowRenderer.getGaussianKernelOrder());
         } else {
             std::println("{}", g_ctx.shadowParams.kernelSize);
@@ -343,7 +361,8 @@ void specialKeyboard(int key, [[maybe_unused]] int x, [[maybe_unused]] int y) {
         g_ctx.shadowIntensity += sign * 0.05f;
     }
     if (g_changeKernelSizeOn) {
-        if (g_activeCategory == ShadowCategory::HardShadowMapping) {
+        if (g_activeCategory == ShadowCategory::HardShadowMapping ||
+            g_activeCategory == ShadowCategory::FilteredHardShadow) {
             g_hardShadowRenderer.adjustGaussianKernelOrder(2 * intSign);
         } else {
             g_softShadowRenderer.adjustKernelSize(g_ctx, 2 * intSign);
@@ -459,12 +478,12 @@ GLint buildTechniqueSubmenu(MenuGroup group) {
 }
 
 void createMenu() {
+    const GLint rayTracingMenuID = buildTechniqueSubmenu(MenuGroup::RayTracing);
     const GLint shadowVolumesMenuID = buildTechniqueSubmenu(MenuGroup::ShadowVolumes);
-    const GLint hardShadowFilteringMenuID = buildTechniqueSubmenu(MenuGroup::HardFiltering);
-    const GLint hardShadowRbsmMenuID = buildTechniqueSubmenu(MenuGroup::HardRbsm);
     const GLint hardShadowMenuID = buildTechniqueSubmenu(MenuGroup::HardMain);
-    glutAddSubMenu("Shadow Filtering", hardShadowFilteringMenuID);
-    glutAddSubMenu("RBSM", hardShadowRbsmMenuID);
+    const GLint filteredHardRbsmMenuID = buildTechniqueSubmenu(MenuGroup::FilteredHardRbsm);
+    const GLint filteredHardShadowMenuID = buildTechniqueSubmenu(MenuGroup::FilteredHardMain);
+    glutAddSubMenu("RBSM Filtering", filteredHardRbsmMenuID);
 
     const GLint accurateSoftShadowMenuID = buildTechniqueSubmenu(MenuGroup::SoftAccurate);
     const GLint plausibleSoftShadowMenuID = buildTechniqueSubmenu(MenuGroup::SoftPlausible);
@@ -492,8 +511,10 @@ void createMenu() {
     glutAddMenuEntry("Print Data", 1);
 
     glutCreateMenu(mainMenu);
+    glutAddSubMenu("Ray Tracing", rayTracingMenuID);
     glutAddSubMenu("Shadow Volumes", shadowVolumesMenuID);
     glutAddSubMenu("Hard Shadow Mapping", hardShadowMenuID);
+    glutAddSubMenu("Filtered Hard Shadows", filteredHardShadowMenuID);
     glutAddSubMenu("Soft Shadow Mapping", softShadowMenuID);
     glutAddSubMenu("Shadow Parameters", shadowParametersMenuID);
     glutAddSubMenu("Transformation", transformationMenuID);

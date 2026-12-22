@@ -17,9 +17,11 @@ description: >-
 
 Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width 1920 --height 1080 --offscreen --output <png>` (configurable via `-DRTS_TEST_WIDTH` / `-DRTS_TEST_HEIGHT`) and validates:
 
-1. **Visual quality (current evaluations):** Image decoding, exact target dimensions (`1920x1080x3` by default), non-blank contrast (`stddev >= 5.0`), dynamic range (`max - min >= 30.0`), mean intensity (`5.0 < mean < 250.0`), and dark/lit pixel distribution (`>= 0.5%` each).
-   - *Future plan:* Formal reference-image baseline comparisons will be introduced later. For now, keep using these evaluations and visually inspect the updated PNG(s) in `build/test_outputs/` when changing shaders or rendering logic.
-2. **Performance (permissive budgets):** GPU-synchronized per-frame timing (`glFinish()` after warmup frame 0) reported via `PERF: frames=<N> medianFrameMs=<m> avgFrameMs=<a> minFrameMs=<mn> maxFrameMs=<mx> fps=<f>` and recorded in `build/test_outputs/performance_metrics.csv`. `ValidateRenderTest` fails if `medianFrameMs` exceeds the technique's permissive budget (`maxFrameMs * RTS_PERF_BUDGET_SCALE`). Pass `-DRTS_PERF_BUDGET_SCALE=0` only when explicitly benchmarking without failing on slow hardware.
+1. **Visual quality (current evaluations):**
+   - All tests validate image decoding, exact target dimensions (`1920x1080x3` by default), non-blank contrast (`stddev >= 5.0`), dynamic range (`max - min >= 30.0`), mean intensity (`5.0 < mean < 250.0`), and dark/lit pixel distribution (`>= 0.5%` each).
+   - When built with CUDA/OptiX (`RTS_HAS_OPTIX`), `<Scene>_RayTracing_HardShadow` runs first per scene (`Door` and `YeahRight` by default) as the `RayTracingReference_<Scene>` fixture using inline OptiX RT-core traversal (`optixTraverse`), saving `build/test_outputs/<scene>/ray_tracing_hard.png`. Only **binary** hard shadow techniques (`ShadowVolumes_HardShadow`, `TraditionalSM`, `ConservativeSMSR`, `NonConservativeSMSR`) are compared against it (enforcing **PSNR** and **SSIM**, recording **RMSE** and **DiffPixel% (>5/255)**, and generating 4× error heatmaps `diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are evaluated independently without reference comparison.
+2. **Performance (permissive budgets):** GPU-synchronized per-frame timing (`glFinish()` after warmup frame 0) reported via `PERF: frames=<N> medianFrameMs=<m> avgFrameMs=<a> minFrameMs=<mn> maxFrameMs=<mx> fps=<f>` and recorded in `build/test_outputs/performance_metrics.csv` (24-column schema including category, scene, luma stats, reference metrics, relative image/diff paths, and timestamp). `ValidateRenderTest` fails if `medianFrameMs` exceeds the technique's permissive budget (`maxFrameMs * RTS_PERF_BUDGET_SCALE`). Pass `-DRTS_PERF_BUDGET_SCALE=0` only when explicitly benchmarking without failing on slow hardware.
+3. **HTML evaluation report:** Every `ValidateRenderTest` invocation atomically updates `build/test_outputs/report.html` (self-contained offline dashboard with per-scene tabs, KPI cards, Pareto & bar SVG charts, 3 categorized sortable tables, error heatmaps, and an interactive split-slider/side-by-side comparison modal). You can also regenerate it on demand via `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html` or the `test-report` CMake target.
 
 ## Change-to-Test Mapping
 
@@ -33,6 +35,7 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width 1
 | `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
 | `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|NonConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
 | `Shaders/HardShadow/RBSM/FilteredRBSM.*` | `-R "ShadowMapping_(RSMSS\|RPCFPlusRSMSS)"` |
+| `Shaders/RayTracing/*`, `src/RayTracingRenderer.cpp`, `include/RayTracingRenderer.h`, `include/RayTracingParams.h` | `-L HardShadow` |
 | `src/HardShadowRenderer.cpp`, `include/HardShadowRenderer.h` | `-L ShadowMapping` |
 | `src/ShadowVolumesRenderer.cpp`, `include/ShadowVolumesRenderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/*` | `-R ShadowVolumes_HardShadow` |
 | `Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.*` (PCSS/SAVSM/VSSM/ESSM/MSSM) | `-R "SoftShadowMapping_(PCSS\|SAVSM\|VSSM\|ESSM\|MSSM)"` (or just `-R SoftShadowMapping_PCSS` if only PCSS logic changed) |
@@ -47,7 +50,7 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width 1
 | `src/SoftShadowRenderer.cpp`, `include/SoftShadowRenderer.h`, `include/QuadTreeLightSource.h`, `src/QuadTreeLightSource.cpp` | `-L SoftShadowMapping` |
 | `Shaders/Common/*`, `src/GLResources.cpp`, `include/GLResources.h`, `include/ShadowParams.h`, `src/Mesh.cpp`, `include/Mesh.h`, `src/SceneLoader.cpp`, `include/SceneLoader.h`, `src/Main.cpp`, `src/AppContext.cpp`, `include/AppContext.h`, `src/AppUtils.cpp`, `include/AppUtils.h`, `Configs/*`, `OBJ/*`, `tests/*`, `CMakeLists.txt` | Full suite (all built tests) |
 
-Available CTest labels: `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `HardShadow`, `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM`, `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow`.
+Available CTest labels: `Door`, `YeahRight`, `RayTracing`, `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `HardShadow`, `FilteredHardShadow`, `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM`, `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow`.
 
 ## Build & Test Procedure
 
@@ -86,6 +89,16 @@ Available CTest labels: `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `
 
    *(Run without `-R`/`-L` only for broad shared changes.)*
 
+4. **Update / verify the HTML evaluation report** (`build/test_outputs/report.html`):
+
+   CTest updates `build/test_outputs/report.html` automatically after each test run. To rebuild it manually from the latest CSV (e.g., after cleaning or copying metrics):
+
+   ```powershell
+   .\build\tests\Release\ValidateRenderTest.exe --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html
+   ```
+
+   *(Or run `cmake --build build --config Release --target test-report`.)*
+
 ### Linux / macOS
 
 ```bash
@@ -121,7 +134,7 @@ After modifying C++ files in `src/`, `include/`, `tests/`, or `CMakeLists.txt`, 
 | Modified Path | Visual Studio Target (`.vcxproj`) |
 | --- | --- |
 | `src/Main.cpp`, `src/AppContext.cpp`, `include/AppContext.h`, `src/*Renderer.cpp`, `include/*Renderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h` | `build\RealTimeShadows.vcxproj` |
-| `tests/ValidateRenderTest.cpp` | `build\tests\ValidateRenderTest.vcxproj` |
+| `tests/ValidateRenderTest.cpp`, `tests/ReportGenerator.cpp`, `tests/ReportGenerator.h` | `build\tests\ValidateRenderTest.vcxproj` |
 | Any other file in `src/` or `include/` (excluding `include/glm/`) | `build\RealTimeShadowsCommon.vcxproj` *(plus `build\RealTimeShadows.vcxproj` if a shared header changed)* |
 
 ### Windows (Visual Studio 2022)
@@ -151,6 +164,7 @@ Fix all warnings introduced in modified code and any relevant high-signal findin
 2. If C++ or CUDA files (`src/`, `include/`, `tests/`, or `CMakeLists.txt`) changed, confirm `format-check` passes.
 3. If C++ files (`src/`, `include/`, `tests/`, or `CMakeLists.txt`) changed, confirm `clang-tidy` was run on the impacted C++ target(s)/file(s) and any newly introduced warnings were fixed.
 4. Confirm `ValidateRenderTest` prints both `PASS: Valid non-blank shadow render confirmed.` and `PASS: Performance within budget (...)` for every executed test.
-5. If shaders, lighting, or rendering logic changed, visually inspect the updated PNG(s) in `build/test_outputs/`.
-6. If `nvcc` (NVIDIA CUDA Toolkit) is not installed on the current machine, explicitly report that the 3 CUDA EDT tests (`ShadowMapping_EDTSM`, `SoftShadowMapping_EDTSSM`, `SoftShadowMapping_SSEDTSSM`) were skipped instead of claiming all tests passed.
-7. Do not add new automated tests unless the user explicitly asks for them.
+5. If shaders, lighting, or rendering logic changed, visually inspect the updated PNG(s) and error heatmaps (`diff_*.png`) in `build/test_outputs/`.
+6. Confirm `build/test_outputs/report.html` was updated with the latest test results (scene, performance, visual quality, and reference error metrics).
+7. If `nvcc` (NVIDIA CUDA Toolkit) is not installed on the current machine, explicitly report that OptiX ray tracing was disabled (no `RayTracing_HardShadow` reference comparison).
+8. Do not add new automated tests unless the user explicitly asks for them.

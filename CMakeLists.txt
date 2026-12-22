@@ -9,6 +9,7 @@ project(RealTimeShadows LANGUAGES CXX)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(RTS_ENABLE_CLANG_TIDY "Enable clang-tidy static analysis during C++ builds" OFF)
+option(RTS_ENABLE_OPTIX "Enable NVIDIA OptiX ray-traced hard shadow reference" ON)
 
 function(rts_configure_static_analysis target_name)
     if(NOT RTS_ENABLE_CLANG_TIDY)
@@ -96,10 +97,11 @@ target_link_libraries(RealTimeShadowsCommon PUBLIC
     tinyobjloader::tinyobjloader
 )
 
-# Unified RealTimeShadows application (Shadow Volumes + Hard Shadow Mapping + Soft Shadow Mapping)
+# Unified RealTimeShadows application (Ray Tracing + Shadow Volumes + Hard Shadow Mapping + Soft Shadow Mapping)
 add_executable(RealTimeShadows
     src/Main.cpp
     src/AppContext.cpp
+    src/RayTracingRenderer.cpp
     src/ShadowVolumesRenderer.cpp
     src/HardShadowRenderer.cpp
     src/SoftShadowRenderer.cpp
@@ -113,6 +115,94 @@ set_target_properties(RealTimeShadows PROPERTIES
 )
 rts_configure_static_analysis(RealTimeShadows)
 target_link_libraries(RealTimeShadows PRIVATE RealTimeShadowsCommon)
+
+# Optional NVIDIA OptiX ray-traced hard shadow reference
+set(RTS_HAS_OPTIX FALSE)
+if(RTS_ENABLE_OPTIX)
+    find_package(CUDAToolkit QUIET)
+    if(CUDAToolkit_FOUND)
+        set(RTS_OPTIX_SEARCH_HINTS
+            "${OPTIX_INCLUDE_DIR}"
+            "$ENV{OptiX_INSTALL_DIR}/include"
+            "$ENV{OPTIX_PATH}/include"
+        )
+        if(WIN32)
+            file(GLOB RTS_OPTIX_SDK_DIRS "C:/ProgramData/NVIDIA Corporation/OptiX SDK */include")
+            list(APPEND RTS_OPTIX_SEARCH_HINTS ${RTS_OPTIX_SDK_DIRS})
+        endif()
+
+        find_path(RTS_OPTIX_INCLUDE_DIR
+            NAMES optix.h
+            HINTS ${RTS_OPTIX_SEARCH_HINTS}
+        )
+
+        if(NOT RTS_OPTIX_INCLUDE_DIR)
+            include(FetchContent)
+            message(STATUS "OptiX headers not found locally; fetching NVIDIA/optix-dev v9.1.0...")
+            FetchContent_Declare(
+                optix_dev
+                GIT_REPOSITORY https://github.com/NVIDIA/optix-dev.git
+                GIT_TAG v9.1.0
+                GIT_SHALLOW TRUE
+            )
+            FetchContent_MakeAvailable(optix_dev)
+            set(RTS_OPTIX_INCLUDE_DIR "${optix_dev_SOURCE_DIR}/include" CACHE PATH "Path to OptiX headers" FORCE)
+        endif()
+
+        if(EXISTS "${RTS_OPTIX_INCLUDE_DIR}/optix.h")
+            set(RTS_HAS_OPTIX TRUE)
+            set(RTS_OPTIX_IR_DIR "${CMAKE_BINARY_DIR}/optixir")
+            set(RTS_OPTIX_IR_FILE "${RTS_OPTIX_IR_DIR}/HardShadow.optixir")
+            set(RTS_OPTIX_CACHE_DIR "${CMAKE_BINARY_DIR}/optix_cache")
+            file(MAKE_DIRECTORY "${RTS_OPTIX_IR_DIR}")
+
+            set(RTS_NVCC_ARGS
+                --optix-ir
+                --machine=64
+                --use_fast_math
+                -std=c++17
+                -I "${RTS_OPTIX_INCLUDE_DIR}"
+                -I "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            )
+            if(MSVC)
+                list(APPEND RTS_NVCC_ARGS -ccbin "${CMAKE_CXX_COMPILER}")
+            endif()
+
+            add_custom_command(
+                OUTPUT "${RTS_OPTIX_IR_FILE}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${RTS_OPTIX_IR_DIR}"
+                COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}"
+                    ${RTS_NVCC_ARGS}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/RayTracing/HardShadow.cu"
+                    -o "${RTS_OPTIX_IR_FILE}"
+                DEPENDS
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/RayTracing/HardShadow.cu"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/RayTracingParams.h"
+                COMMENT "Compiling OptiX IR shader Shaders/RayTracing/HardShadow.cu"
+                VERBATIM
+            )
+
+            add_custom_target(RealTimeShadowsOptiXIR DEPENDS "${RTS_OPTIX_IR_FILE}")
+            add_dependencies(RealTimeShadows RealTimeShadowsOptiXIR)
+
+            target_include_directories(RealTimeShadows SYSTEM PRIVATE
+                "${RTS_OPTIX_INCLUDE_DIR}"
+                ${CUDAToolkit_INCLUDE_DIRS}
+            )
+            target_link_libraries(RealTimeShadows PRIVATE CUDA::cudart)
+            target_compile_definitions(RealTimeShadows PRIVATE
+                RTS_ENABLE_OPTIX=1
+                RTS_OPTIX_IR_DIR="${RTS_OPTIX_IR_DIR}"
+                RTS_OPTIX_CACHE_DIR="${RTS_OPTIX_CACHE_DIR}"
+            )
+            message(STATUS "OptiX ray tracing enabled (headers: ${RTS_OPTIX_INCLUDE_DIR}, nvcc: ${CUDAToolkit_NVCC_EXECUTABLE})")
+        else()
+            message(WARNING "RTS_ENABLE_OPTIX is ON, but optix.h could not be located. OptiX ray tracing disabled.")
+        endif()
+    else()
+        message(STATUS "CUDA Toolkit not found. OptiX ray tracing reference disabled.")
+    endif()
+endif()
 
 # Code formatting targets (clang-format)
 find_program(RTS_CLANG_FORMAT_EXE
@@ -129,6 +219,7 @@ if(RTS_CLANG_FORMAT_EXE)
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/RayTracing/*.cu"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.h"
     )
@@ -150,8 +241,9 @@ else()
     message(STATUS "clang-format not found. Targets 'format' and 'format-check' will not be generated.")
 endif()
 
-# Runtime rendering smoke tests
-set(RTS_TEST_SCENE "Configs/Door.txt" CACHE STRING "Scene config used by runtime rendering smoke tests")
+# Runtime rendering tests
+set(RTS_TEST_SCENE "" CACHE STRING "Optional single scene config override for runtime rendering tests")
+set(RTS_TEST_SCENES "Configs/Door.txt;Configs/YeahRight.txt" CACHE STRING "Semicolon-separated list of scene configs used by CTest render tests")
 include(CTest)
 if(BUILD_TESTING)
     add_subdirectory(tests)

@@ -6,9 +6,17 @@
 #include <GL/glew.h>
 #include <glm/glm.hpp>
 
-enum class ShadowCategory : std::uint8_t { ShadowVolumes, HardShadowMapping, SoftShadowMapping };
+enum class ShadowCategory : std::uint8_t {
+    ShadowVolumes,
+    HardShadowMapping,
+    FilteredHardShadow,
+    SoftShadowMapping,
+    RayTracing
+};
 
 enum class TechniqueId : std::uint8_t {
+    // Ray Tracing (OptiX Reference)
+    RayTracing,
     // Shadow Volumes
     ShadowVolumes,
     // Hard Shadow Mapping
