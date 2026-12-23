@@ -11,46 +11,52 @@ description: >-
 
 # Verify Shadow Regression
 
-**Do NOT run the entire 29-test suite on every change.** Use CTest `-R <regex>` or `-L <label>` filters to execute only the tests affected by the files modified in the branch (e.g., editing a PCSS shader only requires running `SoftShadowMapping_PCSS`). Reserve the full suite for broad changes to shared plumbing (`GLResources.*`, `ShadowParams.h`, `Shaders/Common/`, `Mesh.*`, `SceneLoader.*`, `src/Main.cpp`, `src/AppContext.cpp`, `CMakeLists.txt`, or `tests/`).
+**Every time a technique is updated, run ALL tests for that technique (all 14 scenes in `Configs/` × all 3 resolutions `1280x720`, `1920x1080`, `3840x2160` = 42 tests per technique) and update `build/test_outputs/report.html`.** Do **NOT** run the entire 1,260-test suite for single-technique changes — filter by exact technique label `-L "^<Technique>$"` or regex `-R "<TestSuffix>$"`. Reserve the full 1,260-test suite for broad changes to shared plumbing (`GLResources.*`, `ShadowParams.h`, `Shaders/Common/`, `Mesh.*`, `SceneLoader.*`, `src/Main.cpp`, `src/AppContext.cpp`, `CMakeLists.txt`, or `tests/`).
 
 ## Visual & Performance Evaluation
 
-Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width 1920 --height 1080 --offscreen --output <png>` (configurable via `-DRTS_TEST_WIDTH` / `-DRTS_TEST_HEIGHT`) and validates:
+By default, CTest auto-discovers all **14 scenes** in `Configs/*.txt` and expands every technique across **3 resolutions** (`1280x720` HD, `1920x1080` Full HD, `3840x2160` 4K) — **1,260 tests** total with OptiX (`1,218` without OptiX). Override via `-DRTS_TEST_SCENES="Configs/Door.txt;Configs/YeahRight.txt"`, `-DRTS_TEST_SCENE=Configs/Door.txt`, `-DRTS_TEST_RESOLUTIONS="1280x720;1920x1080;3840x2160"`, or `-DRTS_TEST_RESOLUTION=1920x1080`.
+
+Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width <W> --height <H> --offscreen --output build/test_outputs/<scene>/<WxH>/<png>` and validates:
 
 1. **Visual quality (current evaluations):**
-   - All tests validate image decoding, exact target dimensions (`1920x1080x3` by default), non-blank contrast (`stddev >= 5.0`), dynamic range (`max - min >= 30.0`), mean intensity (`5.0 < mean < 250.0`), and dark/lit pixel distribution (`>= 0.5%` each).
-   - When built with CUDA/OptiX (`RTS_HAS_OPTIX`), `<Scene>_RayTracing_HardShadow` runs first per scene (`Door` and `YeahRight` by default) as the `RayTracingReference_<Scene>` fixture using inline OptiX RT-core traversal (`optixTraverse`), saving `build/test_outputs/<scene>/ray_tracing_hard.png`. Only **binary** hard shadow techniques (`ShadowVolumes_HardShadow`, `TraditionalSM`, `ConservativeSMSR`, `NonConservativeSMSR`) are compared against it (enforcing **PSNR** and **SSIM**, recording **RMSE** and **DiffPixel% (>5/255)**, and generating 4× error heatmaps `diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are evaluated independently without reference comparison.
-2. **Performance (permissive budgets):** GPU-synchronized per-frame timing (`glFinish()` after warmup frame 0) reported via `PERF: frames=<N> medianFrameMs=<m> avgFrameMs=<a> minFrameMs=<mn> maxFrameMs=<mx> fps=<f>` and recorded in `build/test_outputs/performance_metrics.csv` (24-column schema including category, scene, luma stats, reference metrics, relative image/diff paths, and timestamp). `ValidateRenderTest` fails if `medianFrameMs` exceeds the technique's permissive budget (`maxFrameMs * RTS_PERF_BUDGET_SCALE`). Pass `-DRTS_PERF_BUDGET_SCALE=0` only when explicitly benchmarking without failing on slow hardware.
-3. **HTML evaluation report:** Every `ValidateRenderTest` invocation atomically updates `build/test_outputs/report.html` (self-contained offline dashboard with per-scene tabs, KPI cards, Pareto & bar SVG charts, 3 categorized sortable tables, error heatmaps, and an interactive split-slider/side-by-side comparison modal). You can also regenerate it on demand via `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html` or the `test-report` CMake target.
+   - All tests validate image decoding, exact target dimensions (`<W>x<H>x3`), non-blank contrast (`stddev >= 5.0`), dynamic range (`max - min >= 30.0`), mean intensity (`5.0 < mean < 250.0`), and dark/lit pixel distribution (`>= 0.5%` each).
+   - When built with CUDA/OptiX (`RTS_HAS_OPTIX`), `<Scene>_<WxH>_RayTracing_HardShadow` runs first per `(scene, resolution)` pair as the `RayTracingReference_<Scene>_<WxH>` fixture using inline OptiX RT-core traversal (`optixTraverse`), saving `build/test_outputs/<scene>/<WxH>/ray_tracing_hard.png`. Only **binary** hard shadow techniques (`ShadowVolumes_HardShadow`, `TraditionalSM`, `ConservativeSMSR`, `NonConservativeSMSR`) are compared against it (enforcing **PSNR** and **SSIM** with per-scene `ShadowVolumes` floors for open/non-manifold scenes, recording **RMSE** and **DiffPixel% (>5/255)**, and generating 4× error heatmaps `diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are evaluated independently without reference comparison.
+2. **Performance (permissive resolution-aware budgets):** GPU-synchronized per-frame timing (`glFinish()` after warmup frame 0) reported via `PERF: frames=<N> medianFrameMs=<m> avgFrameMs=<a> minFrameMs=<mn> maxFrameMs=<mx> fps=<f>` and recorded in `build/test_outputs/performance_metrics.csv` (24-column schema including category, scene, width, height, luma stats, reference metrics, relative image/diff paths, and timestamp). `ValidateRenderTest` fails if `medianFrameMs` exceeds the technique's permissive budget (`maxFrameMs * RTS_PERF_BUDGET_SCALE`: HD/Full HD `500`/`750`/`10000` ms, 4K `1000`/`1500`/`40000` ms for hard/soft/accurate-soft). Pass `-DRTS_PERF_BUDGET_SCALE=0` only when explicitly benchmarking without failing on slow hardware. Always run GPU render tests serially (default `-j1`) so contention does not skew timings.
+3. **HTML evaluation report:** Every `ValidateRenderTest` invocation atomically updates `build/test_outputs/report.html` (self-contained offline dashboard with resolution tabs `1280×720 (HD)` / `1920×1080 (Full HD)` / `3840×2160 (4K)`, all-scene tabs, global category/status/search filters that dynamically filter KPI cards, the **Quality vs Performance** Pareto chart, **Shadow Frame Time** bar chart with Auto/Linear/Log scale toggle including Soft Shadows, **PSNR & Error Rate** chart, **Resolution Scaling** comparison chart, 3 categorized sortable tables, error heatmaps, and an interactive split-slider/side-by-side comparison modal). You can also regenerate it on demand via `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html` or the `test-report` CMake target.
 
 ## Change-to-Test Mapping
 
 | Modified Path | Recommended CTest Filter |
 | --- | --- |
-| `Shaders/HardShadow/Shadow.*` | `-R ShadowMapping_TraditionalSM` |
-| `Shaders/HardShadow/Filter/*`, `src/Filter.cpp`, `include/Filter.h` | `-L "VSM\|ESM\|MSM\|ScreenSpaceSoftShadow\|EDTSM"` or `-R "VSM\|ESM\|EVSM\|MSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|EDTSM"` |
-| `Shaders/HardShadow/ShadowMap/Moments.*` | `-R "ShadowMapping_(VSM\|EVSM\|MSM)"` |
-| `Shaders/HardShadow/ShadowMap/Exponential.*` | `-R "ShadowMapping_ESM"` |
-| `Shaders/HardShadow/ShadowMap/ExponentialMoments.*` | `-R "ShadowMapping_EVSM"` |
-| `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
-| `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-R "ShadowMapping_(ConservativeSMSR\|NonConservativeSMSR\|RPCFPlusSMSR\|EDTSM)"` |
-| `Shaders/HardShadow/RBSM/FilteredRBSM.*` | `-R "ShadowMapping_(RSMSS\|RPCFPlusRSMSS)"` |
-| `Shaders/RayTracing/*`, `src/RayTracingRenderer.cpp`, `include/RayTracingRenderer.h`, `include/RayTracingParams.h` | `-L HardShadow` |
-| `src/HardShadowRenderer.cpp`, `include/HardShadowRenderer.h` | `-L ShadowMapping` |
-| `src/ShadowVolumesRenderer.cpp`, `include/ShadowVolumesRenderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/*` | `-R ShadowVolumes_HardShadow` |
-| `Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.*` (PCSS/SAVSM/VSSM/ESSM/MSSM) | `-R "SoftShadowMapping_(PCSS\|SAVSM\|VSSM\|ESSM\|MSSM)"` (or just `-R SoftShadowMapping_PCSS` if only PCSS logic changed) |
-| `Shaders/SoftShadow/SoftShadow/RBSSM.*` | `-R SoftShadowMapping_RBSSM` |
-| `Shaders/SoftShadow/SoftShadow/AccurateSoftShadow.*` | `-R "SoftShadowMapping_(MonteCarlo\|AdaptiveSampling)"` |
-| `Shaders/SoftShadow/SoftShadow/RevectorizationBasedAccurateSoftShadow.*`, `Shaders/SoftShadow/QuadTree/RevectorizationBasedReprojection.*`, `Shaders/SoftShadow/HardShadow/Discontinuity.*` | `-R SoftShadowMapping_RBAdaptiveSampling` |
-| `Shaders/SoftShadow/QuadTree/Reprojection.*`, `Shaders/SoftShadow/QuadTree/Evaluation.*` | `-R "SoftShadowMapping_(AdaptiveSampling\|RBAdaptiveSampling)"` |
-| `Shaders/SoftShadow/Moments/*`, `Shaders/SoftShadow/Exponential.*` | `-R "SoftShadowMapping_(SAVSM\|VSSM\|ESSM\|MSSM\|RBSSM\|SSRBSSM)"` |
-| `Shaders/SoftShadow/HardShadow/*` | `-R "SoftShadowMapping_(EDTSSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|SSEDTSSM\|RBAdaptiveSampling)"` |
-| `Shaders/SoftShadow/ScreenSpace/*` | `-L ScreenSpaceSoftShadow` (or single test, e.g. `-R SoftShadowMapping_SSEDTSSM`) |
-| `src/Pba2DCompute.cpp`, `include/Pba2DCompute.h` | `-R "EDTSM\|EDTSSM\|SSEDTSSM"` |
-| `src/SoftShadowRenderer.cpp`, `include/SoftShadowRenderer.h`, `include/QuadTreeLightSource.h`, `src/QuadTreeLightSource.cpp` | `-L SoftShadowMapping` |
+| `Shaders/HardShadow/Shadow.*` | `-L "^TraditionalSM$"` |
+| `Shaders/HardShadow/Filter/*`, `src/Filter.cpp`, `include/Filter.h` | `-L "^(VSM\|ESM\|EVSM\|MSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|EDTSM)$"` |
+| `Shaders/HardShadow/ShadowMap/Moments.*` | `-L "^(VSM\|EVSM\|MSM)$"` |
+| `Shaders/HardShadow/ShadowMap/Exponential.*` | `-L "^ESM$"` |
+| `Shaders/HardShadow/ShadowMap/ExponentialMoments.*` | `-L "^EVSM$"` |
+| `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | `-L "^(ConservativeSMSR\|RPCFPlusSMSR\|EDTSM)$"` |
+| `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-L "^(ConservativeSMSR\|NonConservativeSMSR\|RPCFPlusSMSR\|EDTSM)$"` |
+| `Shaders/HardShadow/RBSM/FilteredRBSM.*` | `-L "^(RSMSS\|RPCFPlusRSMSS)$"` |
+| `Shaders/RayTracing/*`, `src/RayTracingRenderer.cpp`, `include/RayTracingRenderer.h`, `include/RayTracingParams.h` | `-L "^HardShadow$"` |
+| `src/HardShadowRenderer.cpp`, `include/HardShadowRenderer.h` | `-L "^ShadowMapping$"` |
+| `src/ShadowVolumesRenderer.cpp`, `include/ShadowVolumesRenderer.h`, `src/ShadowVolume.cpp`, `include/ShadowVolume.h`, `Shaders/ShadowVolumes/*` | `-L "^ShadowVolumes$"` |
+| `Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.*` (PCSS/SAVSM/VSSM/ESSM/MSSM) | `-L "^(PCSS\|SAVSM\|VSSM\|ESSM\|MSSM)$"` (or e.g. `-L "^PCSS$"` if only PCSS logic changed) |
+| `Shaders/SoftShadow/SoftShadow/RBSSM.*` | `-L "^RBSSM$"` |
+| `Shaders/SoftShadow/SoftShadow/AccurateSoftShadow.*` | `-L "^(MonteCarlo\|AdaptiveSampling)$"` |
+| `Shaders/SoftShadow/SoftShadow/RevectorizationBasedAccurateSoftShadow.*`, `Shaders/SoftShadow/QuadTree/RevectorizationBasedReprojection.*`, `Shaders/SoftShadow/HardShadow/Discontinuity.*` | `-L "^RBAdaptiveSampling$"` |
+| `Shaders/SoftShadow/QuadTree/Reprojection.*`, `Shaders/SoftShadow/QuadTree/Evaluation.*` | `-L "^(AdaptiveSampling\|RBAdaptiveSampling)$"` |
+| `Shaders/SoftShadow/Moments/*`, `Shaders/SoftShadow/Exponential.*` | `-L "^(SAVSM\|VSSM\|ESSM\|MSSM\|RBSSM\|SSRBSSM)$"` |
+| `Shaders/SoftShadow/HardShadow/*` | `-L "^(EDTSSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|SSEDTSSM\|RBAdaptiveSampling)$"` |
+| `Shaders/SoftShadow/ScreenSpace/*` | `-L "^ScreenSpaceSoftShadow$"` (or single technique, e.g. `-L "^SSEDTSSM$"`) |
+| `src/Pba2DCompute.cpp`, `include/Pba2DCompute.h` | `-L "^(EDTSM\|EDTSSM\|SSEDTSSM)$"` |
+| `src/SoftShadowRenderer.cpp`, `include/SoftShadowRenderer.h`, `include/QuadTreeLightSource.h`, `src/QuadTreeLightSource.cpp` | `-L "^SoftShadowMapping$"` |
 | `Shaders/Common/*`, `src/GLResources.cpp`, `include/GLResources.h`, `include/ShadowParams.h`, `src/Mesh.cpp`, `include/Mesh.h`, `src/SceneLoader.cpp`, `include/SceneLoader.h`, `src/Main.cpp`, `src/AppContext.cpp`, `include/AppContext.h`, `src/AppUtils.cpp`, `include/AppUtils.h`, `Configs/*`, `OBJ/*`, `tests/*`, `CMakeLists.txt` | Full suite (all built tests) |
 
-Available CTest labels: `Door`, `YeahRight`, `RayTracing`, `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `HardShadow`, `FilteredHardShadow`, `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM`, `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow`.
+Available CTest labels:
+- **Scenes**: `Armadillo`, `Cylinders`, `Door`, `Dragon`, `Fence`, `QuadBot`, `Raptor`, `SanDiego`, `Sphere`, `Sponza`, `Teapot`, `TreeWithLeaves`, `TreeWithoutLeaves`, `YeahRight`.
+- **Resolutions**: `HD` (`1280x720`), `FullHD` (`1920x1080`), `4K` (`3840x2160`).
+- **Techniques (exact label)**: `RayTracing`, `TraditionalSM`, `ConservativeSMSR`, `NonConservativeSMSR`, `ShadowVolumes`, `BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`, `PCSS`, `SAVSM`, `VSSM`, `ESSM`, `MSSM`, `RBSSM`, `EDTSSM`, `SSPCSS`, `SSABSS`, `SSSM`, `SSRBSSM`, `SSEDTSSM`, `MonteCarlo`, `AdaptiveSampling`, `RBAdaptiveSampling`.
+- **Groups**: `RayTracing`, `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `HardShadow`, `FilteredHardShadow`, `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM`, `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow`.
 
 ## Build & Test Procedure
 
@@ -72,19 +78,20 @@ Available CTest labels: `Door`, `YeahRight`, `RayTracing`, `ShadowMapping`, `Sha
 
    *(When modifying shared headers in `include/`, perform a clean rebuild with `/t:Rebuild` or `--clean-first` so stale `.obj` files cannot cause ABI mismatches.)*
 
-3. Run **only the impacted tests** using `-R` or `-L`:
+3. Run **all tests for the impacted technique(s)** across all 14 scenes × 3 resolutions using exact `-L` labels (or `-R` regex):
 
    ```powershell
    $ctest = "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe"
-   & $ctest --test-dir build -C Release -R SoftShadowMapping_PCSS --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -L "^PCSS$" --output-on-failure --verbose
    ```
 
    Other examples:
 
    ```powershell
-   & $ctest --test-dir build -C Release -R "SMSR|RSMSS|RPCF" --output-on-failure --verbose
-   & $ctest --test-dir build -C Release -L ScreenSpaceSoftShadow --output-on-failure --verbose
-   & $ctest --test-dir build -C Release -R "EDTSM|EDTSSM|SSEDTSSM" --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -L "^(ConservativeSMSR|NonConservativeSMSR|RSMSS|RPCFPlusSMSR|RPCFPlusRSMSS)$" --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -L "^ScreenSpaceSoftShadow$" --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -L "^(EDTSM|EDTSSM|SSEDTSSM)$" --output-on-failure --verbose
+   & $ctest --test-dir build -C Release -L "^4K$" --output-on-failure
    ```
 
    *(Run without `-R`/`-L` only for broad shared changes.)*
@@ -104,7 +111,7 @@ Available CTest labels: `Door`, `YeahRight`, `RayTracing`, `ShadowMapping`, `Sha
 ```bash
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-ctest --test-dir build -R SoftShadowMapping_PCSS --output-on-failure --verbose
+ctest --test-dir build -L "^PCSS$" --output-on-failure --verbose
 ```
 
 *(On headless Linux environments without a display server, prefix `ctest` with `xvfb-run -a`.)*

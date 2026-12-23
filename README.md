@@ -209,21 +209,23 @@ The executable is written to `build/RealTimeShadows`.
 
 ## Running Tests
 
-The repository includes **60 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`, or 58 without CUDA/OptiX) covering 30 techniques across **two default scenes** (`Configs/Door.txt` and `Configs/YeahRight.txt`). Each test runs offscreen at 1920×1080 and writes images to `build/test_outputs/<scene>/`. When OptiX is enabled, `<Scene>_RayTracing_HardShadow` runs first per scene as a fixture and the binary hard shadow techniques (`ShadowVolumes_HardShadow`, `TraditionalSM`, `ConservativeSMSR`, `NonConservativeSMSR`) report and validate objective PSNR, SSIM, RMSE, and diff-pixel metrics against `ray_tracing_hard.png`, emitting 4× amplified error heatmaps (`diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are not compared against ray tracing. Every test run updates an interactive multi-scene HTML dashboard at `build/test_outputs/report.html` (regenerable via `cmake --build build --config Release --target test-report` or `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html`). Override scenes via `-DRTS_TEST_SCENES="Configs/Door.txt;Configs/YeahRight.txt"` or single-scene `-DRTS_TEST_SCENE=Configs/Door.txt`. Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
+The repository includes **1,260 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`, or 1,218 without CUDA/OptiX) covering 30 techniques across **all 14 scenes** in `Configs/` and **3 resolutions** (`1280x720` HD, `1920x1080` Full HD, `3840x2160` 4K). Each test runs offscreen and writes images to `build/test_outputs/<scene>/<WxH>/`. When OptiX is enabled, `<Scene>_<WxH>_RayTracing_HardShadow` runs first per `(scene, resolution)` pair as a fixture and the binary hard shadow techniques (`ShadowVolumes_HardShadow`, `TraditionalSM`, `ConservativeSMSR`, `NonConservativeSMSR`) report and validate objective PSNR, SSIM, RMSE, and diff-pixel metrics against `ray_tracing_hard.png`, emitting 4× amplified error heatmaps (`diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are not compared against ray tracing. Every test run updates an interactive offline HTML dashboard at `build/test_outputs/report.html` with resolution tabs, all-scene tabs, dynamic category/status/search filtering across KPI cards, **Quality vs Performance** Pareto chart, **Shadow Frame Time** bar chart (with Auto/Linear/Log scale toggle including Soft Shadows), **PSNR & Error Rate** chart, **Resolution Scaling** comparison chart, sortable tables, and an interactive split-slider/side-by-side modal (regenerable via `cmake --build build --config Release --target test-report` or `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html`). Override scenes via `-DRTS_TEST_SCENES="Configs/Door.txt;Configs/YeahRight.txt"` or `-DRTS_TEST_SCENE=Configs/Door.txt`, and resolutions via `-DRTS_TEST_RESOLUTIONS="1280x720;1920x1080;3840x2160"` or `-DRTS_TEST_RESOLUTION=1920x1080`. Whenever a technique is modified, run all tests for that technique across all scenes and resolutions using its exact CTest label (`-L "^<Technique>$"`). Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
 
 ```powershell
 # Windows (PowerShell)
+ctest --test-dir build -C Release -L "^PCSS$" --output-on-failure --verbose
+ctest --test-dir build -C Release -L "^FullHD$" --output-on-failure
 ctest --test-dir build -C Release --output-on-failure
-ctest --test-dir build -C Release -R SoftShadowMapping_PCSS --output-on-failure --verbose
 ```
 
 ```bash
 # Linux / macOS
+ctest --test-dir build -L "^PCSS$" --output-on-failure --verbose
+ctest --test-dir build -L "^ScreenSpaceSoftShadow$" --output-on-failure
 ctest --test-dir build --output-on-failure
-ctest --test-dir build -L ScreenSpaceSoftShadow --output-on-failure
 ```
 
-Use `-DRTS_TEST_SCENE=<config>` to override the scene, or `-DBUILD_TESTING=OFF` to disable tests.
+Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the suite, or `-DBUILD_TESTING=OFF` to disable tests.
 
 ## Controls
 

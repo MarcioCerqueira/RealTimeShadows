@@ -1,7 +1,6 @@
 #include "ReportGenerator.h"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -127,6 +126,22 @@ std::string sceneShortLabel(std::string_view sceneConfig) {
     return stem.empty() ? std::string(sceneConfig) : stem;
 }
 
+std::string formatResolutionLabel(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return "Unknown";
+    }
+    if (width == 1280 && height == 720) {
+        return "1280&times;720 (HD)";
+    }
+    if (width == 1920 && height == 1080) {
+        return "1920&times;1080 (Full HD)";
+    }
+    if (width == 3840 && height == 2160) {
+        return "3840&times;2160 (4K)";
+    }
+    return std::format("{}&times;{}", width, height);
+}
+
 bool isHardCategory(const ReportRow &row) noexcept {
     return row.category == "HardShadow";
 }
@@ -148,6 +163,16 @@ std::string_view displayTechniqueName(const ReportRow &row) noexcept {
         return "Shadow Volumes";
     }
     return row.technique;
+}
+
+std::string_view categoryKey(const ReportRow &row) noexcept {
+    if (isHardCategory(row)) {
+        return "hard";
+    }
+    if (isFilteredHardCategory(row)) {
+        return "filtered";
+    }
+    return "soft";
 }
 
 std::string_view categoryLabel(const ReportRow &row) noexcept {
@@ -201,6 +226,16 @@ std::string_view pointColor(const ReportRow &row) noexcept {
     if (row.technique == "EDTSM") {
         return "#f472b6";
     }
+    if (row.category == "SoftShadow") {
+        if (row.technique == "MonteCarlo" || row.technique == "AdaptiveSampling" ||
+            row.technique == "RBAdaptiveSampling") {
+            return "#fb7185";
+        }
+        if (row.technique.starts_with("SS")) {
+            return "#2dd4bf";
+        }
+        return "#a78bfa";
+    }
     return "#38bdf8";
 }
 
@@ -220,492 +255,11 @@ std::vector<std::string_view> splitCsvLine(std::string_view line) {
     return cols;
 }
 
-std::string formatOptDouble(const std::optional<double> &val, int precision, std::string_view suffix = {}) {
-    if (!val) {
-        return "—";
-    }
-    return std::format("{:.{}f}{}", *val, precision, suffix);
-}
-
 std::string formatJsonOptDouble(const std::optional<double> &val, int precision) {
     if (!val) {
         return "null";
     }
     return std::format("{:.{}f}", *val, precision);
-}
-
-std::string buildParetoSvg(std::span<const ReportRow *const> hardRefRows, double rtMedianMs) {
-    if (hardRefRows.empty()) {
-        return "<div class=\"empty-chart\">No binary hard shadow reference comparison metrics available.</div>";
-    }
-
-    constexpr double kW = 540.0;
-    constexpr double kH = 310.0;
-    constexpr double kPadL = 56.0;
-    constexpr double kPadR = 24.0;
-    constexpr double kPadT = 22.0;
-    constexpr double kPadB = 46.0;
-    const double plotW = kW - kPadL - kPadR;
-    const double plotH = kH - kPadT - kPadB;
-
-    double maxMs = rtMedianMs > 0.0 ? rtMedianMs : 1.0;
-    double minPsnr = 1e9;
-    double maxPsnr = -1e9;
-    for (const ReportRow *r : hardRefRows) {
-        maxMs = std::max(maxMs, r->medianFrameMs);
-        minPsnr = std::min(minPsnr, *r->psnrDb);
-        maxPsnr = std::max(maxPsnr, *r->psnrDb);
-    }
-
-    const double xMax = std::max(1.0, maxMs * 1.15);
-    const double yMin = std::floor(std::max(0.0, minPsnr - 2.0));
-    const double yMax = std::ceil(std::max(yMin + 5.0, maxPsnr + 2.5));
-
-    auto mapX = [&](double ms) { return kPadL + (ms / xMax) * plotW; };
-    auto mapY = [&](double psnr) { return kPadT + plotH - ((psnr - yMin) / (yMax - yMin)) * plotH; };
-
-    std::string svg;
-    svg.reserve(4'096uz);
-    svg.append(std::format(
-        "<svg viewBox=\"0 0 {:.0f} {:.0f}\" class=\"chart-svg\" role=\"img\" aria-label=\"Frame time vs PSNR Pareto "
-        "chart\">\n",
-        kW, kH));
-
-    for (int i = 0; i <= 4; ++i) {
-        const double frac = static_cast<double>(i) / 4.0;
-        const double yVal = yMin + frac * (yMax - yMin);
-        const double y = mapY(yVal);
-        svg.append(std::format(
-            "<line x1=\"{:.1f}\" y1=\"{:.1f}\" x2=\"{:.1f}\" y2=\"{:.1f}\" stroke=\"#2a3346\" stroke-width=\"1\"/>\n",
-            kPadL, y, kW - kPadR, y));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#94a3b8\" font-size=\"11\" "
-                               "text-anchor=\"end\">{:.0f}</text>\n",
-                               kPadL - 8.0, y + 4.0, yVal));
-
-        const double xVal = frac * xMax;
-        const double x = mapX(xVal);
-        svg.append(std::format(
-            "<line x1=\"{:.1f}\" y1=\"{:.1f}\" x2=\"{:.1f}\" y2=\"{:.1f}\" stroke=\"#2a3346\" stroke-width=\"1\"/>\n",
-            x, kPadT, x, kPadT + plotH));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#94a3b8\" font-size=\"11\" "
-                               "text-anchor=\"middle\">{:.1f}</text>\n",
-                               x, kPadT + plotH + 18.0, xVal));
-    }
-
-    svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#cbd5e1\" font-size=\"11\" "
-                           "text-anchor=\"middle\">Median Frame Time (ms) &larr; faster</text>\n",
-                           kPadL + plotW * 0.5, kH - 8.0));
-    svg.append(std::format("<text x=\"16\" y=\"{:.1f}\" fill=\"#cbd5e1\" font-size=\"11\" text-anchor=\"middle\" "
-                           "transform=\"rotate(-90 16 {:.1f})\">PSNR (dB) &uarr; closer to RT</text>\n",
-                           kPadT + plotH * 0.5, kPadT + plotH * 0.5));
-
-    if (rtMedianMs > 0.0) {
-        const double rtx = mapX(rtMedianMs);
-        svg.append(std::format("<line x1=\"{:.1f}\" y1=\"{:.1f}\" x2=\"{:.1f}\" y2=\"{:.1f}\" stroke=\"#f59e0b\" "
-                               "stroke-width=\"1.5\" stroke-dasharray=\"5,4\"/>\n",
-                               rtx, kPadT, rtx, kPadT + plotH));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#fbbf24\" font-size=\"10\" "
-                               "text-anchor=\"{}\">RT {:.3f} ms</text>\n",
-                               rtx + (rtx > kW * 0.72 ? -5.0 : 5.0), kPadT + 12.0, rtx > kW * 0.72 ? "end" : "start",
-                               rtMedianMs));
-    }
-
-    for (size_t idx = 0uz; idx < hardRefRows.size(); ++idx) {
-        const ReportRow *r = hardRefRows[idx];
-        const double cx = mapX(r->medianFrameMs);
-        const double cy = mapY(*r->psnrDb);
-        const bool labelLeft = cx > kPadL + plotW * 0.72;
-        const double labelX = labelLeft ? cx - 9.0 : cx + 9.0;
-        const double labelY = (idx % 2uz == 0uz) ? cy - 5.0 : cy + 12.0;
-
-        svg.append(std::format("<g class=\"chart-pt\" data-test=\"{}\">\n", htmlEscape(r->testName)));
-        svg.append(std::format("<title>{}: {:.3f} ms | PSNR {:.2f} dB | SSIM {:.5f} | Err {:.3f}%</title>\n",
-                               htmlEscape(displayTechniqueName(*r)), r->medianFrameMs, *r->psnrDb,
-                               r->ssim.value_or(0.0), r->diffPixelPct.value_or(0.0)));
-        svg.append(std::format("<circle cx=\"{:.1f}\" cy=\"{:.1f}\" r=\"6\" fill=\"{}\" stroke=\"#0f172a\" "
-                               "stroke-width=\"1.5\"/>\n",
-                               cx, cy, pointColor(*r)));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#e2e8f0\" font-size=\"10\" "
-                               "text-anchor=\"{}\">{}</text>\n",
-                               labelX, std::clamp(labelY, kPadT + 10.0, kPadT + plotH - 4.0),
-                               labelLeft ? "end" : "start", htmlEscape(displayTechniqueName(*r))));
-        svg.append("</g>\n");
-    }
-
-    svg.append("</svg>\n");
-    return svg;
-}
-
-std::string buildFrameTimeBarSvg(std::span<const ReportRow *const> barRows, double rtMedianMs) {
-    if (barRows.empty()) {
-        return "<div class=\"empty-chart\">No hard/filtered shadow rows available.</div>";
-    }
-
-    std::vector<const ReportRow *> sorted(barRows.begin(), barRows.end());
-    std::ranges::sort(sorted,
-                      [](const ReportRow *a, const ReportRow *b) { return a->medianFrameMs < b->medianFrameMs; });
-
-    double maxMs = 0.0;
-    for (const ReportRow *r : sorted) {
-        maxMs = std::max(maxMs, r->medianFrameMs);
-    }
-    maxMs = std::max(maxMs, 0.5);
-
-    constexpr double kW = 540.0;
-    constexpr double kRowH = 22.0;
-    constexpr double kPadT = 12.0;
-    constexpr double kPadB = 18.0;
-    constexpr double kLabelW = 148.0;
-    constexpr double kValueW = 112.0;
-    const double barMaxW = kW - kLabelW - kValueW - 12.0;
-    const double kH = kPadT + kPadB + static_cast<double>(sorted.size()) * kRowH;
-
-    std::string svg;
-    svg.reserve(4'096uz);
-    svg.append(std::format(
-        "<svg viewBox=\"0 0 {:.0f} {:.0f}\" class=\"chart-svg\" role=\"img\" aria-label=\"Frame time bar chart\">\n",
-        kW, kH));
-
-    for (size_t i = 0uz; i < sorted.size(); ++i) {
-        const ReportRow *r = sorted[i];
-        const double y = kPadT + static_cast<double>(i) * kRowH;
-        const double bw = std::max(2.0, (r->medianFrameMs / maxMs) * barMaxW);
-        std::string label;
-        if (rtMedianMs > 0.0 && r->medianFrameMs > 0.0 && !isRayTracingRow(*r)) {
-            label = std::format("{:.3f} ms ({:.2f}x)", r->medianFrameMs, rtMedianMs / r->medianFrameMs);
-        } else {
-            label = std::format("{:.3f} ms", r->medianFrameMs);
-        }
-
-        svg.append(std::format("<g><title>{} ({}): {:.3f} ms ({:.1f} FPS)</title>",
-                               htmlEscape(displayTechniqueName(*r)), categoryLabel(*r), r->medianFrameMs, r->fps));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#cbd5e1\" font-size=\"10.5\" "
-                               "text-anchor=\"end\">{}</text>",
-                               kLabelW - 8.0, y + 14.0, htmlEscape(displayTechniqueName(*r))));
-        svg.append(std::format("<rect x=\"{:.1f}\" y=\"{:.1f}\" width=\"{:.1f}\" height=\"13\" rx=\"3\" "
-                               "fill=\"{}\" opacity=\"0.9\"/>",
-                               kLabelW, y + 4.0, bw, pointColor(*r)));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#e2e8f0\" font-size=\"10\">{}</text></g>\n",
-                               kLabelW + bw + 6.0, y + 14.0, label));
-    }
-
-    svg.append("</svg>\n");
-    return svg;
-}
-
-std::string buildQualityErrorSvg(std::span<const ReportRow *const> hardRefRows) {
-    if (hardRefRows.empty()) {
-        return "<div class=\"empty-chart\">No binary hard shadow reference comparison metrics available.</div>";
-    }
-
-    std::vector<const ReportRow *> sorted(hardRefRows.begin(), hardRefRows.end());
-    std::ranges::sort(sorted, [](const ReportRow *a, const ReportRow *b) { return *a->psnrDb > *b->psnrDb; });
-
-    double maxPsnr = 1.0;
-    double maxErr = 0.5;
-    for (const ReportRow *r : sorted) {
-        maxPsnr = std::max(maxPsnr, *r->psnrDb);
-        maxErr = std::max(maxErr, r->diffPixelPct.value_or(0.0));
-    }
-
-    constexpr double kW = 1100.0;
-    constexpr double kRowH = 24.0;
-    constexpr double kPadT = 26.0;
-    constexpr double kPadB = 14.0;
-    constexpr double kLabelW = 165.0;
-    constexpr double kGap = 40.0;
-    const double halfBarArea = (kW - kLabelW - kGap - 180.0) * 0.5;
-    const double psnrX = kLabelW;
-    const double errX = kLabelW + halfBarArea + 80.0 + kGap;
-    const double kH = kPadT + kPadB + static_cast<double>(sorted.size()) * kRowH;
-
-    std::string svg;
-    svg.reserve(4'096uz);
-    svg.append(std::format("<svg viewBox=\"0 0 {:.0f} {:.0f}\" class=\"chart-svg\" role=\"img\" aria-label=\"PSNR and "
-                           "error rate chart\">\n",
-                           kW, kH));
-    svg.append(std::format("<text x=\"{:.1f}\" y=\"16\" fill=\"#94a3b8\" font-size=\"11\" font-weight=\"600\">PSNR "
-                           "(dB) &mdash; higher is better</text>\n",
-                           psnrX));
-    svg.append(std::format("<text x=\"{:.1f}\" y=\"16\" fill=\"#94a3b8\" font-size=\"11\" font-weight=\"600\">Error "
-                           "Rate (pixels with max RGB diff &gt; 5) &mdash; lower is better</text>\n",
-                           errX));
-
-    for (size_t i = 0uz; i < sorted.size(); ++i) {
-        const ReportRow *r = sorted[i];
-        const double y = kPadT + static_cast<double>(i) * kRowH;
-        const double psnr = *r->psnrDb;
-        const double err = r->diffPixelPct.value_or(0.0);
-        const double psnrW = std::max(2.0, (psnr / maxPsnr) * halfBarArea);
-        const double errW = std::max(2.0, (err / maxErr) * halfBarArea);
-
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#cbd5e1\" font-size=\"10.5\" "
-                               "text-anchor=\"end\">{}</text>",
-                               kLabelW - 10.0, y + 14.0, htmlEscape(displayTechniqueName(*r))));
-        svg.append(std::format("<rect x=\"{:.1f}\" y=\"{:.1f}\" width=\"{:.1f}\" height=\"13\" rx=\"3\" "
-                               "fill=\"{}\" opacity=\"0.9\"/>",
-                               psnrX, y + 4.0, psnrW, pointColor(*r)));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#e2e8f0\" font-size=\"10\">{:.2f} dB</text>",
-                               psnrX + psnrW + 6.0, y + 14.0, psnr));
-        svg.append(std::format("<rect x=\"{:.1f}\" y=\"{:.1f}\" width=\"{:.1f}\" height=\"13\" rx=\"3\" "
-                               "fill=\"#fb7185\" opacity=\"0.85\"/>",
-                               errX, y + 4.0, errW));
-        svg.append(std::format("<text x=\"{:.1f}\" y=\"{:.1f}\" fill=\"#fecdd3\" font-size=\"10\">{:.3f}%</text>\n",
-                               errX + errW + 6.0, y + 14.0, err));
-    }
-
-    svg.append("</svg>\n");
-    return svg;
-}
-
-void appendScenePanel(std::string &html, const std::string &sceneConfig, std::span<const ReportRow *const> sceneRows,
-                      bool isActive) {
-    const std::string shortName = sceneShortLabel(sceneConfig);
-    std::vector<const ReportRow *> hardRows;
-    std::vector<const ReportRow *> hardRefRows;
-    std::vector<const ReportRow *> filteredRows;
-    std::vector<const ReportRow *> nonSoftRows;
-    std::vector<const ReportRow *> softRows;
-
-    int passCount = 0;
-    int failCount = 0;
-    const ReportRow *rtRow = nullptr;
-    const ReportRow *fastestBinary = nullptr;
-    const ReportRow *bestBinary = nullptr;
-
-    for (const ReportRow *row : sceneRows) {
-        if (row->status == "PASS") {
-            passCount++;
-        } else {
-            failCount++;
-        }
-        if (isHardCategory(*row)) {
-            hardRows.push_back(row);
-            nonSoftRows.push_back(row);
-            if (isRayTracingRow(*row)) {
-                rtRow = row;
-            } else if (fastestBinary == nullptr || row->medianFrameMs < fastestBinary->medianFrameMs) {
-                fastestBinary = row;
-            }
-            if (row->psnrDb.has_value()) {
-                hardRefRows.push_back(row);
-                if (bestBinary == nullptr || *row->psnrDb > *bestBinary->psnrDb) {
-                    bestBinary = row;
-                }
-            }
-        } else if (isFilteredHardCategory(*row)) {
-            filteredRows.push_back(row);
-            nonSoftRows.push_back(row);
-        } else {
-            softRows.push_back(row);
-        }
-    }
-
-    const double rtMedianMs = (rtRow != nullptr) ? rtRow->medianFrameMs : 0.0;
-
-    std::ranges::sort(hardRows, [](const ReportRow *a, const ReportRow *b) {
-        if (isRayTracingRow(*a) != isRayTracingRow(*b)) {
-            return isRayTracingRow(*a);
-        }
-        if (a->psnrDb.has_value() != b->psnrDb.has_value()) {
-            return a->psnrDb.has_value();
-        }
-        if (a->psnrDb && b->psnrDb && *a->psnrDb != *b->psnrDb) {
-            return *a->psnrDb > *b->psnrDb;
-        }
-        return a->medianFrameMs < b->medianFrameMs;
-    });
-
-    std::ranges::sort(filteredRows,
-                      [](const ReportRow *a, const ReportRow *b) { return a->medianFrameMs < b->medianFrameMs; });
-    std::ranges::sort(softRows,
-                      [](const ReportRow *a, const ReportRow *b) { return a->medianFrameMs < b->medianFrameMs; });
-
-    html.append(std::format("<div class=\"scene-panel{}\" data-scene=\"{}\">\n", isActive ? "" : " hidden",
-                            htmlEscape(shortName)));
-
-    // KPI Cards
-    html.append("<section class=\"kpi-grid\">\n");
-    html.append(std::format("<div class=\"kpi\"><div class=\"kpi-label\">Pass Rate ({})</div>"
-                            "<div class=\"kpi-value\" style=\"color:{}\">{} / {}</div>"
-                            "<div class=\"kpi-sub\">{} binary &middot; {} filtered hard &middot; {} soft</div></div>\n",
-                            htmlEscape(shortName), failCount == 0 ? "#4ade80" : "#f87171", passCount, sceneRows.size(),
-                            hardRows.size(), filteredRows.size(), softRows.size()));
-
-    if (rtRow != nullptr) {
-        html.append(std::format("<div class=\"kpi\"><div class=\"kpi-label\">Inline OptiX RT Reference</div>"
-                                "<div class=\"kpi-value\" style=\"color:#fcd34d\">{:.3f} ms</div>"
-                                "<div class=\"kpi-sub\">{:.1f} FPS &middot; {}</div></div>\n",
-                                rtRow->medianFrameMs, rtRow->fps, htmlEscape(rtRow->outputImage)));
-    } else {
-        html.append(
-            "<div class=\"kpi\"><div class=\"kpi-label\">Inline OptiX RT Reference</div>"
-            "<div class=\"kpi-value\">N/A</div><div class=\"kpi-sub\">No RayTracing run recorded</div></div>\n");
-    }
-
-    if (fastestBinary != nullptr) {
-        const std::string speedupStr = (rtMedianMs > 0.0 && fastestBinary->medianFrameMs > 0.0)
-                                           ? std::format("{:.2f}x vs RT", rtMedianMs / fastestBinary->medianFrameMs)
-                                           : "—";
-        html.append(std::format("<div class=\"kpi\"><div class=\"kpi-label\">Fastest Binary Hard Shadow</div>"
-                                "<div class=\"kpi-value\" style=\"color:#34d399\">{}</div>"
-                                "<div class=\"kpi-sub\">{:.3f} ms &middot; {:.1f} FPS &middot; {}</div></div>\n",
-                                htmlEscape(displayTechniqueName(*fastestBinary)), fastestBinary->medianFrameMs,
-                                fastestBinary->fps, speedupStr));
-    }
-
-    if (bestBinary != nullptr) {
-        html.append(
-            std::format("<div class=\"kpi\"><div class=\"kpi-label\">Closest Binary to OptiX RT</div>"
-                        "<div class=\"kpi-value\" style=\"color:#38bdf8\">{}</div>"
-                        "<div class=\"kpi-sub\">PSNR {:.2f} dB &middot; SSIM {:.5f} &middot; Err {:.3f}%</div></div>\n",
-                        htmlEscape(displayTechniqueName(*bestBinary)), *bestBinary->psnrDb,
-                        bestBinary->ssim.value_or(0.0), bestBinary->diffPixelPct.value_or(0.0)));
-    }
-    html.append("</section>\n");
-
-    // Charts
-    html.append("<section class=\"charts-grid\">\n");
-    html.append("<div class=\"card\"><h2>Quality vs Performance Pareto (Binary Hard Shadows)</h2>\n");
-    html.append(buildParetoSvg(hardRefRows, rtMedianMs));
-    html.append("</div>\n");
-    html.append("<div class=\"card\"><h2>Hard &amp; Filtered Hard Shadow Frame Time (ms)</h2>\n");
-    html.append(buildFrameTimeBarSvg(nonSoftRows, rtMedianMs));
-    html.append("</div>\n</section>\n");
-
-    html.append("<section class=\"card\"><h2>Visual Quality (PSNR) &amp; Error Rate &mdash; Binary Hard Shadows vs "
-                "OptiX RT</h2>\n");
-    html.append(buildQualityErrorSvg(hardRefRows));
-    html.append("</section>\n");
-
-    // Table 1: Binary Hard Shadows
-    html.append("<section class=\"card\" data-section=\"hard\"><h2>Hard Shadows (Binary &mdash; Compared to OptiX RT "
-                "Reference)</h2>\n");
-    html.append("<div class=\"table-wrap\"><table><thead><tr>"
-                "<th data-type=\"str\">Technique</th>"
-                "<th data-type=\"str\">Status</th>"
-                "<th data-type=\"num\" class=\"num\">Median (ms)</th>"
-                "<th data-type=\"num\" class=\"num\">Speedup vs RT</th>"
-                "<th data-type=\"num\" class=\"num\">Avg (Min&ndash;Max) ms</th>"
-                "<th data-type=\"num\" class=\"num\">FPS</th>"
-                "<th data-type=\"num\" class=\"num\">PSNR (dB)</th>"
-                "<th data-type=\"num\" class=\"num\">SSIM</th>"
-                "<th data-type=\"num\" class=\"num\">RMSE</th>"
-                "<th data-type=\"num\" class=\"num\">Error &gt;5 (%)</th>"
-                "<th>Render</th>"
-                "<th>4&times; Error Map</th>"
-                "</tr></thead><tbody>\n");
-
-    for (const ReportRow *r : hardRows) {
-        const double speedup = (rtMedianMs > 0.0 && r->medianFrameMs > 0.0) ? (rtMedianMs / r->medianFrameMs) : 0.0;
-        const std::string speedupText = (rtMedianMs > 0.0 && !isRayTracingRow(*r) && speedup > 0.0)
-                                            ? std::format("{:.2f}x", speedup)
-                                            : (isRayTracingRow(*r) ? "ref" : "—");
-        const std::string diffCell =
-            r->diffImage.empty()
-                ? "<span style=\"color:#64748b\">&mdash;</span>"
-                : std::format("<img class=\"thumb\" loading=\"lazy\" src=\"{}\" alt=\"{} error heatmap\">",
-                              htmlEscape(r->diffImage), htmlEscape(displayTechniqueName(*r)));
-
-        html.append(std::format(
-            "<tr data-test=\"{}\" data-cat=\"hard\" data-status=\"{}\" data-search=\"{} {}\">"
-            "<td><strong>{}</strong><span class=\"badge {}\">{}</span></td>"
-            "<td class=\"{}\">{}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.3f}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.3f} ({:.3f}&ndash;{:.3f})</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.1f}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{}</td>"
-            "<td><img class=\"thumb\" loading=\"lazy\" src=\"{}\" alt=\"{}\"></td>"
-            "<td>{}</td></tr>\n",
-            htmlEscape(r->testName), htmlEscape(r->status), htmlEscape(displayTechniqueName(*r)), htmlEscape(shortName),
-            htmlEscape(displayTechniqueName(*r)), categoryBadgeClass(*r), categoryLabel(*r),
-            r->status == "PASS" ? "status-pass" : "status-fail", htmlEscape(r->status), r->medianFrameMs,
-            r->medianFrameMs, isRayTracingRow(*r) ? 1.0 : speedup, speedupText, r->avgFrameMs, r->avgFrameMs,
-            r->minFrameMs, r->maxFrameMs, r->fps, r->fps, r->psnrDb.value_or(-1.0), formatOptDouble(r->psnrDb, 2),
-            r->ssim.value_or(-1.0), formatOptDouble(r->ssim, 5), r->rmse.value_or(999.0), formatOptDouble(r->rmse, 3),
-            r->diffPixelPct.value_or(999.0), formatOptDouble(r->diffPixelPct, 3, "%"), htmlEscape(r->outputImage),
-            htmlEscape(displayTechniqueName(*r)), diffCell));
-    }
-    html.append("</tbody></table></div></section>\n");
-
-    // Table 2: Filtered Hard Shadows
-    html.append("<section class=\"card\" data-section=\"filtered\"><h2>Filtered Hard Shadows (Non-Binary &mdash; Not "
-                "Compared to Ray Tracing)</h2>\n");
-    html.append("<div class=\"table-wrap\"><table><thead><tr>"
-                "<th data-type=\"str\">Technique</th>"
-                "<th data-type=\"str\">Status</th>"
-                "<th data-type=\"num\" class=\"num\">Median (ms)</th>"
-                "<th data-type=\"num\" class=\"num\">Speedup vs RT</th>"
-                "<th data-type=\"num\" class=\"num\">Avg (Min&ndash;Max) ms</th>"
-                "<th data-type=\"num\" class=\"num\">FPS</th>"
-                "<th data-type=\"num\" class=\"num\">Budget (ms)</th>"
-                "<th data-type=\"num\" class=\"num\">Mean Luma</th>"
-                "<th data-type=\"num\" class=\"num\">Stddev Luma</th>"
-                "<th>Render</th>"
-                "</tr></thead><tbody>\n");
-
-    for (const ReportRow *r : filteredRows) {
-        const double speedup = (rtMedianMs > 0.0 && r->medianFrameMs > 0.0) ? (rtMedianMs / r->medianFrameMs) : 0.0;
-        const std::string speedupText = speedup > 0.0 ? std::format("{:.2f}x", speedup) : "—";
-        html.append(std::format("<tr data-test=\"{}\" data-cat=\"filtered\" data-status=\"{}\" data-search=\"{} {}\">"
-                                "<td><strong>{}</strong><span class=\"badge {}\">{}</span></td>"
-                                "<td class=\"{}\">{}</td>"
-                                "<td class=\"num\" data-sort=\"{:.6f}\">{:.3f}</td>"
-                                "<td class=\"num\" data-sort=\"{:.6f}\">{}</td>"
-                                "<td class=\"num\" data-sort=\"{:.6f}\">{:.3f} ({:.3f}&ndash;{:.3f})</td>"
-                                "<td class=\"num\" data-sort=\"{:.6f}\">{:.1f}</td>"
-                                "<td class=\"num\" data-sort=\"{}\">{}</td>"
-                                "<td class=\"num\" data-sort=\"{:.6f}\">{:.2f}</td>"
-                                "<td class=\"num\" data-sort=\"{:.6f}\">{:.2f}</td>"
-                                "<td><img class=\"thumb\" loading=\"lazy\" src=\"{}\" alt=\"{}\"></td></tr>\n",
-                                htmlEscape(r->testName), htmlEscape(r->status), htmlEscape(r->technique),
-                                htmlEscape(shortName), htmlEscape(r->technique), categoryBadgeClass(*r),
-                                categoryLabel(*r), r->status == "PASS" ? "status-pass" : "status-fail",
-                                htmlEscape(r->status), r->medianFrameMs, r->medianFrameMs, speedup, speedupText,
-                                r->avgFrameMs, r->avgFrameMs, r->minFrameMs, r->maxFrameMs, r->fps, r->fps,
-                                htmlEscape(r->budgetMs), htmlEscape(r->budgetMs), r->meanLuma, r->meanLuma,
-                                r->stddevLuma, r->stddevLuma, htmlEscape(r->outputImage), htmlEscape(r->technique)));
-    }
-    html.append("</tbody></table></div></section>\n");
-
-    // Table 3: Soft Shadows
-    html.append("<section class=\"card\" data-section=\"soft\"><h2>Soft Shadows (Unchanged Baseline)</h2>\n");
-    html.append("<div class=\"table-wrap\"><table><thead><tr>"
-                "<th data-type=\"str\">Technique</th>"
-                "<th data-type=\"str\">Status</th>"
-                "<th data-type=\"num\" class=\"num\">Median (ms)</th>"
-                "<th data-type=\"num\" class=\"num\">Avg (Min&ndash;Max) ms</th>"
-                "<th data-type=\"num\" class=\"num\">FPS</th>"
-                "<th data-type=\"num\" class=\"num\">Budget (ms)</th>"
-                "<th data-type=\"num\" class=\"num\">Mean Luma</th>"
-                "<th data-type=\"num\" class=\"num\">Stddev Luma</th>"
-                "<th>Render</th>"
-                "</tr></thead><tbody>\n");
-
-    for (const ReportRow *r : softRows) {
-        html.append(std::format(
-            "<tr data-test=\"{}\" data-cat=\"soft\" data-status=\"{}\" data-search=\"{} {}\">"
-            "<td><strong>{}</strong><span class=\"badge badge-soft\">Soft Shadow</span></td>"
-            "<td class=\"{}\">{}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.3f}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.3f} ({:.3f}&ndash;{:.3f})</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.1f}</td>"
-            "<td class=\"num\" data-sort=\"{}\">{}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.2f}</td>"
-            "<td class=\"num\" data-sort=\"{:.6f}\">{:.2f}</td>"
-            "<td><img class=\"thumb\" loading=\"lazy\" src=\"{}\" alt=\"{}\"></td></tr>\n",
-            htmlEscape(r->testName), htmlEscape(r->status), htmlEscape(r->technique), htmlEscape(shortName),
-            htmlEscape(r->technique), r->status == "PASS" ? "status-pass" : "status-fail", htmlEscape(r->status),
-            r->medianFrameMs, r->medianFrameMs, r->avgFrameMs, r->avgFrameMs, r->minFrameMs, r->maxFrameMs, r->fps,
-            r->fps, htmlEscape(r->budgetMs), htmlEscape(r->budgetMs), r->meanLuma, r->meanLuma, r->stddevLuma,
-            r->stddevLuma, htmlEscape(r->outputImage), htmlEscape(r->technique)));
-    }
-    html.append("</tbody></table></div></section>\n");
-    html.append("</div>\n");
 }
 
 } // namespace
@@ -756,8 +310,8 @@ std::vector<ReportRow> parseMetricsCsv(std::string_view csvContent) {
 }
 
 std::string generateHtmlReport(std::span<const ReportRow> rows) {
-    std::map<std::string, std::vector<const ReportRow *>> byScene;
-    std::set<std::string> resolutions;
+    std::set<std::string> scenes;
+    std::map<std::pair<long long, std::string>, std::pair<int, int>> resolutionOrder;
     std::string latestTimestamp;
     int totalPass = 0;
     int totalFail = 0;
@@ -768,28 +322,30 @@ std::string generateHtmlReport(std::span<const ReportRow> rows) {
         } else {
             totalFail++;
         }
+        scenes.insert(sceneShortLabel(row.scene));
         if (row.width > 0 && row.height > 0) {
-            resolutions.insert(std::format("{}x{}", row.width, row.height));
+            const auto key = std::make_pair(static_cast<long long>(row.width) * static_cast<long long>(row.height),
+                                            std::format("{}x{}", row.width, row.height));
+            resolutionOrder.try_emplace(key, std::make_pair(row.width, row.height));
         }
         if (row.updatedAt > latestTimestamp) {
             latestTimestamp = row.updatedAt;
         }
-        byScene[row.scene].push_back(&row);
     }
 
     std::string resSummary;
-    for (const auto &res : resolutions) {
+    for (const auto &dims : resolutionOrder | std::views::values) {
         if (!resSummary.empty()) {
             resSummary.append(", ");
         }
-        resSummary.append(res);
+        resSummary.append(formatResolutionLabel(dims.first, dims.second));
     }
     if (resSummary.empty()) {
         resSummary = "N/A";
     }
 
     std::string html;
-    html.reserve(131'072uz);
+    html.reserve(65'536uz + rows.size() * 512uz);
 
     html.append(R"HTML(<!DOCTYPE html>
 <html lang="en">
@@ -836,18 +392,24 @@ h1 { margin: 0; font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
   color: var(--text);
 }
 .chip-rt { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
-.scene-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-.scene-tab {
+.nav-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.nav-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-right: 4px; }
+.res-tabs, .scene-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.res-tab, .scene-tab {
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--muted);
   border-radius: 10px;
-  padding: 9px 18px;
-  font-size: 0.92rem;
+  padding: 7px 14px;
+  font-size: 0.86rem;
   font-weight: 600;
   cursor: pointer;
 }
+.res-tab:hover, .scene-tab:hover { color: #f8fafc; border-color: #475569; }
+.res-tab.active { background: #1e293b; color: #fff; border-color: #38bdf8; }
 .scene-tab.active { background: #1e293b; color: #fff; border-color: #f59e0b; }
+.scene-tab.has-fail { border-color: rgba(248, 113, 113, 0.65); color: #fca5a5; }
+.scene-tab.has-fail.active { border-color: #f87171; color: #fff; }
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -861,7 +423,7 @@ h1 { margin: 0; font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
   padding: 16px 18px;
 }
 .kpi-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-.kpi-value { font-size: 1.5rem; font-weight: 700; margin: 6px 0 4px; }
+.kpi-value { font-size: 1.42rem; font-weight: 700; margin: 6px 0 4px; overflow-wrap: anywhere; }
 .kpi-sub { font-size: 0.82rem; color: var(--muted); }
 .charts-grid {
   display: grid;
@@ -876,16 +438,30 @@ h1 { margin: 0; font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
   padding: 16px 18px;
   margin-bottom: 20px;
 }
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
 .card h2 { margin: 0 0 12px; font-size: 1.02rem; font-weight: 600; color: #f1f5f9; }
+.card-head h2 { margin: 0; }
 .chart-svg { width: 100%; height: auto; display: block; }
-.empty-chart { color: var(--muted); font-size: 0.9rem; padding: 24px 0; text-align: center; }
+.chart-pt, .chart-bar { cursor: pointer; }
+.chart-pt:hover circle, .chart-bar:hover rect { opacity: 1; filter: brightness(1.18); }
+.empty-chart { color: var(--muted); font-size: 0.9rem; padding: 28px 12px; text-align: center; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.8rem; color: var(--muted); margin-bottom: 8px; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .controls {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
+  margin: 16px 0 18px;
 }
 .pill-group { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill {
@@ -897,6 +473,7 @@ h1 { margin: 0; font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
   font-size: 0.84rem;
   cursor: pointer;
 }
+.pill-sm { padding: 4px 9px; font-size: 0.78rem; }
 .pill.active { background: #1e293b; color: #fff; border-color: #38bdf8; }
 .search {
   background: var(--surface);
@@ -925,6 +502,7 @@ th {
   top: 0;
 }
 th:hover { color: #fff; }
+th .sort-ind { margin-left: 4px; font-size: 0.72rem; color: #38bdf8; }
 tbody tr { cursor: pointer; transition: background 0.12s ease; }
 tbody tr:hover { background: rgba(56, 189, 248, 0.08); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -1032,31 +610,20 @@ tbody tr:hover { background: rgba(56, 189, 248, 0.08); }
     html.append("<header><div><h1>Real-Time Shadows &mdash; Evaluation Report</h1>\n");
     html.append(std::format("<div class=\"meta\">"
                             "<span class=\"chip\">Scenes: {}</span>"
-                            "<span class=\"chip\">Resolution: {}</span>"
+                            "<span class=\"chip\">Resolutions: {}</span>"
                             "<span class=\"chip chip-rt\">Reference: Inline OptiX RT Cores (Binary Only)</span>"
                             "<span class=\"chip\">Updated: {}</span>"
                             "</div></div>\n",
-                            byScene.size(), htmlEscape(resSummary),
-                            latestTimestamp.empty() ? "N/A" : htmlEscape(latestTimestamp)));
+                            scenes.size(), resSummary, latestTimestamp.empty() ? "N/A" : htmlEscape(latestTimestamp)));
     html.append(
         std::format("<div><span class=\"chip\">{} total tests &middot; <strong style=\"color:#4ade80\">{} PASS</strong>"
                     " &middot; <strong style=\"color:{}\">{} FAIL</strong></span></div></header>\n",
                     rows.size(), totalPass, totalFail > 0 ? "#f87171" : "#94a3b8", totalFail));
 
-    // Scene tabs
-    html.append("<nav class=\"scene-tabs\" id=\"sceneTabs\">\n");
-    bool firstTab = true;
-    for (const auto &[sceneConfig, sceneRows] : byScene) {
-        const std::string shortName = sceneShortLabel(sceneConfig);
-        html.append(std::format("<button class=\"scene-tab{}\" data-scene=\"{}\">{} ({} tests)</button>\n",
-                                firstTab ? " active" : "", htmlEscape(shortName), htmlEscape(shortName),
-                                sceneRows.size()));
-        firstTab = false;
-    }
-    html.append("</nav>\n");
-
-    // Global category/status/search controls
-    html.append(R"HTML(<section class="controls">
+    html.append(
+        R"HTML(<div class="nav-row"><span class="nav-label">Resolution</span><nav class="res-tabs" id="resTabs"></nav></div>
+<div class="nav-row"><span class="nav-label">Scene</span><nav class="scene-tabs" id="sceneTabs"></nav></div>
+<section class="controls">
   <div class="pill-group" id="catFilters">
     <button class="pill active" data-cat="all">All Categories</button>
     <button class="pill" data-cat="hard">Hard Shadows (Binary)</button>
@@ -1070,15 +637,37 @@ tbody tr:hover { background: rgba(56, 189, 248, 0.08); }
   </div>
   <input type="search" id="searchInput" class="search" placeholder="Filter by technique...">
 </section>
-)HTML");
-
-    bool firstPanel = true;
-    for (const auto &[sceneConfig, sceneRows] : byScene) {
-        appendScenePanel(html, sceneConfig, sceneRows, firstPanel);
-        firstPanel = false;
-    }
-
-    html.append(R"HTML(</div>
+<section class="kpi-grid" id="kpiGrid"></section>
+<section class="charts-grid">
+  <div class="card" id="paretoCard">
+    <h2 id="paretoTitle">Quality vs Performance</h2>
+    <div id="paretoBody"></div>
+  </div>
+  <div class="card" id="frameTimeCard">
+    <div class="card-head">
+      <h2 id="frameTimeTitle">Shadow Frame Time (ms)</h2>
+      <div class="pill-group" id="barScaleToggle">
+        <button class="pill pill-sm active" data-scale="auto">Auto</button>
+        <button class="pill pill-sm" data-scale="linear">Linear</button>
+        <button class="pill pill-sm" data-scale="log">Log</button>
+      </div>
+    </div>
+    <div id="frameTimeBody"></div>
+  </div>
+</section>
+<section class="card" id="qualityErrorCard">
+  <h2 id="qualityErrorTitle">Visual Quality (PSNR) &amp; Error Rate</h2>
+  <div id="qualityErrorBody"></div>
+</section>
+<section class="card" id="resScalingCard">
+  <div class="card-head">
+    <h2 id="resScalingTitle">Resolution Scaling Comparison (HD / Full HD / 4K)</h2>
+    <div class="legend" id="resScalingLegend"></div>
+  </div>
+  <div id="resScalingBody"></div>
+</section>
+<div id="tablesContainer"></div>
+</div>
 <div class="modal hidden" id="modal" role="dialog" aria-modal="true">
   <div class="modal-box">
     <div class="modal-head">
@@ -1104,85 +693,684 @@ const ROWS = [
 
     for (size_t i = 0uz; i < rows.size(); ++i) {
         const ReportRow &r = rows[i];
-        html.append(std::format(
-            "{{\"testName\":\"{}\",\"technique\":\"{}\",\"category\":\"{}\",\"scene\":\"{}\",\"status\":\"{}\","
-            "\"medianMs\":{:.3f},\"avgMs\":{:.3f},\"minMs\":{:.3f},\"maxMs\":{:.3f},\"fps\":{:.2f},"
-            "\"psnr\":{},\"ssim\":{},\"rmse\":{},\"diffPct\":{},\"refImg\":\"{}\",\"diffImg\":\"{}\","
-            "\"outImg\":\"{}\",\"meanLuma\":{:.2f},\"stddevLuma\":{:.2f}}}{}\n",
-            jsonEscape(r.testName), jsonEscape(displayTechniqueName(r)), jsonEscape(r.category),
-            jsonEscape(sceneShortLabel(r.scene)), jsonEscape(r.status), r.medianFrameMs, r.avgFrameMs, r.minFrameMs,
-            r.maxFrameMs, r.fps, formatJsonOptDouble(r.psnrDb, 2), formatJsonOptDouble(r.ssim, 5),
-            formatJsonOptDouble(r.rmse, 3), formatJsonOptDouble(r.diffPixelPct, 3), jsonEscape(r.referenceImage),
-            jsonEscape(r.diffImage), jsonEscape(r.outputImage), r.meanLuma, r.stddevLuma,
-            (i + 1uz < rows.size()) ? "," : ""));
+        const std::string resKey = std::format("{}x{}", r.width, r.height);
+        html.append(
+            std::format("{{\"testName\":\"{}\",\"technique\":\"{}\",\"rawTechnique\":\"{}\",\"category\":\"{}\","
+                        "\"catKey\":\"{}\",\"catLabel\":\"{}\",\"badgeClass\":\"{}\",\"color\":\"{}\","
+                        "\"isRt\":{},\"isSv\":{},\"scene\":\"{}\",\"width\":{},\"height\":{},\"res\":\"{}\","
+                        "\"frames\":{},\"medianMs\":{:.3f},\"avgMs\":{:.3f},\"minMs\":{:.3f},\"maxMs\":{:.3f},"
+                        "\"fps\":{:.2f},\"budgetMs\":\"{}\",\"meanLuma\":{:.2f},\"stddevLuma\":{:.2f},"
+                        "\"psnr\":{},\"ssim\":{},\"rmse\":{},\"diffPct\":{},\"refImg\":\"{}\",\"diffImg\":\"{}\","
+                        "\"outImg\":\"{}\",\"status\":\"{}\",\"updatedAt\":\"{}\"}}{}\n",
+                        jsonEscape(r.testName), jsonEscape(displayTechniqueName(r)), jsonEscape(r.technique),
+                        jsonEscape(r.category), categoryKey(r), jsonEscape(categoryLabel(r)), categoryBadgeClass(r),
+                        pointColor(r), isRayTracingRow(r) ? "true" : "false", isShadowVolumesRow(r) ? "true" : "false",
+                        jsonEscape(sceneShortLabel(r.scene)), r.width, r.height, jsonEscape(resKey), r.frames,
+                        r.medianFrameMs, r.avgFrameMs, r.minFrameMs, r.maxFrameMs, r.fps, jsonEscape(r.budgetMs),
+                        r.meanLuma, r.stddevLuma, formatJsonOptDouble(r.psnrDb, 2), formatJsonOptDouble(r.ssim, 5),
+                        formatJsonOptDouble(r.rmse, 3), formatJsonOptDouble(r.diffPixelPct, 3),
+                        jsonEscape(r.referenceImage), jsonEscape(r.diffImage), jsonEscape(r.outputImage),
+                        jsonEscape(r.status), jsonEscape(r.updatedAt), (i + 1uz < rows.size()) ? "," : ""));
     }
 
     html.append(R"HTML(];
 const byTest = Object.fromEntries(ROWS.map((r, i) => [r.testName, i]));
-let activeCat = 'all', activeStatus = 'all', modalIdx = -1, modalMode = 'split';
+const CAT_TITLES = {
+  all: 'All Categories',
+  hard: 'Binary Hard Shadows',
+  filtered: 'Filtered Hard Shadows',
+  soft: 'Soft Shadows'
+};
+const RES_COLORS = {
+  '1280x720': '#38bdf8',
+  '1920x1080': '#a78bfa',
+  '3840x2160': '#f59e0b'
+};
+const FALLBACK_RES_COLORS = ['#38bdf8', '#a78bfa', '#f59e0b', '#34d399', '#fb7185'];
 
-function applyFilters() {
-  const q = document.getElementById('searchInput').value.trim().toLowerCase();
-  document.querySelectorAll('[data-section]').forEach(sec => {
-    sec.classList.toggle('hidden', activeCat !== 'all' && sec.dataset.section !== activeCat);
-  });
-  document.querySelectorAll('tbody tr').forEach(tr => {
-    const okCat = activeCat === 'all' || tr.dataset.cat === activeCat;
-    const okStatus = activeStatus === 'all' || tr.dataset.status === activeStatus;
-    const okSearch = !q || tr.dataset.search.toLowerCase().includes(q);
-    tr.classList.toggle('hidden', !(okCat && okStatus && okSearch));
-  });
+function escHtml(val) {
+  return String(val ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
-document.querySelectorAll('.scene-tab').forEach(tab => tab.addEventListener('click', () => {
-  document.querySelectorAll('.scene-tab').forEach(t => t.classList.remove('active'));
-  tab.classList.add('active');
-  const scene = tab.dataset.scene;
-  document.querySelectorAll('.scene-panel').forEach(p => p.classList.toggle('hidden', p.dataset.scene !== scene));
-}));
-document.querySelectorAll('#catFilters .pill').forEach(btn => btn.addEventListener('click', () => {
-  document.querySelectorAll('#catFilters .pill').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  activeCat = btn.dataset.cat;
-  applyFilters();
-}));
-document.querySelectorAll('#statusFilters .pill').forEach(btn => btn.addEventListener('click', () => {
-  document.querySelectorAll('#statusFilters .pill').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  activeStatus = btn.dataset.status;
-  applyFilters();
-}));
-document.getElementById('searchInput').addEventListener('input', applyFilters);
+function friendlyRes(resKey) {
+  if (resKey === '1280x720') return '1280\u00d7720 (HD)';
+  if (resKey === '1920x1080') return '1920\u00d71080 (Full HD)';
+  if (resKey === '3840x2160') return '3840\u00d72160 (4K)';
+  return resKey.replace('x', '\u00d7');
+}
 
-document.querySelectorAll('table th').forEach(th => {
-  let asc = th.dataset.type === 'str';
-  th.addEventListener('click', () => {
-    const table = th.closest('table');
-    const tbody = table.querySelector('tbody');
-    const idx = Array.from(th.parentNode.children).indexOf(th);
-    const isNum = th.dataset.type === 'num';
-    const trs = Array.from(tbody.querySelectorAll('tr'));
-    trs.sort((a, b) => {
-      const ca = a.children[idx], cb = b.children[idx];
-      if (isNum) {
-        const va = parseFloat(ca.dataset.sort ?? ca.textContent) || 0;
-        const vb = parseFloat(cb.dataset.sort ?? cb.textContent) || 0;
-        return asc ? va - vb : vb - va;
-      }
-      return asc ? ca.textContent.localeCompare(cb.textContent) : cb.textContent.localeCompare(ca.textContent);
-    });
-    asc = !asc;
-    trs.forEach(tr => tbody.appendChild(tr));
+function shortRes(resKey) {
+  if (resKey === '1280x720') return 'HD';
+  if (resKey === '1920x1080') return 'Full HD';
+  if (resKey === '3840x2160') return '4K';
+  return resKey.replace('x', '\u00d7');
+}
+
+function fmtMs(ms) {
+  if (!Number.isFinite(ms)) return '\u2014';
+  if (ms >= 1000) return (ms / 1000).toFixed(2) + ' s';
+  if (ms >= 100) return ms.toFixed(1) + ' ms';
+  return ms.toFixed(3) + ' ms';
+}
+
+function fmtNum(val, digits) {
+  return (val === null || val === undefined || !Number.isFinite(val)) ? '\u2014' : val.toFixed(digits);
+}
+
+const resolutions = Array.from(new Map(
+  ROWS.filter(r => r.width > 0 && r.height > 0).map(r => [r.res, { res: r.res, area: r.width * r.height }])
+).values()).sort((a, b) => a.area - b.area || a.res.localeCompare(b.res)).map(x => x.res);
+
+const allScenes = Array.from(new Set(ROWS.map(r => r.scene))).sort((a, b) => a.localeCompare(b));
+
+let activeRes = resolutions.includes('1920x1080') ? '1920x1080' : (resolutions[0] || '');
+let activeScene = '';
+let activeCat = 'all';
+let activeStatus = 'all';
+let barScaleMode = 'auto';
+let visibleModalTests = [];
+let modalTestList = [];
+let modalPos = -1;
+let modalMode = 'split';
+const tableSorts = {
+  hard: { col: null, asc: true },
+  filtered: { col: null, asc: true },
+  soft: { col: null, asc: true }
+};
+
+function ensureValidScene() {
+  const scenesAtRes = allScenes.filter(s => ROWS.some(r => r.res === activeRes && r.scene === s));
+  if (!scenesAtRes.includes(activeScene)) {
+    activeScene = scenesAtRes[0] || allScenes[0] || '';
+  }
+}
+
+function renderResTabs() {
+  const container = document.getElementById('resTabs');
+  if (!resolutions.length) {
+    container.innerHTML = '<span class="chip">No data</span>';
+    return;
+  }
+  container.innerHTML = resolutions.map(res => {
+    const sub = ROWS.filter(r => r.res === res);
+    const fails = sub.filter(r => r.status !== 'PASS').length;
+    const cls = 'res-tab' + (res === activeRes ? ' active' : '') + (fails > 0 ? ' has-fail' : '');
+    const countText = fails > 0 ? (sub.length + ' \u00b7 ' + fails + ' fail') : (sub.length + ' tests');
+    return '<button class="' + cls + '" data-res="' + escHtml(res) + '">' + escHtml(friendlyRes(res)) + ' (' + escHtml(countText) + ')</button>';
+  }).join('');
+  container.querySelectorAll('.res-tab').forEach(btn => btn.addEventListener('click', () => {
+    activeRes = btn.dataset.res;
+    ensureValidScene();
+    renderAll();
+  }));
+}
+
+function renderSceneTabs() {
+  const container = document.getElementById('sceneTabs');
+  const scenesAtRes = allScenes.filter(s => ROWS.some(r => r.res === activeRes && r.scene === s));
+  if (!scenesAtRes.length) {
+    container.innerHTML = '<span class="chip">No scenes</span>';
+    return;
+  }
+  container.innerHTML = scenesAtRes.map(scene => {
+    const sub = ROWS.filter(r => r.res === activeRes && r.scene === scene);
+    const fails = sub.filter(r => r.status !== 'PASS').length;
+    const cls = 'scene-tab' + (scene === activeScene ? ' active' : '') + (fails > 0 ? ' has-fail' : '');
+    const countText = fails > 0 ? (sub.length + ' \u00b7 ' + fails + ' fail') : (sub.length + ' tests');
+    return '<button class="' + cls + '" data-scene="' + escHtml(scene) + '">' + escHtml(scene) + ' (' + escHtml(countText) + ')</button>';
+  }).join('');
+  container.querySelectorAll('.scene-tab').forEach(btn => btn.addEventListener('click', () => {
+    activeScene = btn.dataset.scene;
+    renderAll();
+  }));
+}
+
+function getFilteredRows() {
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  const sceneResRows = ROWS.filter(r => r.scene === activeScene && r.res === activeRes);
+  const rtRow = sceneResRows.find(r => r.isRt) || null;
+  const filteredRows = sceneResRows.filter(r => {
+    const okCat = activeCat === 'all' || r.catKey === activeCat;
+    const okStatus = activeStatus === 'all' || r.status === activeStatus;
+    const okSearch = !q
+      || r.technique.toLowerCase().includes(q)
+      || r.rawTechnique.toLowerCase().includes(q)
+      || r.catLabel.toLowerCase().includes(q)
+      || r.testName.toLowerCase().includes(q);
+    return okCat && okStatus && okSearch;
   });
-});
+  return { sceneResRows, rtRow, filteredRows, q };
+}
+
+function useLogScale(values) {
+  if (barScaleMode === 'log') return true;
+  if (barScaleMode === 'linear') return false;
+  const pos = values.filter(v => v > 0);
+  if (pos.length < 2) return false;
+  const minV = Math.min(...pos);
+  const maxV = Math.max(...pos);
+  return maxV / Math.max(minV, 1e-6) > 25;
+}
+
+function renderKpis(filteredRows, rtRow) {
+  const grid = document.getElementById('kpiGrid');
+  const passCount = filteredRows.filter(r => r.status === 'PASS').length;
+  const failCount = filteredRows.length - passCount;
+  const hardCount = filteredRows.filter(r => r.catKey === 'hard').length;
+  const fhsCount = filteredRows.filter(r => r.catKey === 'filtered').length;
+  const softCount = filteredRows.filter(r => r.catKey === 'soft').length;
+  const rtMs = rtRow ? rtRow.medianMs : 0;
+
+  let html = '<div class="kpi">'
+    + '<div class="kpi-label">Pass Rate (' + escHtml(activeScene) + ' &middot; ' + escHtml(shortRes(activeRes)) + ')</div>'
+    + '<div class="kpi-value" style="color:' + (failCount === 0 ? '#4ade80' : '#f87171') + '">' + passCount + ' / ' + filteredRows.length + '</div>'
+    + '<div class="kpi-sub">' + hardCount + ' binary &middot; ' + fhsCount + ' filtered hard &middot; ' + softCount + ' soft</div></div>';
+
+  if (rtRow) {
+    html += '<div class="kpi">'
+      + '<div class="kpi-label">Inline OptiX RT Reference (' + escHtml(shortRes(activeRes)) + ')</div>'
+      + '<div class="kpi-value" style="color:#fcd34d">' + escHtml(fmtMs(rtRow.medianMs)) + '</div>'
+      + '<div class="kpi-sub">' + rtRow.fps.toFixed(1) + ' FPS &middot; ' + escHtml(rtRow.outImg) + '</div></div>';
+  } else {
+    html += '<div class="kpi">'
+      + '<div class="kpi-label">Inline OptiX RT Reference</div>'
+      + '<div class="kpi-value">N/A</div>'
+      + '<div class="kpi-sub">No RayTracing run recorded</div></div>';
+  }
+
+  const speedCandidates = filteredRows.filter(r => !r.isRt);
+  const pool = speedCandidates.length ? speedCandidates : filteredRows;
+  const fastest = pool.length ? pool.reduce((best, r) => r.medianMs < best.medianMs ? r : best, pool[0]) : null;
+  const fastestLabel = activeCat === 'all' ? 'Fastest Technique'
+    : (activeCat === 'hard' ? 'Fastest Binary Hard Shadow'
+      : (activeCat === 'filtered' ? 'Fastest Filtered Hard Shadow' : 'Fastest Soft Shadow'));
+  if (fastest) {
+    const sp = (rtMs > 0 && fastest.medianMs > 0 && !fastest.isRt) ? (rtMs / fastest.medianMs).toFixed(2) + 'x vs RT' : '\u2014';
+    html += '<div class="kpi">'
+      + '<div class="kpi-label">' + fastestLabel + '</div>'
+      + '<div class="kpi-value" style="color:#34d399">' + escHtml(fastest.technique) + '</div>'
+      + '<div class="kpi-sub">' + escHtml(fmtMs(fastest.medianMs)) + ' &middot; ' + fastest.fps.toFixed(1) + ' FPS &middot; ' + sp + '</div></div>';
+  } else {
+    html += '<div class="kpi"><div class="kpi-label">' + fastestLabel + '</div>'
+      + '<div class="kpi-value">N/A</div><div class="kpi-sub">No matching techniques</div></div>';
+  }
+
+  const refRows = filteredRows.filter(r => r.psnr !== null);
+  if (refRows.length) {
+    const closest = refRows.reduce((best, r) => r.psnr > best.psnr ? r : best, refRows[0]);
+    html += '<div class="kpi">'
+      + '<div class="kpi-label">Closest Binary to OptiX RT</div>'
+      + '<div class="kpi-value" style="color:#38bdf8">' + escHtml(closest.technique) + '</div>'
+      + '<div class="kpi-sub">PSNR ' + fmtNum(closest.psnr, 2) + ' dB &middot; SSIM ' + fmtNum(closest.ssim, 5) + ' &middot; Err ' + fmtNum(closest.diffPct, 3) + '%</div></div>';
+  } else if (filteredRows.length) {
+    const times = filteredRows.map(r => r.medianMs).sort((a, b) => a - b);
+    const mid = times.length % 2 === 1 ? times[(times.length - 1) / 2] : (times[times.length / 2 - 1] + times[times.length / 2]) * 0.5;
+    const slowest = filteredRows.reduce((worst, r) => r.medianMs > worst.medianMs ? r : worst, filteredRows[0]);
+    html += '<div class="kpi">'
+      + '<div class="kpi-label">Frame Time Range (' + escHtml(CAT_TITLES[activeCat]) + ')</div>'
+      + '<div class="kpi-value" style="color:#a78bfa">' + escHtml(fmtMs(mid)) + ' median</div>'
+      + '<div class="kpi-sub">Slowest: ' + escHtml(slowest.technique) + ' (' + escHtml(fmtMs(slowest.medianMs)) + ' &middot; ' + slowest.fps.toFixed(1) + ' FPS)</div></div>';
+  } else {
+    html += '<div class="kpi"><div class="kpi-label">Frame Time Range</div>'
+      + '<div class="kpi-value">N/A</div><div class="kpi-sub">No matching techniques</div></div>';
+  }
+
+  grid.innerHTML = html;
+}
+
+function renderPareto(filteredRows, rtRow) {
+  const titleEl = document.getElementById('paretoTitle');
+  const bodyEl = document.getElementById('paretoBody');
+  const paretoRows = filteredRows.filter(r => r.psnr !== null);
+  titleEl.textContent = 'Quality vs Performance Pareto \u2014 ' + CAT_TITLES[activeCat] + ' (' + shortRes(activeRes) + ')';
+
+  if (!paretoRows.length) {
+    const msg = (activeCat === 'filtered' || activeCat === 'soft')
+      ? 'No OptiX RT PSNR metrics for ' + CAT_TITLES[activeCat] + ' (only binary hard shadows are compared against ray tracing).'
+      : 'No matching techniques with OptiX RT reference metrics for the current filters.';
+    bodyEl.innerHTML = '<div class="empty-chart">' + escHtml(msg) + '</div>';
+    return;
+  }
+
+  const rtMs = (rtRow && (activeCat === 'all' || activeCat === 'hard')) ? rtRow.medianMs : 0;
+  const W = 540, H = 310, padL = 56, padR = 24, padT = 22, padB = 46;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+
+  let maxMs = rtMs > 0 ? rtMs : 1.0;
+  let minPsnr = Infinity, maxPsnr = -Infinity;
+  paretoRows.forEach(r => {
+    maxMs = Math.max(maxMs, r.medianMs);
+    minPsnr = Math.min(minPsnr, r.psnr);
+    maxPsnr = Math.max(maxPsnr, r.psnr);
+  });
+
+  const xMax = Math.max(1.0, maxMs * 1.15);
+  const yMin = Math.floor(Math.max(0.0, minPsnr - 2.0));
+  const yMax = Math.ceil(Math.max(yMin + 5.0, maxPsnr + 2.5));
+  const mapX = ms => padL + (ms / xMax) * plotW;
+  const mapY = psnr => padT + plotH - ((psnr - yMin) / (yMax - yMin)) * plotH;
+
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="chart-svg" role="img" aria-label="Frame time vs PSNR Pareto chart">';
+  for (let i = 0; i <= 4; i++) {
+    const frac = i / 4.0;
+    const yVal = yMin + frac * (yMax - yMin);
+    const y = mapY(yVal);
+    svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="#2a3346" stroke-width="1"/>';
+    svg += '<text x="' + (padL - 8) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="11" text-anchor="end">' + Math.round(yVal) + '</text>';
+    const xVal = frac * xMax;
+    const x = mapX(xVal);
+    svg += '<line x1="' + x.toFixed(1) + '" y1="' + padT + '" x2="' + x.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="#2a3346" stroke-width="1"/>';
+    svg += '<text x="' + x.toFixed(1) + '" y="' + (padT + plotH + 18) + '" fill="#94a3b8" font-size="11" text-anchor="middle">' + xVal.toFixed(xMax >= 100 ? 0 : 1) + '</text>';
+  }
+
+  svg += '<text x="' + (padL + plotW * 0.5) + '" y="' + (H - 8) + '" fill="#cbd5e1" font-size="11" text-anchor="middle">Median Frame Time (ms) &larr; faster</text>';
+  svg += '<text x="16" y="' + (padT + plotH * 0.5) + '" fill="#cbd5e1" font-size="11" text-anchor="middle" transform="rotate(-90 16 ' + (padT + plotH * 0.5) + ')">PSNR (dB) &uarr; closer to RT</text>';
+
+  if (rtMs > 0) {
+    const rtx = mapX(rtMs);
+    const rightSide = rtx > W * 0.72;
+    svg += '<line x1="' + rtx.toFixed(1) + '" y1="' + padT + '" x2="' + rtx.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="5,4"/>';
+    svg += '<text x="' + (rtx + (rightSide ? -5 : 5)).toFixed(1) + '" y="' + (padT + 12) + '" fill="#fbbf24" font-size="10" text-anchor="' + (rightSide ? 'end' : 'start') + '">RT ' + escHtml(fmtMs(rtMs)) + '</text>';
+  }
+
+  paretoRows.forEach((r, idx) => {
+    const cx = mapX(r.medianMs);
+    const cy = mapY(r.psnr);
+    const labelLeft = cx > padL + plotW * 0.72;
+    const lx = labelLeft ? cx - 9 : cx + 9;
+    const ly = Math.min(padT + plotH - 4, Math.max(padT + 10, (idx % 2 === 0) ? cy - 5 : cy + 12));
+    svg += '<g class="chart-pt" data-test="' + escHtml(r.testName) + '">'
+      + '<title>' + escHtml(r.technique) + ': ' + fmtMs(r.medianMs) + ' | PSNR ' + fmtNum(r.psnr, 2) + ' dB | SSIM ' + fmtNum(r.ssim, 5) + ' | Err ' + fmtNum(r.diffPct, 3) + '%</title>'
+      + '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="6" fill="' + r.color + '" stroke="#0f172a" stroke-width="1.5"/>'
+      + '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" fill="#e2e8f0" font-size="10" text-anchor="' + (labelLeft ? 'end' : 'start') + '">' + escHtml(r.technique) + '</text>'
+      + '</g>';
+  });
+
+  svg += '</svg>';
+  bodyEl.innerHTML = svg;
+  bodyEl.querySelectorAll('.chart-pt').forEach(el => el.addEventListener('click', () => openModalByTest(el.dataset.test)));
+}
+)HTML");
+    html.append(R"HTML(
+function renderFrameTimeBars(filteredRows, rtRow) {
+  const titleEl = document.getElementById('frameTimeTitle');
+  const bodyEl = document.getElementById('frameTimeBody');
+
+  if (!filteredRows.length) {
+    titleEl.textContent = 'Shadow Frame Time (ms) \u2014 ' + CAT_TITLES[activeCat];
+    bodyEl.innerHTML = '<div class="empty-chart">No matching techniques for the current filters.</div>';
+    return;
+  }
+
+  const sorted = [...filteredRows].sort((a, b) => a.medianMs - b.medianMs);
+  const values = sorted.map(r => r.medianMs);
+  const isLog = useLogScale(values);
+  titleEl.textContent = 'Shadow Frame Time (ms) \u2014 ' + CAT_TITLES[activeCat] + (isLog ? ' (log scale)' : '');
+
+  const rtMs = rtRow ? rtRow.medianMs : 0;
+  const minPos = Math.max(0.05, Math.min(...values.filter(v => v > 0), 0.5) * 0.5);
+  const maxMs = Math.max(...values, 0.5);
+  const logMin = Math.log10(minPos);
+  const logMax = Math.log10(Math.max(maxMs, minPos * 10));
+
+  const W = 540, rowH = 22, padT = 10, padB = 14, labelW = 158, valueW = 122;
+  const barMaxW = W - labelW - valueW - 12;
+  const H = padT + padB + sorted.length * rowH;
+
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="chart-svg" role="img" aria-label="Shadow frame time bar chart">';
+  sorted.forEach((r, i) => {
+    const y = padT + i * rowH;
+    const norm = isLog
+      ? (Math.log10(Math.max(r.medianMs, minPos)) - logMin) / Math.max(logMax - logMin, 1e-6)
+      : r.medianMs / maxMs;
+    const bw = Math.max(2.5, Math.min(1, norm) * barMaxW);
+    const label = (rtMs > 0 && r.medianMs > 0 && !r.isRt)
+      ? (fmtMs(r.medianMs) + ' (' + (rtMs / r.medianMs).toFixed(2) + 'x)')
+      : fmtMs(r.medianMs);
+
+    svg += '<g class="chart-bar" data-test="' + escHtml(r.testName) + '">'
+      + '<title>' + escHtml(r.technique) + ' (' + escHtml(r.catLabel) + '): ' + fmtMs(r.medianMs) + ' (' + r.fps.toFixed(1) + ' FPS)</title>'
+      + '<text x="' + (labelW - 8) + '" y="' + (y + 14) + '" fill="#cbd5e1" font-size="10.5" text-anchor="end">' + escHtml(r.technique) + '</text>'
+      + '<rect x="' + labelW + '" y="' + (y + 4) + '" width="' + bw.toFixed(1) + '" height="13" rx="3" fill="' + r.color + '" opacity="0.9"/>'
+      + '<text x="' + (labelW + bw + 6).toFixed(1) + '" y="' + (y + 14) + '" fill="#e2e8f0" font-size="10">' + escHtml(label) + '</text>'
+      + '</g>';
+  });
+  svg += '</svg>';
+  bodyEl.innerHTML = svg;
+  bodyEl.querySelectorAll('.chart-bar').forEach(el => el.addEventListener('click', () => openModalByTest(el.dataset.test)));
+}
+
+function renderQualityError(filteredRows) {
+  const titleEl = document.getElementById('qualityErrorTitle');
+  const bodyEl = document.getElementById('qualityErrorBody');
+  const refRows = filteredRows.filter(r => r.psnr !== null).sort((a, b) => b.psnr - a.psnr);
+  titleEl.textContent = 'Visual Quality (PSNR) & Error Rate \u2014 ' + CAT_TITLES[activeCat] + ' (' + shortRes(activeRes) + ')';
+
+  if (!refRows.length) {
+    const msg = (activeCat === 'filtered' || activeCat === 'soft')
+      ? 'No OptiX RT reference comparison metrics for ' + CAT_TITLES[activeCat] + '.'
+      : 'No matching techniques with OptiX RT reference comparison metrics.';
+    bodyEl.innerHTML = '<div class="empty-chart">' + escHtml(msg) + '</div>';
+    return;
+  }
+
+  let maxPsnr = 1.0, maxErr = 0.5;
+  refRows.forEach(r => {
+    maxPsnr = Math.max(maxPsnr, r.psnr);
+    maxErr = Math.max(maxErr, r.diffPct ?? 0);
+  });
+
+  const W = 1100, rowH = 24, padT = 26, padB = 14, labelW = 165, gap = 40;
+  const halfBarArea = (W - labelW - gap - 180) * 0.5;
+  const psnrX = labelW;
+  const errX = labelW + halfBarArea + 80 + gap;
+  const H = padT + padB + refRows.length * rowH;
+
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="chart-svg" role="img" aria-label="PSNR and error rate chart">';
+  svg += '<text x="' + psnrX + '" y="16" fill="#94a3b8" font-size="11" font-weight="600">PSNR (dB) &mdash; higher is better</text>';
+  svg += '<text x="' + errX + '" y="16" fill="#94a3b8" font-size="11" font-weight="600">Error Rate (pixels with max RGB diff &gt; 5) &mdash; lower is better</text>';
+
+  refRows.forEach((r, i) => {
+    const y = padT + i * rowH;
+    const psnr = r.psnr;
+    const err = r.diffPct ?? 0;
+    const psnrW = Math.max(2, (psnr / maxPsnr) * halfBarArea);
+    const errW = Math.max(2, (err / maxErr) * halfBarArea);
+    svg += '<g class="chart-bar" data-test="' + escHtml(r.testName) + '">'
+      + '<text x="' + (labelW - 10) + '" y="' + (y + 14) + '" fill="#cbd5e1" font-size="10.5" text-anchor="end">' + escHtml(r.technique) + '</text>'
+      + '<rect x="' + psnrX + '" y="' + (y + 4) + '" width="' + psnrW.toFixed(1) + '" height="13" rx="3" fill="' + r.color + '" opacity="0.9"/>'
+      + '<text x="' + (psnrX + psnrW + 6).toFixed(1) + '" y="' + (y + 14) + '" fill="#e2e8f0" font-size="10">' + psnr.toFixed(2) + ' dB</text>'
+      + '<rect x="' + errX + '" y="' + (y + 4) + '" width="' + errW.toFixed(1) + '" height="13" rx="3" fill="#fb7185" opacity="0.85"/>'
+      + '<text x="' + (errX + errW + 6).toFixed(1) + '" y="' + (y + 14) + '" fill="#fecdd3" font-size="10">' + err.toFixed(3) + '%</text>'
+      + '</g>';
+  });
+  svg += '</svg>';
+  bodyEl.innerHTML = svg;
+  bodyEl.querySelectorAll('.chart-bar').forEach(el => el.addEventListener('click', () => openModalByTest(el.dataset.test)));
+}
+
+function renderResolutionScaling(filteredRows) {
+  const card = document.getElementById('resScalingCard');
+  const titleEl = document.getElementById('resScalingTitle');
+  const legendEl = document.getElementById('resScalingLegend');
+  const bodyEl = document.getElementById('resScalingBody');
+
+  const sceneResolutions = resolutions.filter(res => ROWS.some(r => r.scene === activeScene && r.res === res));
+  if (sceneResolutions.length < 2) {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+
+  const techOrder = [...filteredRows].sort((a, b) => a.medianMs - b.medianMs).map(r => r.rawTechnique);
+  if (!techOrder.length) {
+    titleEl.textContent = 'Resolution Scaling Comparison \u2014 ' + activeScene;
+    legendEl.innerHTML = '';
+    bodyEl.innerHTML = '<div class="empty-chart">No matching techniques for the current filters.</div>';
+    return;
+  }
+
+  const colorForRes = (res, idx) => RES_COLORS[res] || FALLBACK_RES_COLORS[idx % FALLBACK_RES_COLORS.length];
+  legendEl.innerHTML = sceneResolutions.map((res, idx) =>
+    '<span class="legend-item"><span class="legend-swatch" style="background:' + colorForRes(res, idx) + '"></span>' + escHtml(friendlyRes(res)) + '</span>'
+  ).join('');
+
+  const byTechRes = new Map();
+  const allVals = [];
+  ROWS.forEach(r => {
+    if (r.scene !== activeScene || !techOrder.includes(r.rawTechnique)) return;
+    byTechRes.set(r.rawTechnique + '|' + r.res, r);
+    allVals.push(r.medianMs);
+  });
+
+  const isLog = useLogScale(allVals);
+  titleEl.textContent = 'Resolution Scaling \u2014 ' + activeScene + ' (' + CAT_TITLES[activeCat] + (isLog ? ', log scale' : '') + ')';
+
+  const minPos = Math.max(0.05, Math.min(...allVals.filter(v => v > 0), 0.5) * 0.5);
+  const maxMs = Math.max(...allVals, 0.5);
+  const logMin = Math.log10(minPos);
+  const logMax = Math.log10(Math.max(maxMs, minPos * 10));
+
+  const W = 1100, barH = 10, barGap = 2, groupGap = 10;
+  const groupH = sceneResolutions.length * (barH + barGap) + groupGap;
+  const padT = 10, padB = 14, labelW = 165, valueW = 90;
+  const barMaxW = W - labelW - valueW - 14;
+  const H = padT + padB + techOrder.length * groupH;
+
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="chart-svg" role="img" aria-label="Resolution scaling comparison chart">';
+  techOrder.forEach((rawTech, ti) => {
+    const gy = padT + ti * groupH;
+    const activeRow = byTechRes.get(rawTech + '|' + activeRes);
+    const displayLabel = activeRow ? activeRow.technique : rawTech;
+    const midY = gy + (sceneResolutions.length * (barH + barGap)) * 0.5 + 3;
+    svg += '<text x="' + (labelW - 10) + '" y="' + midY.toFixed(1) + '" fill="#cbd5e1" font-size="11" text-anchor="end">' + escHtml(displayLabel) + '</text>';
+    sceneResolutions.forEach((res, ri) => {
+      const r = byTechRes.get(rawTech + '|' + res);
+      if (!r) return;
+      const by = gy + ri * (barH + barGap);
+      const norm = isLog
+        ? (Math.log10(Math.max(r.medianMs, minPos)) - logMin) / Math.max(logMax - logMin, 1e-6)
+        : r.medianMs / maxMs;
+      const bw = Math.max(2.5, Math.min(1, norm) * barMaxW);
+      svg += '<g class="chart-bar" data-test="' + escHtml(r.testName) + '">'
+        + '<title>' + escHtml(displayLabel) + ' @ ' + escHtml(friendlyRes(res)) + ': ' + fmtMs(r.medianMs) + ' (' + r.fps.toFixed(1) + ' FPS)</title>'
+        + '<rect x="' + labelW + '" y="' + by + '" width="' + bw.toFixed(1) + '" height="' + barH + '" rx="2" fill="' + colorForRes(res, ri) + '" opacity="0.9"/>'
+        + '<text x="' + (labelW + bw + 6).toFixed(1) + '" y="' + (by + 9) + '" fill="#cbd5e1" font-size="9.5">' + escHtml(fmtMs(r.medianMs)) + '</text>'
+        + '</g>';
+    });
+    if (ti + 1 < techOrder.length) {
+      svg += '<line x1="' + labelW + '" y1="' + (gy + groupH - groupGap * 0.5).toFixed(1) + '" x2="' + (W - 20) + '" y2="' + (gy + groupH - groupGap * 0.5).toFixed(1) + '" stroke="#1e293b" stroke-width="1"/>';
+    }
+  });
+  svg += '</svg>';
+  bodyEl.innerHTML = svg;
+  bodyEl.querySelectorAll('.chart-bar').forEach(el => el.addEventListener('click', () => openModalByTest(el.dataset.test)));
+}
+
+function defaultSortRows(cat, rows) {
+  const copy = [...rows];
+  if (cat === 'hard') {
+    copy.sort((a, b) => {
+      if (a.isRt !== b.isRt) return a.isRt ? -1 : 1;
+      const aHas = a.psnr !== null, bHas = b.psnr !== null;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      if (aHas && bHas && a.psnr !== b.psnr) return b.psnr - a.psnr;
+      return a.medianMs - b.medianMs;
+    });
+  } else {
+    copy.sort((a, b) => a.medianMs - b.medianMs);
+  }
+  return copy;
+}
+
+function applyTableSort(cat, rows, cols) {
+  const st = tableSorts[cat];
+  if (!st || st.col === null || !cols[st.col]) {
+    return defaultSortRows(cat, rows);
+  }
+  const col = cols[st.col];
+  const copy = [...rows];
+  copy.sort((a, b) => {
+    const va = col.sortVal(a);
+    const vb = col.sortVal(b);
+    if (col.type === 'num') {
+      return st.asc ? (va - vb) : (vb - va);
+    }
+    return st.asc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+  });
+  return copy;
+}
+)HTML");
+    html.append(R"HTML(
+function renderTables(filteredRows, rtRow) {
+  const container = document.getElementById('tablesContainer');
+  const rtMs = rtRow ? rtRow.medianMs : 0;
+  visibleModalTests = [];
+
+  const sections = [
+    {
+      cat: 'hard',
+      title: 'Hard Shadows (Binary \u2014 Compared to OptiX RT Reference)',
+      cols: [
+        { label: 'Technique', type: 'str', sortVal: r => r.technique },
+        { label: 'Status', type: 'str', sortVal: r => r.status },
+        { label: 'Median (ms)', type: 'num', cls: 'num', sortVal: r => r.medianMs },
+        { label: 'Speedup vs RT', type: 'num', cls: 'num', sortVal: r => r.isRt ? 1 : ((rtMs > 0 && r.medianMs > 0) ? rtMs / r.medianMs : 0) },
+        { label: 'Avg (Min\u2013Max) ms', type: 'num', cls: 'num', sortVal: r => r.avgMs },
+        { label: 'FPS', type: 'num', cls: 'num', sortVal: r => r.fps },
+        { label: 'PSNR (dB)', type: 'num', cls: 'num', sortVal: r => r.psnr ?? -1 },
+        { label: 'SSIM', type: 'num', cls: 'num', sortVal: r => r.ssim ?? -1 },
+        { label: 'RMSE', type: 'num', cls: 'num', sortVal: r => r.rmse ?? 999 },
+        { label: 'Error >5 (%)', type: 'num', cls: 'num', sortVal: r => r.diffPct ?? 999 },
+        { label: 'Render', type: null },
+        { label: '4\u00d7 Error Map', type: null }
+      ],
+      rowHtml: r => {
+        const sp = (rtMs > 0 && r.medianMs > 0) ? (rtMs / r.medianMs) : 0;
+        const spText = (rtMs > 0 && !r.isRt && sp > 0) ? sp.toFixed(2) + 'x' : (r.isRt ? 'ref' : '\u2014');
+        const diffCell = r.diffImg
+          ? '<img class="thumb" loading="lazy" src="' + escHtml(r.diffImg) + '" alt="' + escHtml(r.technique) + ' error heatmap">'
+          : '<span style="color:#64748b">&mdash;</span>';
+        return '<tr data-test="' + escHtml(r.testName) + '">'
+          + '<td><strong>' + escHtml(r.technique) + '</strong><span class="badge ' + r.badgeClass + '">' + escHtml(r.catLabel) + '</span></td>'
+          + '<td class="' + (r.status === 'PASS' ? 'status-pass' : 'status-fail') + '">' + escHtml(r.status) + '</td>'
+          + '<td class="num">' + r.medianMs.toFixed(3) + '</td>'
+          + '<td class="num">' + spText + '</td>'
+          + '<td class="num">' + r.avgMs.toFixed(3) + ' (' + r.minMs.toFixed(3) + '&ndash;' + r.maxMs.toFixed(3) + ')</td>'
+          + '<td class="num">' + r.fps.toFixed(1) + '</td>'
+          + '<td class="num">' + fmtNum(r.psnr, 2) + '</td>'
+          + '<td class="num">' + fmtNum(r.ssim, 5) + '</td>'
+          + '<td class="num">' + fmtNum(r.rmse, 3) + '</td>'
+          + '<td class="num">' + (r.diffPct !== null ? r.diffPct.toFixed(3) + '%' : '\u2014') + '</td>'
+          + '<td><img class="thumb" loading="lazy" src="' + escHtml(r.outImg) + '" alt="' + escHtml(r.technique) + '"></td>'
+          + '<td>' + diffCell + '</td></tr>';
+      }
+    },
+    {
+      cat: 'filtered',
+      title: 'Filtered Hard Shadows (Non-Binary \u2014 Not Compared to Ray Tracing)',
+      cols: [
+        { label: 'Technique', type: 'str', sortVal: r => r.technique },
+        { label: 'Status', type: 'str', sortVal: r => r.status },
+        { label: 'Median (ms)', type: 'num', cls: 'num', sortVal: r => r.medianMs },
+        { label: 'Speedup vs RT', type: 'num', cls: 'num', sortVal: r => (rtMs > 0 && r.medianMs > 0) ? rtMs / r.medianMs : 0 },
+        { label: 'Avg (Min\u2013Max) ms', type: 'num', cls: 'num', sortVal: r => r.avgMs },
+        { label: 'FPS', type: 'num', cls: 'num', sortVal: r => r.fps },
+        { label: 'Budget (ms)', type: 'num', cls: 'num', sortVal: r => parseFloat(r.budgetMs) || 0 },
+        { label: 'Mean Luma', type: 'num', cls: 'num', sortVal: r => r.meanLuma },
+        { label: 'Stddev Luma', type: 'num', cls: 'num', sortVal: r => r.stddevLuma },
+        { label: 'Render', type: null }
+      ],
+      rowHtml: r => {
+        const sp = (rtMs > 0 && r.medianMs > 0) ? (rtMs / r.medianMs) : 0;
+        const spText = sp > 0 ? sp.toFixed(2) + 'x' : '\u2014';
+        return '<tr data-test="' + escHtml(r.testName) + '">'
+          + '<td><strong>' + escHtml(r.technique) + '</strong><span class="badge ' + r.badgeClass + '">' + escHtml(r.catLabel) + '</span></td>'
+          + '<td class="' + (r.status === 'PASS' ? 'status-pass' : 'status-fail') + '">' + escHtml(r.status) + '</td>'
+          + '<td class="num">' + r.medianMs.toFixed(3) + '</td>'
+          + '<td class="num">' + spText + '</td>'
+          + '<td class="num">' + r.avgMs.toFixed(3) + ' (' + r.minMs.toFixed(3) + '&ndash;' + r.maxMs.toFixed(3) + ')</td>'
+          + '<td class="num">' + r.fps.toFixed(1) + '</td>'
+          + '<td class="num">' + escHtml(r.budgetMs) + '</td>'
+          + '<td class="num">' + r.meanLuma.toFixed(2) + '</td>'
+          + '<td class="num">' + r.stddevLuma.toFixed(2) + '</td>'
+          + '<td><img class="thumb" loading="lazy" src="' + escHtml(r.outImg) + '" alt="' + escHtml(r.technique) + '"></td></tr>';
+      }
+    },
+    {
+      cat: 'soft',
+      title: 'Soft Shadows',
+      cols: [
+        { label: 'Technique', type: 'str', sortVal: r => r.technique },
+        { label: 'Status', type: 'str', sortVal: r => r.status },
+        { label: 'Median (ms)', type: 'num', cls: 'num', sortVal: r => r.medianMs },
+        { label: 'Avg (Min\u2013Max) ms', type: 'num', cls: 'num', sortVal: r => r.avgMs },
+        { label: 'FPS', type: 'num', cls: 'num', sortVal: r => r.fps },
+        { label: 'Budget (ms)', type: 'num', cls: 'num', sortVal: r => parseFloat(r.budgetMs) || 0 },
+        { label: 'Mean Luma', type: 'num', cls: 'num', sortVal: r => r.meanLuma },
+        { label: 'Stddev Luma', type: 'num', cls: 'num', sortVal: r => r.stddevLuma },
+        { label: 'Render', type: null }
+      ],
+      rowHtml: r => '<tr data-test="' + escHtml(r.testName) + '">'
+        + '<td><strong>' + escHtml(r.technique) + '</strong><span class="badge badge-soft">Soft Shadow</span></td>'
+        + '<td class="' + (r.status === 'PASS' ? 'status-pass' : 'status-fail') + '">' + escHtml(r.status) + '</td>'
+        + '<td class="num">' + r.medianMs.toFixed(3) + '</td>'
+        + '<td class="num">' + r.avgMs.toFixed(3) + ' (' + r.minMs.toFixed(3) + '&ndash;' + r.maxMs.toFixed(3) + ')</td>'
+        + '<td class="num">' + r.fps.toFixed(1) + '</td>'
+        + '<td class="num">' + escHtml(r.budgetMs) + '</td>'
+        + '<td class="num">' + r.meanLuma.toFixed(2) + '</td>'
+        + '<td class="num">' + r.stddevLuma.toFixed(2) + '</td>'
+        + '<td><img class="thumb" loading="lazy" src="' + escHtml(r.outImg) + '" alt="' + escHtml(r.technique) + '"></td></tr>'
+    }
+  ];
+
+  let out = '';
+  sections.forEach(sec => {
+    if (activeCat !== 'all' && activeCat !== sec.cat) return;
+    const secRows = applyTableSort(sec.cat, filteredRows.filter(r => r.catKey === sec.cat), sec.cols);
+    const st = tableSorts[sec.cat];
+    out += '<section class="card"><h2>' + escHtml(sec.title) + ' (' + secRows.length + ')</h2>';
+    if (!secRows.length) {
+      out += '<div class="empty-chart">No matching rows in this category.</div></section>';
+      return;
+    }
+    out += '<div class="table-wrap"><table data-cat="' + sec.cat + '"><thead><tr>';
+    sec.cols.forEach((col, ci) => {
+      const ind = (st.col === ci) ? ('<span class="sort-ind">' + (st.asc ? '&#9650;' : '&#9660;') + '</span>') : '';
+      const clsAttr = col.cls ? (' class="' + col.cls + '"') : '';
+      const colAttr = col.type ? (' data-col="' + ci + '"') : '';
+      out += '<th' + clsAttr + colAttr + '>' + escHtml(col.label) + ind + '</th>';
+    });
+    out += '</tr></thead><tbody>';
+    secRows.forEach(r => {
+      visibleModalTests.push(r.testName);
+      out += sec.rowHtml(r);
+    });
+    out += '</tbody></table></div></section>';
+  });
+
+  container.innerHTML = out;
+  container.querySelectorAll('tbody tr').forEach(tr => tr.addEventListener('click', () => openModalByTest(tr.dataset.test)));
+  container.querySelectorAll('th[data-col]').forEach(th => th.addEventListener('click', () => {
+    const cat = th.closest('table').dataset.cat;
+    const ci = parseInt(th.dataset.col, 10);
+    const st = tableSorts[cat];
+    if (st.col === ci) {
+      st.asc = !st.asc;
+    } else {
+      st.col = ci;
+      st.asc = ci <= 1;
+    }
+    renderAll();
+  }));
+}
+
+function renderAll() {
+  renderResTabs();
+  renderSceneTabs();
+  const { rtRow, filteredRows } = getFilteredRows();
+  renderKpis(filteredRows, rtRow);
+  renderPareto(filteredRows, rtRow);
+  renderFrameTimeBars(filteredRows, rtRow);
+  renderQualityError(filteredRows);
+  renderResolutionScaling(filteredRows);
+  renderTables(filteredRows, rtRow);
+}
 
 function renderModal() {
-  if (modalIdx < 0 || modalIdx >= ROWS.length) return;
-  const r = ROWS[modalIdx];
+  if (modalPos < 0 || modalPos >= modalTestList.length) return;
+  const testName = modalTestList[modalPos];
+  const r = ROWS[byTest[testName]];
+  if (!r) return;
   const hasRef = Boolean(r.refImg && r.diffImg);
-  document.getElementById('modalTitle').textContent = r.technique + ' (' + r.scene + ')';
+  document.getElementById('modalTitle').textContent = r.technique + ' (' + r.scene + ' \u2014 ' + friendlyRes(r.res) + ')';
   document.getElementById('modalModes').classList.toggle('hidden', !hasRef);
-  let metrics = r.status + ' | ' + r.category + ' | Median ' + r.medianMs.toFixed(3) + ' ms (' + r.fps.toFixed(1) + ' FPS)';
+  let metrics = r.status + ' | ' + r.catLabel + ' | Median ' + r.medianMs.toFixed(3) + ' ms (' + r.fps.toFixed(1) + ' FPS)';
   if (r.psnr !== null) {
     metrics += ' | PSNR ' + r.psnr.toFixed(2) + ' dB | SSIM ' + r.ssim.toFixed(5) + ' | RMSE ' + r.rmse.toFixed(3) + ' | Err(>5) ' + r.diffPct.toFixed(3) + '%';
   } else {
@@ -1191,22 +1379,22 @@ function renderModal() {
   document.getElementById('modalMetrics').textContent = metrics;
   const body = document.getElementById('modalBody');
   if (!hasRef) {
-    body.innerHTML = '<div class="side-grid"><figure><img src="' + r.outImg + '" alt="' + r.technique + '"><figcaption>' + r.technique + ' (' + r.scene + ')</figcaption></figure></div>';
+    body.innerHTML = '<div class="side-grid"><figure><img src="' + escHtml(r.outImg) + '" alt="' + escHtml(r.technique) + '"><figcaption>' + escHtml(r.technique) + ' (' + escHtml(r.scene) + ' \u2014 ' + escHtml(friendlyRes(r.res)) + ')</figcaption></figure></div>';
     return;
   }
   if (modalMode === 'diff') {
-    body.innerHTML = '<div class="side-grid"><figure><img src="' + r.diffImg + '" alt="Error heatmap"><figcaption>4&times; Amplified Error Heatmap vs ' + r.refImg + '</figcaption></figure></div>';
+    body.innerHTML = '<div class="side-grid"><figure><img src="' + escHtml(r.diffImg) + '" alt="Error heatmap"><figcaption>4&times; Amplified Error Heatmap vs ' + escHtml(r.refImg) + '</figcaption></figure></div>';
   } else if (modalMode === 'side') {
     body.innerHTML = '<div class="side-grid">'
-      + '<figure><img src="' + r.outImg + '" alt="' + r.technique + '"><figcaption>' + r.technique + '</figcaption></figure>'
-      + '<figure><img src="' + r.refImg + '" alt="Reference"><figcaption>OptiX Reference (' + r.refImg + ')</figcaption></figure>'
-      + '<figure><img src="' + r.diffImg + '" alt="Error heatmap"><figcaption>4&times; Error Heatmap</figcaption></figure></div>';
+      + '<figure><img src="' + escHtml(r.outImg) + '" alt="' + escHtml(r.technique) + '"><figcaption>' + escHtml(r.technique) + '</figcaption></figure>'
+      + '<figure><img src="' + escHtml(r.refImg) + '" alt="Reference"><figcaption>OptiX Reference (' + escHtml(r.refImg) + ')</figcaption></figure>'
+      + '<figure><img src="' + escHtml(r.diffImg) + '" alt="Error heatmap"><figcaption>4&times; Error Heatmap</figcaption></figure></div>';
   } else {
     body.innerHTML = '<div class="split-stage">'
-      + '<img src="' + r.refImg + '" alt="Reference">'
-      + '<img id="splitTop" src="' + r.outImg + '" style="clip-path:inset(0 50% 0 0)" alt="' + r.technique + '">'
+      + '<img src="' + escHtml(r.refImg) + '" alt="Reference">'
+      + '<img id="splitTop" src="' + escHtml(r.outImg) + '" style="clip-path:inset(0 50% 0 0)" alt="' + escHtml(r.technique) + '">'
       + '<div class="split-divider" id="splitLine" style="left:50%"></div>'
-      + '<div class="split-label" style="left:10px">' + r.technique + '</div>'
+      + '<div class="split-label" style="left:10px">' + escHtml(r.technique) + '</div>'
       + '<div class="split-label" style="right:10px">OptiX Reference</div>'
       + '</div>'
       + '<div class="slider-row"><span>0%</span><input type="range" id="splitSlider" min="0" max="100" value="50"><span>100%</span></div>';
@@ -1219,15 +1407,40 @@ function renderModal() {
   }
 }
 
-function openModal(testName) {
+function openModalByTest(testName) {
   if (!(testName in byTest)) return;
-  modalIdx = byTest[testName];
+  const idx = visibleModalTests.indexOf(testName);
+  if (idx >= 0) {
+    modalTestList = visibleModalTests;
+    modalPos = idx;
+  } else {
+    modalTestList = [testName];
+    modalPos = 0;
+  }
   document.getElementById('modal').classList.remove('hidden');
   renderModal();
 }
 
-document.querySelectorAll('tbody tr').forEach(tr => tr.addEventListener('click', () => openModal(tr.dataset.test)));
-document.querySelectorAll('.chart-pt').forEach(pt => pt.addEventListener('click', () => openModal(pt.dataset.test)));
+document.querySelectorAll('#catFilters .pill').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('#catFilters .pill').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  activeCat = btn.dataset.cat;
+  renderAll();
+}));
+document.querySelectorAll('#statusFilters .pill').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('#statusFilters .pill').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  activeStatus = btn.dataset.status;
+  renderAll();
+}));
+document.querySelectorAll('#barScaleToggle .pill').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('#barScaleToggle .pill').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  barScaleMode = btn.dataset.scale;
+  renderAll();
+}));
+document.getElementById('searchInput').addEventListener('input', renderAll);
+
 document.querySelectorAll('#modalModes .pill').forEach(btn => btn.addEventListener('click', () => {
   document.querySelectorAll('#modalModes .pill').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
@@ -1236,14 +1449,31 @@ document.querySelectorAll('#modalModes .pill').forEach(btn => btn.addEventListen
 }));
 document.getElementById('modalClose').addEventListener('click', () => document.getElementById('modal').classList.add('hidden'));
 document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') e.target.classList.add('hidden'); });
-document.getElementById('modalPrev').addEventListener('click', () => { modalIdx = (modalIdx - 1 + ROWS.length) % ROWS.length; renderModal(); });
-document.getElementById('modalNext').addEventListener('click', () => { modalIdx = (modalIdx + 1) % ROWS.length; renderModal(); });
+document.getElementById('modalPrev').addEventListener('click', () => {
+  if (!modalTestList.length) return;
+  modalPos = (modalPos - 1 + modalTestList.length) % modalTestList.length;
+  renderModal();
+});
+document.getElementById('modalNext').addEventListener('click', () => {
+  if (!modalTestList.length) return;
+  modalPos = (modalPos + 1) % modalTestList.length;
+  renderModal();
+});
 window.addEventListener('keydown', e => {
   if (document.getElementById('modal').classList.contains('hidden')) return;
   if (e.key === 'Escape') document.getElementById('modal').classList.add('hidden');
-  if (e.key === 'ArrowLeft') { modalIdx = (modalIdx - 1 + ROWS.length) % ROWS.length; renderModal(); }
-  if (e.key === 'ArrowRight') { modalIdx = (modalIdx + 1) % ROWS.length; renderModal(); }
+  if (e.key === 'ArrowLeft' && modalTestList.length) {
+    modalPos = (modalPos - 1 + modalTestList.length) % modalTestList.length;
+    renderModal();
+  }
+  if (e.key === 'ArrowRight' && modalTestList.length) {
+    modalPos = (modalPos + 1) % modalTestList.length;
+    renderModal();
+  }
 });
+
+ensureValidScene();
+renderAll();
 </script>
 </body>
 </html>

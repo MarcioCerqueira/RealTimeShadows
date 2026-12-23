@@ -242,8 +242,10 @@ else()
 endif()
 
 # Runtime rendering tests
+file(GLOB RTS_DEFAULT_TEST_SCENES CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "Configs/*.txt")
+list(SORT RTS_DEFAULT_TEST_SCENES)
 set(RTS_TEST_SCENE "" CACHE STRING "Optional single scene config override for runtime rendering tests")
-set(RTS_TEST_SCENES "Configs/Door.txt;Configs/YeahRight.txt" CACHE STRING "Semicolon-separated list of scene configs used by CTest render tests")
+set(RTS_TEST_SCENES "" CACHE STRING "Optional semicolon-separated list of scene configs (empty = all Configs/*.txt)")
 include(CTest)
 if(BUILD_TESTING)
     add_subdirectory(tests)
