@@ -99,6 +99,8 @@ class Texture2D {
     Texture2D &operator=(Texture2D &&other) noexcept;
 
     void createRGBA32F(int width, int height, GLint filter = GL_LINEAR_MIPMAP_LINEAR, bool allocateMipmaps = false);
+    void createRGBA16F(int width, int height, GLint filter = GL_NEAREST);
+    void createRGBA8(int width, int height, GLint filter = GL_NEAREST);
     void createDepth32F(int width, int height);
     void createRGB8(int width, int height, const unsigned char *data);
     void setBorderColor(const glm::vec4 &color) const noexcept;
@@ -146,6 +148,7 @@ class Sampler {
     Sampler &operator=(Sampler &&other) noexcept;
 
     void createShadowPCF();
+    void createShadowNearest();
     void bind(GLuint unit) const noexcept;
 
     [[nodiscard]] GLuint id() const noexcept { return handle; }

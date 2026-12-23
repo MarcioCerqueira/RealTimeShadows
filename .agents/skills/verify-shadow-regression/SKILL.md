@@ -29,13 +29,16 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width <
 
 | Modified Path | Recommended CTest Filter |
 | --- | --- |
-| `Shaders/HardShadow/Shadow.*` | `-L "^TraditionalSM$"` |
+| `Shaders/HardShadow/ForwardShadow.vert`, `Shaders/HardShadow/TraditionalSMForward.frag` | `-L "^TraditionalSM$"` |
+| `Shaders/HardShadow/PcfForward.frag` | `-L "^PCF$"` |
+| `Shaders/HardShadow/MomentsForward.frag` | `-L "^(VSM\|ESM\|EVSM\|MSM)$"` |
 | `Shaders/HardShadow/Filter/*`, `src/Filter.cpp`, `include/Filter.h` | `-L "^(VSM\|ESM\|EVSM\|MSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|EDTSM)$"` |
 | `Shaders/HardShadow/ShadowMap/Moments.*` | `-L "^(VSM\|EVSM\|MSM)$"` |
 | `Shaders/HardShadow/ShadowMap/Exponential.*` | `-L "^ESM$"` |
 | `Shaders/HardShadow/ShadowMap/ExponentialMoments.*` | `-L "^EVSM$"` |
-| `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | `-L "^(ConservativeSMSR\|RPCFPlusSMSR\|EDTSM)$"` |
-| `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-L "^(ConservativeSMSR\|NonConservativeSMSR\|RPCFPlusSMSR\|EDTSM)$"` |
+| `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | `-L "^ConservativeSMSR$"` |
+| `Shaders/HardShadow/RBSM/NonConservativeSMSRForward.*` | `-L "^(NonConservativeSMSR\|RPCFPlusSMSR)$"` |
+| `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-L "^EDTSM$"` |
 | `Shaders/HardShadow/RBSM/FilteredRBSM.*` | `-L "^(RSMSS\|RPCFPlusRSMSS)$"` |
 | `Shaders/RayTracing/*`, `src/RayTracingRenderer.cpp`, `include/RayTracingRenderer.h`, `include/RayTracingParams.h` | `-L "^HardShadow$"` |
 | `src/HardShadowRenderer.cpp`, `include/HardShadowRenderer.h` | `-L "^ShadowMapping$"` |
@@ -50,6 +53,7 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width <
 | `Shaders/SoftShadow/ScreenSpace/*` | `-L "^ScreenSpaceSoftShadow$"` (or single technique, e.g. `-L "^SSEDTSSM$"`) |
 | `src/Pba2DCompute.cpp`, `include/Pba2DCompute.h` | `-L "^(EDTSM\|EDTSSM\|SSEDTSSM)$"` |
 | `src/SoftShadowRenderer.cpp`, `include/SoftShadowRenderer.h`, `include/QuadTreeLightSource.h`, `src/QuadTreeLightSource.cpp` | `-L "^SoftShadowMapping$"` |
+| `Shaders/Common/DepthOnly.*` | `-L "^ShadowMapping$"` |
 | `Shaders/Common/*`, `src/GLResources.cpp`, `include/GLResources.h`, `include/ShadowParams.h`, `src/Mesh.cpp`, `include/Mesh.h`, `src/SceneLoader.cpp`, `include/SceneLoader.h`, `src/Main.cpp`, `src/AppContext.cpp`, `include/AppContext.h`, `src/AppUtils.cpp`, `include/AppUtils.h`, `Configs/*`, `OBJ/*`, `tests/*`, `CMakeLists.txt` | Full suite (all built tests) |
 
 Available CTest labels:

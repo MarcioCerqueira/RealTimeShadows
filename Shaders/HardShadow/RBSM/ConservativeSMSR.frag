@@ -1,15 +1,17 @@
 #version 450 core
 
-layout(location = 0) out vec4 fragOut0;
-layout(location = 1) out vec4 fragOut1;
+layout(location = 0) out vec4 fragColor;
 uniform sampler2D shadowMap;
-uniform sampler2D vertexMap;
-uniform sampler2D normalMap;
-in vec2 f_texcoord;
-uniform mat4 MV;
-uniform mat4 MVP;
-uniform mat4 lightMVP;
-uniform mat3 normalMatrix;
+uniform sampler2D texture0;
+uniform sampler2D texture1;
+uniform sampler2D texture2;
+uniform int useTextureForColoring;
+uniform int useMeshColor;
+in vec3 vPosEye;
+in vec3 vNormalEye;
+in vec4 vShadowCoord;
+in vec3 vTexCoord;
+in vec3 vMeshColor;
 uniform vec3 lightPosition;
 uniform vec2 shadowMapStep;
 uniform float shadowIntensity;
@@ -17,9 +19,8 @@ uniform float depthThreshold;
 uniform int shadowMapWidth;
 uniform int shadowMapHeight;
 uniform int maxSearch;
-uniform int RPCFPlusSMSR;
 uniform int SMSR;
-uniform int EDTSM;
+uniform int RSMSS;
 uniform int kernelOrder;
 uniform int penumbraSize;
 float newDepth;
@@ -201,53 +202,50 @@ float computeShadowFromRPCF(vec4 normalizedLightCoord)
 	
 }
 
-float computePreEvaluationBasedOnNormalOrientation(vec4 vertex, vec4 normal)
-{
-
-	vertex = MV * vertex;
-	normal.xyz = normalize(normalMatrix * normal.xyz);
-
-	vec3 L = normalize(lightPosition.xyz - vertex.xyz);   
-	
-	if(!bool(normal.w)) normal.xyz *= -1;
-
-	if(max(dot(normal.xyz,L), 0.0) == 0) return shadowIntensity;
-	else return 1.0;
-
+vec4 computeAlbedo() {
+    if (useTextureForColoring == 1) {
+        if (vTexCoord.b > 0.99 && vTexCoord.b < 1.001) {
+            return texture(texture0, vTexCoord.rg);
+        } else if (vTexCoord.b > 1.999 && vTexCoord.b < 2.001) {
+            return texture(texture1, vTexCoord.rg);
+        } else if (vTexCoord.b > 2.999 && vTexCoord.b < 3.001) {
+            return texture(texture2, vTexCoord.rg);
+        }
+        return vec4(vMeshColor, 1.0);
+    } else if (useMeshColor == 1) {
+        return vec4(vMeshColor, 1.0);
+    }
+    return vec4(0.04, 0.04, 0.04, 1.0);
 }
 
-void main()
-{	
+vec4 shadePhong(vec3 posEye, vec3 normalEye, vec3 L, float shadow) {
+    const vec4 lightAmbient = vec4(0.4, 0.4, 0.4, 1.0);
+    const vec4 lightDiffuse = vec4(0.5, 0.5, 0.5, 1.0);
+    const vec4 lightSpecular = vec4(0.25, 0.25, 0.25, 1.0);
+    float specShadow = shadow - shadowIntensity;
 
-	vec4 vertex = texture(vertexMap, f_texcoord);	
-	if(vertex.w == 0.0) discard; //Discard background scene
+    vec3 E = normalize(-posEye);
+    vec3 R = normalize(-reflect(L, normalEye));
 
-	vec4 normal = texture(normalMap, f_texcoord);
-	vec4 shadowCoord = lightMVP * vertex;
-	vec4 normalizedLightCoord = shadowCoord / shadowCoord.w;
-	float shadow = computePreEvaluationBasedOnNormalOrientation(vertex, normal);
-	float preEvaluatedShadow = shadow;
+    vec4 Idiff = lightDiffuse * max(dot(normalEye, L), 0.0);
+    vec4 Ispec = specShadow * lightSpecular * pow(max(dot(R, E), 0.0), 3.0);
+    return shadow * computeAlbedo() * (Idiff + Ispec + lightAmbient);
+}
 
-	if(shadowCoord.w > 0.0 && shadow == 1.0) {
+void main() {
+    vec3 N = normalize(vNormalEye);
+    vec3 L = normalize(lightPosition - vPosEye);
+    vec3 shadowN = gl_FrontFacing ? N : -N;
+    float shadow = (dot(shadowN, L) <= 0.0) ? shadowIntensity : 1.0;
 
-		if(SMSR == 1 || EDTSM == 1) shadow = computeShadowFromSMSR(normalizedLightCoord);	
-		else shadow = computeShadowFromRPCF(normalizedLightCoord);
-		
-	}
+    if (vShadowCoord.w > 0.0 && shadow == 1.0) {
+        vec4 normalizedLightCoord = vShadowCoord / vShadowCoord.w;
+        if (SMSR == 1) {
+            shadow = computeShadowFromSMSR(normalizedLightCoord);
+        } else {
+            shadow = computeShadowFromRPCF(normalizedLightCoord);
+        }
+    }
 
-	if(SMSR == 1 || RPCFPlusSMSR == 1) {
-		
-		fragOut0 = vec4(shadow, 0.0, 0.0, 1.0);
-
-	} else { 
-
-		vec4 position = MVP * vertex;
-		float depth = position.z/position.w;
-		depth = depth * 0.5 + 0.5;
-		
-		fragOut0 = vec4(shadow, depth, preEvaluatedShadow, 1.0);
-		fragOut1 = position;
-
-	}
-
+    fragColor = shadePhong(vPosEye, N, L, shadow);
 }

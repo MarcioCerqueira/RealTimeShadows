@@ -45,6 +45,7 @@ struct AppContext {
     Framebuffer gBufferFBO;
 
     ShaderProgram commonSceneShader;
+    ShaderProgram commonDepthOnlyShader;
     ShaderProgram commonGBufferShader;
     ShaderProgram commonPhongShadingShader;
 
@@ -74,6 +75,7 @@ struct AppContext {
     glm::vec3 sceneMaxBounds{0.0f};
 
     Sampler pcfSampler;
+    Sampler shadowCompareNearestSampler;
     Pba2DCompute pba2D;
 
     void initCommonResources(const std::filesystem::path &configurationFile);

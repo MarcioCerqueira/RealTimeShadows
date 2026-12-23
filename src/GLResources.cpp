@@ -448,6 +448,26 @@ void Texture2D::createRGBA32F(int width, int height, GLint filter, bool allocate
     glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, filter);
 }
 
+void Texture2D::createRGBA16F(int width, int height, GLint filter) {
+    reset();
+    glCreateTextures(GL_TEXTURE_2D, 1, &handle);
+    glTextureStorage2D(handle, 1, GL_RGBA16F, width, height);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, magFilterForMinFilter(filter));
+    glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, filter);
+}
+
+void Texture2D::createRGBA8(int width, int height, GLint filter) {
+    reset();
+    glCreateTextures(GL_TEXTURE_2D, 1, &handle);
+    glTextureStorage2D(handle, 1, GL_RGBA8, width, height);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, magFilterForMinFilter(filter));
+    glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, filter);
+}
+
 void Texture2D::createDepth32F(int width, int height) {
     reset();
     glCreateTextures(GL_TEXTURE_2D, 1, &handle);
@@ -580,6 +600,19 @@ void Sampler::createShadowPCF() {
     glCreateSamplers(1, &handle);
     glSamplerParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glSamplerParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glSamplerParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glSamplerParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    constexpr std::array<float, 4> kWhiteBorder{1.0f, 1.0f, 1.0f, 1.0f};
+    glSamplerParameterfv(handle, GL_TEXTURE_BORDER_COLOR, kWhiteBorder.data());
+    glSamplerParameteri(handle, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glSamplerParameteri(handle, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+}
+
+void Sampler::createShadowNearest() {
+    reset();
+    glCreateSamplers(1, &handle);
+    glSamplerParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glSamplerParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glSamplerParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glSamplerParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
     constexpr std::array<float, 4> kWhiteBorder{1.0f, 1.0f, 1.0f, 1.0f};

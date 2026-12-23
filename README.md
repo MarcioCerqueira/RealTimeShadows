@@ -281,6 +281,20 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - M. Macedo and A. Apolinário. *Euclidean Distance Transform Soft Shadow Mapping.* 2017. (EDTSSM)
 - M. Macedo, A. Teixeira, A. Apolinário, and K. Agüero. *Hard Shadow Anti-Aliasing for Spot Lights in a Game Engine.* SBGAMES 2017.
 
+### Optimization, Ray Tracing & Evaluation Papers
+
+- M. Segal, C. Korobkin, R. van Widenfelt, J. Foran, and P. Haeberli. *Fast Shadows and Lighting Effects Using Texture Mapping.* SIGGRAPH 1992. (Projective shadow mapping and hardware depth comparison / `sampler2DShadow`)
+- S. Morein. *ATI Radeon HyperZ Technology.* Hot3D / Graphics Hardware, 2000. (Early-Z / Hierarchical-Z rejection and double-rate depth-only rasterization)
+- C. Everitt and M. J. Kilgard. *Practical and Robust Stenciled Shadow Volumes for Hardware-Accelerated Rendering.* NVIDIA Technical Report / GDC, 2002. (Z-Fail / Carmack's Reverse infinite shadow volumes and depth clamping)
+- S. Hargreaves and M. Harris. *Deferred Shading.* Game Developers Conference (GDC), 2004. (G-buffer memory bandwidth trade-offs and forward vs. deferred pipelines)
+- Z. Wang, A. C. Bovik, H. R. Sheikh, and E. P. Simoncelli. *Image Quality Assessment: From Error Visibility to Structural Similarity.* IEEE Transactions on Image Processing, 2004. (SSIM reference quality metric)
+- D. Shishkovtsov. *Deferred Shading in S.T.A.L.K.E.R.* GPU Gems 2, 2005. (Compact G-buffer attribute packing)
+- M. Mittring. *Finding Next Gen: CryEngine 2.* SIGGRAPH Courses, 2007. (Depth pre-pass / Z-prepass for overdraw elimination in forward rendering)
+- M. Stich, C. Wächter, and A. Keller. *Efficient and Robust Shadow Volumes Using Hierarchical Occlusion Culling and Geometry Shaders.* GPU Gems 3, 2007. (GPU geometry-shader shadow volume extrusion)
+- S. G. Parker, J. Bigler, A. Dietrich, H. Friedrich, J. Hoberock, D. Luebke, D. McAllister, M. McGuire, K. Morley, A. Robison, and M. Stich. *OptiX: A General Purpose Ray Tracing Engine.* ACM Transactions on Graphics (SIGGRAPH), 2010. (NVIDIA OptiX ray-tracing pipeline)
+- T. Harada, J. McKee, and J. C. Yang. *Forward+: Bringing Deferred Lighting to the Next Level.* Eurographics Short Papers, 2012. (Depth pre-pass + forward shading to eliminate heavy G-buffer bandwidth)
+- J. Burgess. *RTX On—The NVIDIA Turing GPU.* IEEE Micro, 2020. (Hardware RT-core BVH traversal and triangle intersection)
+
 ### Implementation Notes & Web Resources
 
 - Gaussian blur mask weights with linear sampling: http://rastergrid.com/blog/2010/09/efficient-gaussian-blur-with-linear-sampling/

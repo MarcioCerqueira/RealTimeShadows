@@ -69,6 +69,7 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     fullscreenQuad.init();
     sceneBuffers.upload(*scene, GL_STATIC_DRAW);
     pcfSampler.createShadowPCF();
+    shadowCompareNearestSampler.createShadowNearest();
 
     sceneMinBounds = glm::vec3(0.0f);
     sceneMaxBounds = glm::vec3(0.0f);
@@ -99,8 +100,8 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     }
 
     gBufferVertexTex.createRGBA32F(windowWidth, windowHeight, GL_NEAREST);
-    gBufferNormalTex.createRGBA32F(windowWidth, windowHeight, GL_NEAREST);
-    gBufferColorTex.createRGBA32F(windowWidth, windowHeight, GL_NEAREST);
+    gBufferNormalTex.createRGBA16F(windowWidth, windowHeight, GL_NEAREST);
+    gBufferColorTex.createRGBA8(windowWidth, windowHeight, GL_NEAREST);
     gBufferDepthTex.createDepth32F(windowWidth, windowHeight);
     gBufferFBO.create(gBufferDepthTex.id(), {gBufferVertexTex.id(), gBufferNormalTex.id(), gBufferColorTex.id()});
 
@@ -109,6 +110,7 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     shadowParams.colorMap = gBufferColorTex.id();
 
     commonSceneShader = ShaderProgram::load("Shaders/Common/Scene.vert", "Shaders/Common/Scene.frag");
+    commonDepthOnlyShader = ShaderProgram::load("Shaders/Common/DepthOnly.vert", "Shaders/Common/DepthOnly.frag");
     commonGBufferShader = ShaderProgram::load("Shaders/Common/GBuffer.vert", "Shaders/Common/GBuffer.frag");
     commonPhongShadingShader = ShaderProgram::loadFullscreen("Shaders/Common/PhongShading.frag");
 }
@@ -186,25 +188,24 @@ void AppContext::configureMomentsUniforms(const ShaderProgram &shader) const {
     const bool isVSSM = (t == VSSM);
     const bool isMSSM = (t == MSSM);
 
-    const glm::mat4 mQuantization = makeMSMQuantizationMatrix();
-    const glm::mat4 mQuantizationInverse = glm::inverse(mQuantization);
-
     shader.setUniform("VSM", isVSM);
     shader.setUniform("MSM", isMSM);
     shader.setUniform("SAVSM", isSAVSM);
     shader.setUniform("VSSM", isVSSM);
     shader.setUniform("MSSM", isMSSM);
 
-    if (isMSM) {
-        shader.setUniform("tQuantization", kMSMTQuantization);
-        shader.setUniform("mQuantization", mQuantization);
-        shader.setUniform("mQuantizationInverse", mQuantizationInverse);
-    }
-
-    if (isMSSM) {
-        shader.setUniform("momentTranslationVector", kMSMTQuantization);
-        shader.setUniform("momentRotationMatrix", mQuantization);
-        shader.setUniform("momentInverseRotationMatrix", mQuantizationInverse);
+    if (isMSM || isMSSM) {
+        const glm::mat4 mQuantization = makeMSMQuantizationMatrix();
+        const glm::mat4 mQuantizationInverse = glm::inverse(mQuantization);
+        if (isMSM) {
+            shader.setUniform("tQuantization", kMSMTQuantization);
+            shader.setUniform("mQuantization", mQuantization);
+            shader.setUniform("mQuantizationInverse", mQuantizationInverse);
+        } else {
+            shader.setUniform("momentTranslationVector", kMSMTQuantization);
+            shader.setUniform("momentRotationMatrix", mQuantization);
+            shader.setUniform("momentInverseRotationMatrix", mQuantizationInverse);
+        }
     }
 }
 
@@ -223,7 +224,9 @@ void AppContext::configurePhongUniforms(const ShaderProgram &shader, const glm::
 
     shader.setUniform("fov", fov);
     shader.setUniform("MVP", mvp);
-    shader.setUniform("inverseMVP", glm::inverse(mvp));
+    if (shader.uniformLocation("inverseMVP") != -1) {
+        shader.setUniform("inverseMVP", glm::inverse(mvp));
+    }
     shader.setUniform("MV", mv);
     shader.setUniform("normalMatrix", cameraNormalMatrix);
     shader.setUniform("lightPosition", eyeLightPos);
@@ -254,13 +257,15 @@ void AppContext::configureShadowUniforms(const ShaderProgram &shader) const {
 
     const glm::mat4 bias = makeBiasMatrix();
     const glm::mat4 biasedLightMVP = bias * p.lightMVP;
-    const glm::mat4 invLightMVP = glm::inverse(biasedLightMVP);
 
     shader.setUniform("lightMVP", biasedLightMVP);
     shader.setUniform("lightMV", p.lightMV);
     shader.setUniform("lightP", p.lightP);
-    shader.setUniform("lightMVPInv", invLightMVP);
-    shader.setUniform("inverseLightMVP", invLightMVP);
+    if (shader.uniformLocation("lightMVPInv") != -1 || shader.uniformLocation("inverseLightMVP") != -1) {
+        const glm::mat4 invLightMVP = glm::inverse(biasedLightMVP);
+        shader.setUniform("lightMVPInv", invLightMVP);
+        shader.setUniform("inverseLightMVP", invLightMVP);
+    }
 
     if (isAdaptive && p.quadTreeEvaluation) {
         shader.setUniformArray("shadowMapIndices", p.localQuadTreeHash);
@@ -442,7 +447,6 @@ void AppContext::renderGBuffer(const glm::vec3 &shadingLightPos) {
     const glm::mat4 proj = cameraProjectionMatrix();
     const glm::mat4 view = cameraViewMatrix();
     const glm::mat4 model = applySceneTransform(glm::mat4(1.0f));
-    configureShadowUniforms(commonGBufferShader);
     configurePhongUniforms(commonGBufferShader, proj, view, model, shadingLightPos, true);
     sceneBuffers.draw(commonGBufferShader, *scene, sceneTextures);
 
@@ -479,16 +483,6 @@ void AppContext::renderSceneFromLightPOV(const ShaderProgram &shader, const glm:
     glViewport(0, 0, smWidth, smHeight);
     shader.use();
 
-    if (shadowParams.technique == TechniqueId::VSM || shadowParams.technique == TechniqueId::MSM ||
-        shadowParams.technique == TechniqueId::SAVSM || shadowParams.technique == TechniqueId::VSSM ||
-        shadowParams.technique == TechniqueId::MSSM) {
-        configureMomentsUniforms(shader);
-        configureLinearizationUniforms(shader);
-    } else if (shadowParams.technique == TechniqueId::ESM || shadowParams.technique == TechniqueId::EVSM ||
-               shadowParams.technique == TechniqueId::ESSM) {
-        configureLinearizationUniforms(shader);
-    }
-
     glPolygonOffset(4.0f, 20.0f);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_BLEND);
@@ -509,6 +503,19 @@ void AppContext::renderSceneFromLightPOV(const ShaderProgram &shader, const glm:
     }
     if (outLightP != nullptr) {
         *outLightP = proj;
+    }
+
+    if (shader.id() == commonDepthOnlyShader.id()) {
+        shader.setUniform("MVP", outLightMVP);
+        sceneBuffers.drawGeometryOnly();
+        ShaderProgram::unbind();
+        return;
+    }
+
+    if (shadowParams.technique == TechniqueId::VSM || shadowParams.technique == TechniqueId::MSM ||
+        shadowParams.technique == TechniqueId::SAVSM || shadowParams.technique == TechniqueId::VSSM ||
+        shadowParams.technique == TechniqueId::MSSM) {
+        configureMomentsUniforms(shader);
     }
 
     configureLinearizationUniforms(shader);
@@ -533,6 +540,7 @@ void AppContext::ensurePba2DInitialized() {
 void AppContext::cleanup() {
     pba2D.reset();
     pcfSampler.reset();
+    shadowCompareNearestSampler.reset();
 
     fullscreenQuad.reset();
     sceneBuffers.reset();
@@ -545,6 +553,7 @@ void AppContext::cleanup() {
     gBufferColorTex.reset();
 
     commonSceneShader.reset();
+    commonDepthOnlyShader.reset();
     commonGBufferShader.reset();
     commonPhongShadingShader.reset();
 
