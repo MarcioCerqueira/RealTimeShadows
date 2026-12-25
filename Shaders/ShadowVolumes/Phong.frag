@@ -18,17 +18,19 @@ in vec3 v;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
-    uint stencilVal = texelFetch(stencilMap, ivec2(gl_FragCoord.xy), 0).r;
-    float shadowFactor = (stencilVal == 0u) ? 1.0 : shadowIntensity;
-
     vec4 light_ambient = vec4(0.4, 0.4, 0.4, 1.0);
     vec4 light_specular = vec4(0.25, 0.25, 0.25, 1.0);
     vec4 light_diffuse = vec4(0.5, 0.5, 0.5, 1.0);
     float shininess = 10.0;
-    float specShadow = shadowFactor - shadowIntensity;
 
     vec3 norm = normalize(N);
     vec3 L = normalize(lightPosition.xyz - v);
+    vec3 shadowN = gl_FrontFacing ? norm : -norm;
+
+    uint stencilVal = texelFetch(stencilMap, ivec2(gl_FragCoord.xy), 0).r;
+    float shadowFactor = (dot(shadowN, L) <= 0.0 || stencilVal != 0u) ? shadowIntensity : 1.0;
+    float specShadow = shadowFactor - shadowIntensity;
+
     vec3 E = normalize(-v);
     vec3 R = normalize(-reflect(L, norm));
 

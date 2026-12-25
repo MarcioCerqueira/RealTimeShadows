@@ -21,7 +21,7 @@ out vec3 uvTexture;
 
 void main() {
     v = vec3(MV * vec4(vertex, 1.0));
-    N = normalize(normalMatrix * normal);
+    N = normalMatrix * normal;
     gl_Position = MVP * vec4(vertex, 1.0);
 
     meshColor = color;

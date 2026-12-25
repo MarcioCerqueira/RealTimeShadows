@@ -38,6 +38,10 @@ bool isFrontFacing(vec3 a, vec3 b, vec3 c, vec3 lightPos) {
     return dot(faceNormal, lightPos - p0) > 0.0;
 }
 
+bool hasNeighbor(vec3 a, vec3 b, vec3 opp) {
+    return opp != a && opp != b;
+}
+
 void emitTri(vec4 a, vec4 b, vec4 c) {
     gl_Position = MVP * a;
     EmitVertex();
@@ -65,9 +69,11 @@ void main() {
     vec3 v1 = vPos[2];
     vec3 v2 = vPos[4];
 
-    if (!isFrontFacing(v0, v1, v2, lightPosition)) {
+    if (v0 == v1 || v1 == v2 || v2 == v0) {
         return;
     }
+
+    bool triFront = isFrontFacing(v0, v1, v2, lightPosition);
 
     const float eps = 0.005;
     vec3 d0 = v0 - lightPosition;
@@ -82,18 +88,37 @@ void main() {
     vec4 e1 = vec4(d1, 0.0);
     vec4 e2 = vec4(d2, 0.0);
 
-    // Front cap (CCW facing light = outward)
-    emitTri(f0, f1, f2);
-    // Back cap at homogeneous infinity (reversed winding = outward)
-    emitTri(e0, e2, e1);
-    // Side quads only on silhouette or boundary edges (CCW outward)
-    if (!isFrontFacing(v1, v0, vPos[1], lightPosition)) {
-        emitQuad(f0, e0, f1, e1);
-    }
-    if (!isFrontFacing(v2, v1, vPos[3], lightPosition)) {
-        emitQuad(f1, e1, f2, e2);
-    }
-    if (!isFrontFacing(v0, v2, vPos[5], lightPosition)) {
-        emitQuad(f2, e2, f0, e0);
+    bool emit0 = !hasNeighbor(v0, v1, vPos[1]) || (isFrontFacing(v1, v0, vPos[1], lightPosition) != triFront);
+    bool emit1 = !hasNeighbor(v1, v2, vPos[3]) || (isFrontFacing(v2, v1, vPos[3], lightPosition) != triFront);
+    bool emit2 = !hasNeighbor(v2, v0, vPos[5]) || (isFrontFacing(v0, v2, vPos[5], lightPosition) != triFront);
+
+    if (triFront) {
+        // Front cap (CCW facing light = outward)
+        emitTri(f0, f1, f2);
+        // Back cap at homogeneous infinity (reversed winding = outward)
+        emitTri(e0, e2, e1);
+        // Side quads only on silhouette or boundary edges (CCW outward)
+        if (emit0) {
+            emitQuad(f0, e0, f1, e1);
+        }
+        if (emit1) {
+            emitQuad(f1, e1, f2, e2);
+        }
+        if (emit2) {
+            emitQuad(f2, e2, f0, e0);
+        }
+    } else {
+        // Double-sided reversed winding (v0, v2, v1) so caps and quads face outward
+        emitTri(f0, f2, f1);
+        emitTri(e0, e1, e2);
+        if (emit0) {
+            emitQuad(f1, e1, f0, e0);
+        }
+        if (emit1) {
+            emitQuad(f2, e2, f1, e1);
+        }
+        if (emit2) {
+            emitQuad(f0, e0, f2, e2);
+        }
     }
 }

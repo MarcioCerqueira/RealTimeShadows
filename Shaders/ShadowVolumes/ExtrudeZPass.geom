@@ -38,6 +38,10 @@ bool isFrontFacing(vec3 a, vec3 b, vec3 c, vec3 lightPos) {
     return dot(faceNormal, lightPos - p0) > 0.0;
 }
 
+bool hasNeighbor(vec3 a, vec3 b, vec3 opp) {
+    return opp != a && opp != b;
+}
+
 void emitEdgeQuad(vec3 a, vec3 b) {
     const float eps = 0.005;
     vec3 da = a - lightPosition;
@@ -61,25 +65,39 @@ void main() {
     vec3 v1 = vPos[2];
     vec3 v2 = vPos[4];
 
-    if (!isFrontFacing(v0, v1, v2, lightPosition)) {
+    if (v0 == v1 || v1 == v2 || v2 == v0) {
         return;
     }
 
-    bool sil0 = !isFrontFacing(v1, v0, vPos[1], lightPosition);
-    bool sil1 = !isFrontFacing(v2, v1, vPos[3], lightPosition);
-    bool sil2 = !isFrontFacing(v0, v2, vPos[5], lightPosition);
+    bool triFront = isFrontFacing(v0, v1, v2, lightPosition);
+
+    bool sil0 = !hasNeighbor(v0, v1, vPos[1]) || (isFrontFacing(v1, v0, vPos[1], lightPosition) != triFront);
+    bool sil1 = !hasNeighbor(v1, v2, vPos[3]) || (isFrontFacing(v2, v1, vPos[3], lightPosition) != triFront);
+    bool sil2 = !hasNeighbor(v2, v0, vPos[5]) || (isFrontFacing(v0, v2, vPos[5], lightPosition) != triFront);
 
     if (!(sil0 || sil1 || sil2)) {
         return;
     }
 
-    if (sil0) {
-        emitEdgeQuad(v0, v1);
-    }
-    if (sil1) {
-        emitEdgeQuad(v1, v2);
-    }
-    if (sil2) {
-        emitEdgeQuad(v2, v0);
+    if (triFront) {
+        if (sil0) {
+            emitEdgeQuad(v0, v1);
+        }
+        if (sil1) {
+            emitEdgeQuad(v1, v2);
+        }
+        if (sil2) {
+            emitEdgeQuad(v2, v0);
+        }
+    } else {
+        if (sil0) {
+            emitEdgeQuad(v1, v0);
+        }
+        if (sil1) {
+            emitEdgeQuad(v2, v1);
+        }
+        if (sil2) {
+            emitEdgeQuad(v0, v2);
+        }
     }
 }
