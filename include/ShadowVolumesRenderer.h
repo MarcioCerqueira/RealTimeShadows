@@ -1,6 +1,9 @@
 #ifndef SHADOW_VOLUMES_RENDERER_H
 #define SHADOW_VOLUMES_RENDERER_H
 
+#include <vector>
+#include <GL/glew.h>
+#include <glm/glm.hpp>
 #include "AppContext.h"
 #include "GLResources.h"
 
@@ -11,8 +14,33 @@ class ShadowVolumesRenderer {
     void cleanup();
 
   private:
+    struct BvhNode {
+        glm::vec3 minBounds{0.0f};
+        int leftChild = -1;
+        glm::vec3 maxBounds{0.0f};
+        int rightChild = -1;
+    };
+
+    void buildAdjacencyAndBvh(const Mesh &mesh);
+    void ensureStencilTarget(int width, int height);
+    [[nodiscard]] bool isCameraNearPlaneOutsideShadowVolumes(const glm::mat4 &mvp,
+                                                             const glm::vec3 &lightObj) const noexcept;
+
     ShaderProgram phongShader;
-    ShaderProgram extrudeShader;
+    ShaderProgram extrudeZPassShader;
+    ShaderProgram extrudeZFailShader;
+
+    GLuint adjacencyVao = 0;
+    GLuint positionVbo = 0;
+    GLuint adjacencyEbo = 0;
+    GLsizei adjacencyIndexCount = 0;
+
+    GLuint stencilFbo = 0;
+    GLuint depthStencilTex = 0;
+    int stencilWidth = 0;
+    int stencilHeight = 0;
+
+    std::vector<BvhNode> bvhNodes;
     bool initialized = false;
 };
 

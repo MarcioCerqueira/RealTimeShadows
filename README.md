@@ -27,7 +27,7 @@ A single C++/GLSL application (`src/Main.cpp`) that lazily initializes each shad
 
 #### Stencil Shadow Volumes (`ShadowVolumesRenderer`, GPU Geometry Shader)
 
-- Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate binary hard shadows with GPU geometry-shader extrusion.
+- Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate binary hard shadows using position-welded 1-to-1 half-edge adjacency (`GL_TRIANGLES_ADJACENCY`) with silhouette/boundary-only GPU geometry-shader extrusion (Stich et al. 2007; Aldridge & Woods 2004), a conservative shallow-BVH light-to-near-plane pyramid test for dynamic Z-Pass (capless) vs. Z-Fail (Carmack's Reverse) selection (Heidmann 1991; Everitt & Kilgard 2002; Lengyel 2002/2005), a depth-only pre-pass into an offscreen `GL_DEPTH24_STENCIL8` FBO, and single-pass forward Phong shading via `GL_STENCIL_INDEX` (`usampler2D`) stencil sampling.
 
 #### Hard Shadow Mapping — Binary (`HardShadowRenderer`, OpenGL 4.5)
 
@@ -287,11 +287,13 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - M. Segal, C. Korobkin, R. van Widenfelt, J. Foran, and P. Haeberli. *Fast Shadows and Lighting Effects Using Texture Mapping.* SIGGRAPH 1992. (Projective shadow mapping and hardware depth comparison / `sampler2DShadow`)
 - S. Morein. *ATI Radeon HyperZ Technology.* Hot3D / Graphics Hardware, 2000. (Early-Z / Hierarchical-Z rejection and double-rate depth-only rasterization)
 - C. Everitt and M. J. Kilgard. *Practical and Robust Stenciled Shadow Volumes for Hardware-Accelerated Rendering.* NVIDIA Technical Report / GDC, 2002. (Z-Fail / Carmack's Reverse infinite shadow volumes and depth clamping)
+- E. Lengyel. *The Mechanics of Robust Stencil Shadows.* Gamasutra, 2002; and *Hybrid Shadow Volumes.* In *Mathematics for 3D Game Programming and Computer Graphics*, 2005. (Convex light-to-near-plane pyramid test for dynamic Z-Pass vs. Z-Fail shadow volume selection)
+- G. Aldridge and E. Woods. *Robust, Geometry-Independent Shadow Volumes.* Proceedings of GRAPHITE, 2004. (Non-manifold / open-mesh silhouette determination and boundary-edge shadow volume extrusion)
 - S. Hargreaves and M. Harris. *Deferred Shading.* Game Developers Conference (GDC), 2004. (G-buffer memory bandwidth trade-offs and forward vs. deferred pipelines)
 - Z. Wang, A. C. Bovik, H. R. Sheikh, and E. P. Simoncelli. *Image Quality Assessment: From Error Visibility to Structural Similarity.* IEEE Transactions on Image Processing, 2004. (SSIM reference quality metric)
 - D. Shishkovtsov. *Deferred Shading in S.T.A.L.K.E.R.* GPU Gems 2, 2005. (Compact G-buffer attribute packing)
 - M. Mittring. *Finding Next Gen: CryEngine 2.* SIGGRAPH Courses, 2007. (Depth pre-pass / Z-prepass for overdraw elimination in forward rendering)
-- M. Stich, C. Wächter, and A. Keller. *Efficient and Robust Shadow Volumes Using Hierarchical Occlusion Culling and Geometry Shaders.* GPU Gems 3, 2007. (GPU geometry-shader shadow volume extrusion)
+- M. Stich, C. Wächter, and A. Keller. *Efficient and Robust Shadow Volumes Using Hierarchical Occlusion Culling and Geometry Shaders.* GPU Gems 3, 2007. (`GL_TRIANGLES_ADJACENCY` silhouette-edge GPU geometry-shader extrusion and adaptive Z-Pass/Z-Fail selection)
 - S. G. Parker, J. Bigler, A. Dietrich, H. Friedrich, J. Hoberock, D. Luebke, D. McAllister, M. McGuire, K. Morley, A. Robison, and M. Stich. *OptiX: A General Purpose Ray Tracing Engine.* ACM Transactions on Graphics (SIGGRAPH), 2010. (NVIDIA OptiX ray-tracing pipeline)
 - T. Harada, J. McKee, and J. C. Yang. *Forward+: Bringing Deferred Lighting to the Next Level.* Eurographics Short Papers, 2012. (Depth pre-pass + forward shading to eliminate heavy G-buffer bandwidth)
 - E. Chan and F. Durand. *An Efficient Hybrid Shadow Rendering Algorithm.* Proceedings of the Eurographics Symposium on Rendering (EGSR), 2004. (Shadow-map discontinuity classification for selective exact hard shadows)

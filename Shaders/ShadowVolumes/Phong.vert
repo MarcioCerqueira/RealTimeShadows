@@ -1,5 +1,7 @@
 #version 450 core
 
+invariant gl_Position;
+
 uniform mat4 MVP;
 uniform mat4 MV;
 uniform mat3 normalMatrix;

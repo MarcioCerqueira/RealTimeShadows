@@ -3,9 +3,9 @@
 uniform sampler2D texture0;
 uniform sampler2D texture1;
 uniform sampler2D texture2;
+uniform usampler2D stencilMap;
 uniform vec3 lightPosition;
 uniform vec3 cameraPosition;
-uniform float shadowFactor;
 uniform float shadowIntensity;
 uniform int useTextureForColoring;
 uniform int useMeshColor;
@@ -18,6 +18,9 @@ in vec3 v;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
+    uint stencilVal = texelFetch(stencilMap, ivec2(gl_FragCoord.xy), 0).r;
+    float shadowFactor = (stencilVal == 0u) ? 1.0 : shadowIntensity;
+
     vec4 light_ambient = vec4(0.4, 0.4, 0.4, 1.0);
     vec4 light_specular = vec4(0.25, 0.25, 0.25, 1.0);
     vec4 light_diffuse = vec4(0.5, 0.5, 0.5, 1.0);
