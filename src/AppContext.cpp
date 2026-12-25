@@ -71,22 +71,7 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     pcfSampler.createShadowPCF();
     shadowCompareNearestSampler.createShadowNearest();
 
-    sceneMinBounds = glm::vec3(0.0f);
-    sceneMaxBounds = glm::vec3(0.0f);
-    if (const auto &pts = scene->getPointCloud(); pts.size() >= 3uz) {
-        glm::vec3 minB(pts[0], pts[1], pts[2]);
-        glm::vec3 maxB = minB;
-        for (size_t i = 3uz; i + 2uz < pts.size(); i += 3uz) {
-            minB.x = std::min(minB.x, pts[i]);
-            minB.y = std::min(minB.y, pts[i + 1uz]);
-            minB.z = std::min(minB.z, pts[i + 2uz]);
-            maxB.x = std::max(maxB.x, pts[i]);
-            maxB.y = std::max(maxB.y, pts[i + 1uz]);
-            maxB.z = std::max(maxB.z, pts[i + 2uz]);
-        }
-        sceneMinBounds = minB;
-        sceneMaxBounds = maxB;
-    }
+    recomputeSceneBounds();
 
     sceneTextures.clear();
     if (scene->textureFromImage()) {
@@ -113,6 +98,28 @@ void AppContext::initCommonResources(const std::filesystem::path &configurationF
     commonDepthOnlyShader = ShaderProgram::load("Shaders/Common/DepthOnly.vert", "Shaders/Common/DepthOnly.frag");
     commonGBufferShader = ShaderProgram::load("Shaders/Common/GBuffer.vert", "Shaders/Common/GBuffer.frag");
     commonPhongShadingShader = ShaderProgram::loadFullscreen("Shaders/Common/PhongShading.frag");
+}
+
+void AppContext::recomputeSceneBounds() noexcept {
+    sceneMinBounds = glm::vec3(0.0f);
+    sceneMaxBounds = glm::vec3(0.0f);
+    if (!scene) {
+        return;
+    }
+    if (const auto &pts = scene->getPointCloud(); pts.size() >= 3uz) {
+        glm::vec3 minB(pts[0], pts[1], pts[2]);
+        glm::vec3 maxB = minB;
+        for (size_t i = 3uz; i + 2uz < pts.size(); i += 3uz) {
+            minB.x = std::min(minB.x, pts[i]);
+            minB.y = std::min(minB.y, pts[i + 1uz]);
+            minB.z = std::min(minB.z, pts[i + 2uz]);
+            maxB.x = std::max(maxB.x, pts[i]);
+            maxB.y = std::max(maxB.y, pts[i + 1uz]);
+            maxB.z = std::max(maxB.z, pts[i + 2uz]);
+        }
+        sceneMinBounds = minB;
+        sceneMaxBounds = maxB;
+    }
 }
 
 glm::vec3 AppContext::computeLightPosition() const {

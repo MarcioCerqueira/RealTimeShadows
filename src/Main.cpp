@@ -202,6 +202,7 @@ bool selectTechniqueByName(std::string_view name) {
 }
 
 void cleanupAll() {
+    cleanupFrameTiming();
     g_rayTracingRenderer.cleanup();
     g_shadowVolumesRenderer.cleanup();
     g_hardShadowRenderer.cleanup();
@@ -235,6 +236,11 @@ void display() {
     case ShadowCategory::SoftShadowMapping:
         g_softShadowRenderer.render(g_ctx);
         break;
+    }
+
+    finishFrameClock(g_appOptions);
+    if (g_activeCategory == ShadowCategory::RayTracing) {
+        recordFramePreprocessMs(g_rayTracingRenderer.readLastPreprocessMs());
     }
 
     if (const FrameCaptureResult captureResult =

@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <ranges>
 #include <utility>
 #include <glm/gtc/matrix_transform.hpp>
+#include "AppUtils.h"
 
 namespace {
 
@@ -728,6 +730,7 @@ void SoftShadowRenderer::renderMonteCarlo(AppContext &ctx) {
     glNamedBufferSubData(lightMvpSsbo, 0, static_cast<GLsizeiptr>(sizeof(sampleMvps)), sampleMvps.data());
 
     // Render all 289 shadow map layers in a single instanced draw call
+    beginShadowPrepGpuTiming();
     layeredShadowFBO.bind();
     glViewport(0, 0, shadowMapWidth, shadowMapHeight);
     glEnable(GL_DEPTH_TEST);
@@ -742,6 +745,7 @@ void SoftShadowRenderer::renderMonteCarlo(AppContext &ctx) {
     ShaderProgram::unbind();
     glDisable(GL_POLYGON_OFFSET_FILL);
     Framebuffer::unbind();
+    endShadowPrepGpuTiming();
 
     light.eye = areaLightBase.eye;
     light.at = areaLightBase.at;
@@ -766,11 +770,6 @@ void SoftShadowRenderer::renderAdaptiveLightSourceSampling(AppContext &ctx) {
         const std::array<float, 4> clearVis{0.0f, 0.0f, 0.0f, 1.0f};
         glClearTexImage(visibilityColor.id(), 0, GL_RGBA, GL_FLOAT, clearVis.data());
     }
-
-    // Clear all depth layers once per frame before BFS batched instanced shadow map draws.
-    layeredShadowFBO.bind();
-    glClear(GL_DEPTH_BUFFER_BIT);
-    Framebuffer::unbind();
 
     updateLight(ctx);
     if (!quadTreeLightSource) {
@@ -799,10 +798,16 @@ void SoftShadowRenderer::renderAdaptiveLightSourceSampling(AppContext &ctx) {
 
     quadTreeShadowMapSamples = 0;
     params.quadTreeEvaluation = true;
+    beginShadowPrepGpuTiming();
+    // Clear all depth layers once per frame before BFS batched instanced shadow map draws.
+    layeredShadowFBO.bind();
+    glClear(GL_DEPTH_BUFFER_BIT);
+    Framebuffer::unbind();
     evaluateAreaLightSourceBFS(ctx, qt);
     params.quadTreeEvaluation = false;
 
     renderAreaLightSource(ctx, qt, 0);
+    endShadowPrepGpuTiming();
 
     tempShadowFBO.bind();
     tempShadowFBO.attachDepthTexture(tempShadowMapDepth.id());
@@ -887,6 +892,13 @@ void SoftShadowRenderer::renderSoftShadows(AppContext &ctx) {
     params.renderFromGBuffer = true;
     ctx.renderGBuffer(light.eye);
 
+    if (params.isSoftMomentOrExp()) {
+        const auto preStart = std::chrono::steady_clock::now();
+        ctx.recomputeSceneBounds();
+        const auto preEnd = std::chrono::steady_clock::now();
+        recordFramePreprocessMs(std::chrono::duration<double, std::milli>(preEnd - preStart).count());
+    }
+
     glm::vec4 clearVal(1.0f, 1.0f, 0.0f, 1.0f);
     if (params.technique == TechniqueId::ESSM) {
         const float eNeg1 = std::exp(-12.0f);
@@ -896,6 +908,7 @@ void SoftShadowRenderer::renderSoftShadows(AppContext &ctx) {
     }
     shadowMapColor.setBorderColor(clearVal);
 
+    beginShadowPrepGpuTiming();
     glClearColor(clearVal.x, clearVal.y, clearVal.z, clearVal.w);
     shadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -913,6 +926,7 @@ void SoftShadowRenderer::renderSoftShadows(AppContext &ctx) {
     if (params.useHierarchicalShadowMap) {
         renderHSM(ctx);
     }
+    endShadowPrepGpuTiming();
 
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
@@ -958,6 +972,7 @@ void SoftShadowRenderer::renderScreenSpaceSoftShadows(AppContext &ctx) {
     params.renderFromGBuffer = true;
     ctx.renderGBuffer(light.eye);
 
+    beginShadowPrepGpuTiming();
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     shadowFBO.bind();
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -967,6 +982,7 @@ void SoftShadowRenderer::renderScreenSpaceSoftShadows(AppContext &ctx) {
     if (params.useHierarchicalShadowMap) {
         renderHSM(ctx);
     }
+    endShadowPrepGpuTiming();
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     hardShadowFBO.bind();

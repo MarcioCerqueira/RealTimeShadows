@@ -46,6 +46,7 @@ struct TestOptions {
     std::filesystem::path metricsFile;
     std::string technique;
     std::string category;
+    int warmupFrames = 0;
     int frames = 0;
     int expectedWidth = 0;
     int expectedHeight = 0;
@@ -65,11 +66,15 @@ struct ReferenceMetrics {
 
 struct PerfMetrics {
     int frames = 0;
+    int warmupFrames = 0;
     double medianFrameMs = 0.0;
     double avgFrameMs = 0.0;
     double minFrameMs = 0.0;
     double maxFrameMs = 0.0;
     double fps = 0.0;
+    double preprocessMs = 0.0;
+    double shadowPrepMs = 0.0;
+    double renderMs = 0.0;
 };
 
 #ifdef _WIN32
@@ -91,7 +96,8 @@ std::string quoteWindowsArg(std::string_view arg) {
 void printUsage(const char *progName) {
     std::println(stderr,
                  "Usage: {} <app_executable> <scene_config> <output_image_path>"
-                 " [--technique <name>] [--category <name>] [--frames <N>] [--width <W>] [--height <H>] [--offscreen]"
+                 " [--technique <name>] [--category <name>] [--warmup <N>] [--frames <N>] [--width <W>] [--height <H>]"
+                 " [--offscreen]"
                  " [--max-frame-ms <ms>] [--perf-scale <scale>]"
                  " [--reference <path>] [--min-psnr <dB>] [--min-ssim <0..1>]"
                  " [--test-name <name>] [--metrics-file <path>]",
@@ -145,6 +151,10 @@ bool parseArgs(std::span<char *const> args, TestOptions &opts) {
             opts.technique = args[++i];
         } else if (arg == "--category" && i + 1 < args.size()) {
             opts.category = args[++i];
+        } else if (arg == "--warmup" && i + 1 < args.size()) {
+            if (!parseOption("--warmup", parseIntArg, opts.warmupFrames, 1)) {
+                return false;
+            }
         } else if (arg == "--frames" && i + 1 < args.size()) {
             if (!parseOption("--frames", parseIntArg, opts.frames, 1)) {
                 return false;
@@ -210,6 +220,9 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
                           quoteWindowsArg(outputImage);
     if (!opts.technique.empty()) {
         cmdLine += " --technique " + quoteWindowsArg(opts.technique);
+    }
+    if (opts.warmupFrames > 0) {
+        cmdLine += " --warmup " + std::to_string(opts.warmupFrames);
     }
     if (opts.frames > 0) {
         cmdLine += " --frames " + std::to_string(opts.frames);
@@ -308,6 +321,7 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
         dup2(fds[1], STDERR_FILENO);
         close(fds[1]);
 
+        std::string warmupStr = std::to_string(opts.warmupFrames);
         std::string framesStr = std::to_string(opts.frames);
         std::string widthStr = std::to_string(opts.expectedWidth);
         std::string heightStr = std::to_string(opts.expectedHeight);
@@ -319,6 +333,10 @@ int runProcess(const TestOptions &opts, std::string &capturedOutput) {
         if (!opts.technique.empty()) {
             args.push_back(const_cast<char *>("--technique"));
             args.push_back(const_cast<char *>(opts.technique.c_str()));
+        }
+        if (opts.warmupFrames > 0) {
+            args.push_back(const_cast<char *>("--warmup"));
+            args.push_back(const_cast<char *>(warmupStr.c_str()));
         }
         if (opts.frames > 0) {
             args.push_back(const_cast<char *>("--frames"));
@@ -370,10 +388,20 @@ std::optional<PerfMetrics> parsePerfMetrics(std::string_view output) {
             PerfMetrics metrics;
             if (const int parsed = std::sscanf(
                     lineStr.c_str(),
-                    "PERF: frames=%d medianFrameMs=%lf avgFrameMs=%lf minFrameMs=%lf maxFrameMs=%lf fps=%lf",
+                    "PERF: frames=%d medianFrameMs=%lf avgFrameMs=%lf minFrameMs=%lf maxFrameMs=%lf fps=%lf "
+                    "warmup=%d preprocessMs=%lf shadowPrepMs=%lf renderMs=%lf",
                     &metrics.frames, &metrics.medianFrameMs, &metrics.avgFrameMs, &metrics.minFrameMs,
-                    &metrics.maxFrameMs, &metrics.fps);
-                parsed == 6) {
+                    &metrics.maxFrameMs, &metrics.fps, &metrics.warmupFrames, &metrics.preprocessMs,
+                    &metrics.shadowPrepMs, &metrics.renderMs);
+                parsed == 10) {
+                result = metrics;
+            } else if (const int fallbackParsed = std::sscanf(
+                           lineStr.c_str(),
+                           "PERF: frames=%d medianFrameMs=%lf avgFrameMs=%lf minFrameMs=%lf maxFrameMs=%lf fps=%lf",
+                           &metrics.frames, &metrics.medianFrameMs, &metrics.avgFrameMs, &metrics.minFrameMs,
+                           &metrics.maxFrameMs, &metrics.fps);
+                       fallbackParsed == 6) {
+                metrics.renderMs = metrics.medianFrameMs;
                 result = metrics;
             }
         }
@@ -1020,11 +1048,12 @@ int main(int argc, char **argv) {
             const std::string timestamp = formatLocalTimestamp();
             const std::string row = std::format(
                 "{},{},{},{},{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.2f},{},{:.2f},{:.2f},{},{},{},{},{},{},"
-                "{},{},{}",
+                "{},{},{},{:.3f},{:.3f},{:.3f}",
                 effectiveTestName, opts.technique, effectiveCategory, opts.sceneConfig, imgWidth, imgHeight,
                 perf->frames, perf->medianFrameMs, perf->avgFrameMs, perf->minFrameMs, perf->maxFrameMs, perf->fps,
                 budgetStr, meanVal, stddevVal, refRel, psnrStr, ssimStr, rmseStr, diffStr, diffRel,
-                (overallPassed ? "PASS" : "FAIL"), timestamp, opts.outputPath.empty() ? std::string{} : outputRel);
+                (overallPassed ? "PASS" : "FAIL"), timestamp, opts.outputPath.empty() ? std::string{} : outputRel,
+                perf->preprocessMs, perf->shadowPrepMs, perf->renderMs);
 
             if (!upsertMetricsRow(opts.metricsFile, effectiveTestName, row)) {
                 return 1;
@@ -1054,8 +1083,10 @@ int main(int argc, char **argv) {
                 std::println(stderr, "FAIL: Missing PERF timing metrics in application output.");
                 return 1;
             }
-            std::println("Perf: medianFrameMs={} avgFrameMs={} minFrameMs={} maxFrameMs={} fps={} (budget <= {} ms)",
+            std::println("Perf: medianFrameMs={} avgFrameMs={} minFrameMs={} maxFrameMs={} fps={} "
+                         "(pre={} ms, shadowPrep={} ms, render={} ms, warmup={}, budget <= {} ms)",
                          perf->medianFrameMs, perf->avgFrameMs, perf->minFrameMs, perf->maxFrameMs, perf->fps,
+                         perf->preprocessMs, perf->shadowPrepMs, perf->renderMs, perf->warmupFrames,
                          *effectiveBudgetMs);
             if (!perfPassed) {
                 std::println(stderr, "FAIL: Performance regression detected (medianFrameMs {} ms > budget {} ms).",
@@ -1064,9 +1095,10 @@ int main(int argc, char **argv) {
             }
             std::println("PASS: Performance within budget ({} ms <= {} ms).", perf->medianFrameMs, *effectiveBudgetMs);
         } else if (perf) {
-            std::println("Perf: medianFrameMs={} avgFrameMs={} minFrameMs={} maxFrameMs={} fps={} (budget check "
-                         "disabled)",
-                         perf->medianFrameMs, perf->avgFrameMs, perf->minFrameMs, perf->maxFrameMs, perf->fps);
+            std::println("Perf: medianFrameMs={} avgFrameMs={} minFrameMs={} maxFrameMs={} fps={} "
+                         "(pre={} ms, shadowPrep={} ms, render={} ms, warmup={}, budget check disabled)",
+                         perf->medianFrameMs, perf->avgFrameMs, perf->minFrameMs, perf->maxFrameMs, perf->fps,
+                         perf->preprocessMs, perf->shadowPrepMs, perf->renderMs, perf->warmupFrames);
         }
 
         return 0;

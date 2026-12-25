@@ -1,4 +1,5 @@
 #include "RayTracingRenderer.h"
+#include "AppUtils.h"
 
 #include <algorithm>
 #include <array>
@@ -402,9 +403,15 @@ struct RayTracingRenderer::Impl {
 
     DeviceBuffer vertexBuf;
     DeviceBuffer indexBuf;
+    unsigned int gasNumVertices = 0u;
+    unsigned int gasTriCount = 0u;
 
     DeviceBuffer gasOutputBuffer;
+    DeviceBuffer gasUpdateTempBuf;
     OptixTraversableHandle gasHandle = 0;
+    cudaEvent_t gasStartEvent = nullptr;
+    cudaEvent_t gasEndEvent = nullptr;
+    bool gasUpdateRecorded = false;
 
     std::array<cudaArray_t, kMaxSceneTextures> sceneTexArrays{};
     std::array<cudaTextureObject_t, kMaxSceneTextures> sceneTexObjects{};
@@ -458,6 +465,8 @@ struct RayTracingRenderer::Impl {
         // Force CUDA runtime context creation on the selected GPU before OptiX init.
         checkCuda(cudaFree(nullptr), "cudaFree(nullptr)");
         checkCuda(cudaStreamCreate(&stream), "cudaStreamCreate");
+        checkCuda(cudaEventCreate(&gasStartEvent), "cudaEventCreate(gasStart)");
+        checkCuda(cudaEventCreate(&gasEndEvent), "cudaEventCreate(gasEnd)");
 
         checkOptix(optixInit(), "optixInit");
 
@@ -723,6 +732,8 @@ struct RayTracingRenderer::Impl {
 
         vertexBuf.upload(packedVertices.data(), packedVertices.size() * sizeof(RtVertex));
         indexBuf.upload(packedIndices.data(), packedIndices.size() * sizeof(uint4));
+        gasNumVertices = static_cast<unsigned int>(numVertices);
+        gasTriCount = static_cast<unsigned int>(triCount);
 
         uploadSceneTextures(*ctx.scene);
 
@@ -733,17 +744,17 @@ struct RayTracingRenderer::Impl {
         buildInput.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
         buildInput.triangleArray.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
         buildInput.triangleArray.vertexStrideInBytes = sizeof(RtVertex);
-        buildInput.triangleArray.numVertices = static_cast<unsigned int>(numVertices);
+        buildInput.triangleArray.numVertices = gasNumVertices;
         buildInput.triangleArray.vertexBuffers = &vertexPtr;
         buildInput.triangleArray.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
         buildInput.triangleArray.indexStrideInBytes = sizeof(uint4);
-        buildInput.triangleArray.numIndexTriplets = static_cast<unsigned int>(triCount);
+        buildInput.triangleArray.numIndexTriplets = gasTriCount;
         buildInput.triangleArray.indexBuffer = indexBuf.devicePtr();
         buildInput.triangleArray.flags = triangleFlags.data();
         buildInput.triangleArray.numSbtRecords = 1u;
 
         OptixAccelBuildOptions accelOptions{};
-        accelOptions.buildFlags = OPTIX_BUILD_FLAG_PREFER_FAST_TRACE | OPTIX_BUILD_FLAG_ALLOW_COMPACTION;
+        accelOptions.buildFlags = OPTIX_BUILD_FLAG_PREFER_FAST_TRACE | OPTIX_BUILD_FLAG_ALLOW_UPDATE;
         accelOptions.operation = OPTIX_BUILD_OPERATION_BUILD;
 
         OptixAccelBufferSizes gasBufferSizes{};
@@ -752,39 +763,47 @@ struct RayTracingRenderer::Impl {
 
         DeviceBuffer tempBuf;
         tempBuf.allocate(gasBufferSizes.tempSizeInBytes);
-        DeviceBuffer uncompactedBuf;
-        uncompactedBuf.allocate(gasBufferSizes.outputSizeInBytes);
-        DeviceBuffer compactedSizeBuf;
-        compactedSizeBuf.allocate(sizeof(std::uint64_t));
+        gasOutputBuffer.allocate(gasBufferSizes.outputSizeInBytes);
+        gasUpdateTempBuf.allocate(std::max<size_t>(gasBufferSizes.tempUpdateSizeInBytes, 16uz));
 
-        OptixAccelEmitDesc emitDesc{};
-        emitDesc.type = OPTIX_PROPERTY_TYPE_COMPACTED_SIZE;
-        emitDesc.result = compactedSizeBuf.devicePtr();
-
-        OptixTraversableHandle uncompactedHandle = 0;
         checkOptix(optixAccelBuild(optixContext, stream, &accelOptions, &buildInput, 1u, tempBuf.devicePtr(),
-                                   tempBuf.sizeBytes, uncompactedBuf.devicePtr(), uncompactedBuf.sizeBytes,
-                                   &uncompactedHandle, &emitDesc, 1u),
+                                   tempBuf.sizeBytes, gasOutputBuffer.devicePtr(), gasOutputBuffer.sizeBytes,
+                                   &gasHandle, nullptr, 0u),
                    "optixAccelBuild");
         checkCuda(cudaStreamSynchronize(stream), "cudaStreamSynchronize(GAS build)");
 
-        std::uint64_t compactedSize = 0u;
-        checkCuda(cudaMemcpy(&compactedSize, compactedSizeBuf.ptr, sizeof(compactedSize), cudaMemcpyDeviceToHost),
-                  "cudaMemcpy(compacted size)");
-
-        if (compactedSize > 0u && compactedSize < gasBufferSizes.outputSizeInBytes) {
-            gasOutputBuffer.allocate(static_cast<size_t>(compactedSize));
-            checkOptix(optixAccelCompact(optixContext, stream, uncompactedHandle, gasOutputBuffer.devicePtr(),
-                                         gasOutputBuffer.sizeBytes, &gasHandle),
-                       "optixAccelCompact");
-            checkCuda(cudaStreamSynchronize(stream), "cudaStreamSynchronize(GAS compact)");
-        } else {
-            gasOutputBuffer = std::move(uncompactedBuf);
-            gasHandle = uncompactedHandle;
-        }
-
         const float sceneExtent = glm::length(ctx.sceneMaxBounds - ctx.sceneMinBounds);
         rayBias = std::max(1e-4f, sceneExtent * 2e-5f);
+    }
+
+    void updateGas() {
+        const CUdeviceptr vertexPtr = vertexBuf.devicePtr();
+        const std::array<unsigned int, 1> triangleFlags{OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT};
+
+        OptixBuildInput buildInput{};
+        buildInput.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
+        buildInput.triangleArray.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
+        buildInput.triangleArray.vertexStrideInBytes = sizeof(RtVertex);
+        buildInput.triangleArray.numVertices = gasNumVertices;
+        buildInput.triangleArray.vertexBuffers = &vertexPtr;
+        buildInput.triangleArray.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
+        buildInput.triangleArray.indexStrideInBytes = sizeof(uint4);
+        buildInput.triangleArray.numIndexTriplets = gasTriCount;
+        buildInput.triangleArray.indexBuffer = indexBuf.devicePtr();
+        buildInput.triangleArray.flags = triangleFlags.data();
+        buildInput.triangleArray.numSbtRecords = 1u;
+
+        OptixAccelBuildOptions accelOptions{};
+        accelOptions.buildFlags = OPTIX_BUILD_FLAG_PREFER_FAST_TRACE | OPTIX_BUILD_FLAG_ALLOW_UPDATE;
+        accelOptions.operation = OPTIX_BUILD_OPERATION_UPDATE;
+
+        checkCuda(cudaEventRecord(gasStartEvent, stream), "cudaEventRecord(gasStart)");
+        checkOptix(optixAccelBuild(optixContext, stream, &accelOptions, &buildInput, 1u, gasUpdateTempBuf.devicePtr(),
+                                   gasUpdateTempBuf.sizeBytes, gasOutputBuffer.devicePtr(), gasOutputBuffer.sizeBytes,
+                                   &gasHandle, nullptr, 0u),
+                   "optixAccelBuild(update)");
+        checkCuda(cudaEventRecord(gasEndEvent, stream), "cudaEventRecord(gasEnd)");
+        gasUpdateRecorded = true;
     }
 
     void initHybridGlPipeline() {
@@ -1281,8 +1300,12 @@ struct RayTracingRenderer::Impl {
             cudaFreeHost(std::exchange(hostLaunchParams, nullptr));
         }
 
+        gasUpdateTempBuf.reset();
         gasOutputBuffer.reset();
         gasHandle = 0;
+        gasNumVertices = 0u;
+        gasTriCount = 0u;
+        gasUpdateRecorded = false;
 
         indexBuf.reset();
         vertexBuf.reset();
@@ -1315,6 +1338,12 @@ struct RayTracingRenderer::Impl {
         if (optixContext != nullptr) {
             optixDeviceContextDestroy(std::exchange(optixContext, nullptr));
         }
+        if (gasEndEvent != nullptr) {
+            cudaEventDestroy(std::exchange(gasEndEvent, nullptr));
+        }
+        if (gasStartEvent != nullptr) {
+            cudaEventDestroy(std::exchange(gasStartEvent, nullptr));
+        }
         if (stream != nullptr) {
             cudaStreamDestroy(std::exchange(stream, nullptr));
         }
@@ -1330,6 +1359,7 @@ struct RayTracingRenderer::Impl {
         const glm::mat4 lightView = glm::lookAt(lightWorld, ctx.lightAt, ctx.lightUp);
         const glm::mat4 lightMVP = lightProj * lightView * model;
 
+        beginShadowPrepGpuTiming();
         hybridShadowDepthFbo.bind();
         glViewport(0, 0, kHybridShadowMapSize, kHybridShadowMapSize);
         glDisable(GL_BLEND);
@@ -1345,6 +1375,7 @@ struct RayTracingRenderer::Impl {
         ctx.commonDepthOnlyShader.setUniform("MVP", lightMVP);
         ctx.sceneBuffers.drawGeometryOnly();
         glDisable(GL_POLYGON_OFFSET_FILL);
+        endShadowPrepGpuTiming();
 
         // Pass 2a: Camera depth pre-pass into outputFBO so Pass 2b runs strictly once per visible pixel.
         glBindFramebuffer(GL_FRAMEBUFFER, ctx.outputFBO);
@@ -1506,6 +1537,7 @@ void RayTracingRenderer::selectTechnique(AppContext &ctx, TechniqueId technique)
 void RayTracingRenderer::render(AppContext &ctx) {
     const bool isHybrid = (ctx.shadowParams.technique == TechniqueId::HybridRayTracing);
     impl->ensureInitializedInternal(ctx, isHybrid);
+    impl->gasUpdateRecorded = false;
 
     const glm::vec3 lightWorld = ctx.computeLightPosition();
     const glm::mat4 proj = ctx.cameraProjectionMatrix();
@@ -1575,6 +1607,7 @@ void RayTracingRenderer::render(AppContext &ctx) {
             checkCuda(cudaWaitExternalSemaphoresAsync(&impl->cudaExtSem, &waitParams, 1u, impl->stream),
                       "cudaWaitExternalSemaphoresAsync(hybrid)");
 
+            impl->updateGas();
             impl->launchHybridOptix(impl->sharedHybridBuf.cudaDevPtr, gridSize);
 
             ++impl->fenceValue;
@@ -1599,6 +1632,7 @@ void RayTracingRenderer::render(AppContext &ctx) {
             size_t mappedSize = 0uz;
             checkCuda(cudaGraphicsResourceGetMappedPointer(&devPtr, &mappedSize, impl->hybridBufResource),
                       "cudaGraphicsResourceGetMappedPointer(hybrid)");
+            impl->updateGas();
             impl->launchHybridOptix(devPtr, gridSize);
         } catch (...) {
             cudaGraphicsUnmapResources(1, &impl->hybridBufResource, impl->stream);
@@ -1620,6 +1654,7 @@ void RayTracingRenderer::render(AppContext &ctx) {
                       "cudaWaitExternalSemaphoresAsync(pure RT)");
         }
 
+        impl->updateGas();
         impl->launchPureRtOptix(ctx, impl->outputSurface);
 
         ++impl->fenceValue;
@@ -1660,6 +1695,7 @@ void RayTracingRenderer::render(AppContext &ctx) {
         outResDesc.res.array.array = mappedOutputArray;
         checkCuda(cudaCreateSurfaceObject(&tempOutputSurf, &outResDesc), "cudaCreateSurfaceObject(output)");
 
+        impl->updateGas();
         impl->launchPureRtOptix(ctx, tempOutputSurf);
         checkCuda(cudaStreamSynchronize(impl->stream), "cudaStreamSynchronize(fallback interop)");
     } catch (...) {
@@ -1677,6 +1713,21 @@ void RayTracingRenderer::render(AppContext &ctx) {
         glBlitNamedFramebuffer(impl->blitFbo, ctx.outputFBO, 0, 0, ctx.windowWidth, ctx.windowHeight, 0, 0,
                                ctx.windowWidth, ctx.windowHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
+}
+
+double RayTracingRenderer::readLastPreprocessMs() const noexcept {
+    if (!impl || !impl->gasUpdateRecorded || impl->gasStartEvent == nullptr || impl->gasEndEvent == nullptr) {
+        return 0.0;
+    }
+    impl->gasUpdateRecorded = false;
+    if (cudaEventSynchronize(impl->gasEndEvent) != cudaSuccess) {
+        return 0.0;
+    }
+    float ms = 0.0f;
+    if (cudaEventElapsedTime(&ms, impl->gasStartEvent, impl->gasEndEvent) != cudaSuccess) {
+        return 0.0;
+    }
+    return static_cast<double>(ms);
 }
 
 void RayTracingRenderer::cleanup() {
@@ -1709,6 +1760,10 @@ void RayTracingRenderer::selectTechnique(AppContext &ctx, TechniqueId technique)
 
 void RayTracingRenderer::render([[maybe_unused]] AppContext &ctx) {
     throw std::runtime_error("OptiX ray tracing is not enabled in this build.");
+}
+
+double RayTracingRenderer::readLastPreprocessMs() const noexcept {
+    return 0.0;
 }
 
 void RayTracingRenderer::cleanup() {}

@@ -18,6 +18,7 @@ class RayTracingRenderer {
     void ensureInitialized(AppContext &ctx);
     void selectTechnique(AppContext &ctx, TechniqueId technique);
     void render(AppContext &ctx);
+    [[nodiscard]] double readLastPreprocessMs() const noexcept;
     void cleanup();
 
     [[nodiscard]] static bool isSupported() noexcept;

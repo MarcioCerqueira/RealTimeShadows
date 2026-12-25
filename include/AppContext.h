@@ -79,6 +79,7 @@ struct AppContext {
     Pba2DCompute pba2D;
 
     void initCommonResources(const std::filesystem::path &configurationFile);
+    void recomputeSceneBounds() noexcept;
     [[nodiscard]] glm::vec3 computeLightPosition() const;
     [[nodiscard]] glm::mat4 applySceneTransform(const glm::mat4 &baseModel) const;
     [[nodiscard]] glm::mat4 cameraProjectionMatrix() const;

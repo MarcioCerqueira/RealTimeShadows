@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -10,6 +11,7 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include "AppUtils.h"
 
 namespace {
 
@@ -85,6 +87,7 @@ void ShadowVolumesRenderer::ensureInitialized(AppContext &ctx) {
 
 void ShadowVolumesRenderer::buildAdjacencyAndBvh(const Mesh &mesh) {
     bvhNodes.clear();
+    bvhTris.clear();
     adjacencyIndexCount = 0;
 
     const auto &pts = mesh.getPointCloud();
@@ -290,6 +293,8 @@ void ShadowVolumesRenderer::buildAdjacencyAndBvh(const Mesh &mesh) {
 
         const size_t count = end - begin;
         if (depth >= kMaxBvhDepth || count <= kMinLeafTriangles) {
+            bvhNodes[static_cast<size_t>(nodeIdx)].triBegin = static_cast<std::uint32_t>(begin);
+            bvhNodes[static_cast<size_t>(nodeIdx)].triEnd = static_cast<std::uint32_t>(end);
             return nodeIdx;
         }
 
@@ -315,6 +320,65 @@ void ShadowVolumesRenderer::buildAdjacencyAndBvh(const Mesh &mesh) {
         return nodeIdx;
     };
     buildNode(buildNode, 0uz, triOrder.size(), 0);
+    bvhTris.resize(triOrder.size());
+    for (size_t i = 0uz; i < triOrder.size(); i++) {
+        bvhTris[i] = validTris[triOrder[i]];
+    }
+}
+
+void ShadowVolumesRenderer::refitBvh(const Mesh &mesh) noexcept {
+    if (bvhNodes.empty()) {
+        return;
+    }
+    const auto &pts = mesh.getPointCloud();
+    if (pts.empty()) {
+        return;
+    }
+
+    auto loadPos = [&pts](std::uint32_t idx) noexcept {
+        const size_t base = static_cast<size_t>(idx) * 3uz;
+        return glm::vec3(pts[base + 0uz], pts[base + 1uz], pts[base + 2uz]);
+    };
+
+    // Nodes are stored in pre-order (parent index < child indices), so reverse iteration is bottom-up.
+    for (size_t i = bvhNodes.size(); i > 0uz; i--) {
+        BvhNode &node = bvhNodes[i - 1uz];
+        if (node.leftChild < 0 && node.rightChild < 0) {
+            if (node.triBegin >= node.triEnd || node.triEnd > bvhTris.size()) {
+                continue;
+            }
+            const auto &firstTri = bvhTris[node.triBegin];
+            glm::vec3 minB = loadPos(firstTri[0]);
+            glm::vec3 maxB = minB;
+            minB = glm::min(minB, loadPos(firstTri[1]));
+            maxB = glm::max(maxB, loadPos(firstTri[1]));
+            minB = glm::min(minB, loadPos(firstTri[2]));
+            maxB = glm::max(maxB, loadPos(firstTri[2]));
+            for (std::uint32_t t = node.triBegin + 1u; t < node.triEnd; t++) {
+                const auto &tri = bvhTris[t];
+                const glm::vec3 p0 = loadPos(tri[0]);
+                const glm::vec3 p1 = loadPos(tri[1]);
+                const glm::vec3 p2 = loadPos(tri[2]);
+                minB = glm::min(minB, glm::min(glm::min(p0, p1), p2));
+                maxB = glm::max(maxB, glm::max(glm::max(p0, p1), p2));
+            }
+            node.minBounds = minB;
+            node.maxBounds = maxB;
+        } else if (node.leftChild >= 0 && node.rightChild >= 0) {
+            const BvhNode &left = bvhNodes[static_cast<size_t>(node.leftChild)];
+            const BvhNode &right = bvhNodes[static_cast<size_t>(node.rightChild)];
+            node.minBounds = glm::min(left.minBounds, right.minBounds);
+            node.maxBounds = glm::max(left.maxBounds, right.maxBounds);
+        } else if (node.leftChild >= 0) {
+            const BvhNode &left = bvhNodes[static_cast<size_t>(node.leftChild)];
+            node.minBounds = left.minBounds;
+            node.maxBounds = left.maxBounds;
+        } else {
+            const BvhNode &right = bvhNodes[static_cast<size_t>(node.rightChild)];
+            node.minBounds = right.minBounds;
+            node.maxBounds = right.maxBounds;
+        }
+    }
 }
 
 void ShadowVolumesRenderer::ensureStencilTarget(int width, int height) {
@@ -455,6 +519,11 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     ensureInitialized(ctx);
     ensureStencilTarget(ctx.windowWidth, ctx.windowHeight);
 
+    const auto preStart = std::chrono::steady_clock::now();
+    refitBvh(*ctx.scene);
+    const auto preEnd = std::chrono::steady_clock::now();
+    recordFramePreprocessMs(std::chrono::duration<double, std::milli>(preEnd - preStart).count());
+
     const glm::vec3 lightWorld = ctx.computeLightPosition();
     const glm::mat4 proj = ctx.cameraProjectionMatrix();
     const glm::mat4 view = ctx.cameraViewMatrix();
@@ -559,6 +628,7 @@ void ShadowVolumesRenderer::cleanup() {
     stencilWidth = 0;
     stencilHeight = 0;
     bvhNodes.clear();
+    bvhTris.clear();
 
     if (std::exchange(initialized, false)) {
         phongShader.reset();

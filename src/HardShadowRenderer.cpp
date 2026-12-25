@@ -1,9 +1,11 @@
 #include "HardShadowRenderer.h"
 
+#include <chrono>
 #include <cmath>
 #include <ranges>
 #include <utility>
 #include <glm/gtc/matrix_inverse.hpp>
+#include "AppUtils.h"
 
 namespace {
 
@@ -374,10 +376,19 @@ void HardShadowRenderer::render(AppContext &ctx) {
     params.shadowIntensity = ctx.shadowIntensity;
     params.penumbraSize = ctx.penumbraSize;
 
+    if (params.isHardMomentOrExp()) {
+        const auto preStart = std::chrono::steady_clock::now();
+        ctx.recomputeSceneBounds();
+        const auto preEnd = std::chrono::steady_clock::now();
+        recordFramePreprocessMs(std::chrono::duration<double, std::milli>(preEnd - preStart).count());
+    }
+
+    beginShadowPrepGpuTiming();
     renderShadowMap(ctx);
     if (params.isHardMomentOrExp()) {
         filterShadowMap(ctx);
     }
+    endShadowPrepGpuTiming();
 
     const glm::vec3 lightWorld = ctx.computeLightPosition();
     if (params.technique == TechniqueId::EDTSM) {

@@ -43,7 +43,7 @@ else()
     set(RTS_ACTIVE_TEST_RESOLUTIONS "${RTS_TEST_RESOLUTIONS}")
 endif()
 
-function(rts_add_render_test scene_config scene_stem res_width res_height res_tag res_label res_dir test_suffix target technique output_filename frames max_frame_ms timeout_sec category labels)
+function(rts_add_render_test scene_config scene_stem res_width res_height res_tag res_label res_dir test_suffix target technique output_filename warmup_frames frames max_frame_ms timeout_sec category labels)
     set(full_test_name "${scene_stem}_${res_tag}_${test_suffix}")
     add_test(
         NAME ${full_test_name}
@@ -53,6 +53,7 @@ function(rts_add_render_test scene_config scene_stem res_width res_height res_ta
             "${res_dir}/${output_filename}"
             --technique "${technique}"
             --category "${category}"
+            --warmup "${warmup_frames}"
             --frames "${frames}"
             --width "${res_width}"
             --height "${res_height}"
@@ -69,7 +70,7 @@ function(rts_add_render_test scene_config scene_stem res_width res_height res_ta
     )
 endfunction()
 
-function(rts_add_binary_hard_shadow_test scene_config scene_stem res_width res_height res_tag res_label res_dir ref_image ref_fixture test_suffix target technique output_filename frames max_frame_ms timeout_sec labels min_psnr min_ssim)
+function(rts_add_binary_hard_shadow_test scene_config scene_stem res_width res_height res_tag res_label res_dir ref_image ref_fixture test_suffix target technique output_filename warmup_frames frames max_frame_ms timeout_sec labels min_psnr min_ssim)
     set(full_test_name "${scene_stem}_${res_tag}_${test_suffix}")
     set(extra_args "")
     if(RTS_HAS_OPTIX)
@@ -87,6 +88,7 @@ function(rts_add_binary_hard_shadow_test scene_config scene_stem res_width res_h
             "${res_dir}/${output_filename}"
             --technique "${technique}"
             --category "HardShadow"
+            --warmup "${warmup_frames}"
             --frames "${frames}"
             --width "${res_width}"
             --height "${res_height}"
@@ -158,12 +160,14 @@ if(TARGET RealTimeShadows)
                 set(accurate_budget 40000)
                 set(std_timeout 120)
                 set(accurate_timeout 240)
+                set(rb_adaptive_frames 3)
             else()
                 set(hard_budget 500)
                 set(soft_budget 750)
                 set(accurate_budget 10000)
                 set(std_timeout 120)
                 set(accurate_timeout 120)
+                set(rb_adaptive_frames 5)
             endif()
 
             set(res_dir "${RTS_TEST_OUTPUT_DIR}/${scene_slug}/${res_tag}")
@@ -172,44 +176,44 @@ if(TARGET RealTimeShadows)
 
             # 1. Binary Hard Shadows (compared against OptiX ray-tracing reference)
             if(RTS_HAS_OPTIX)
-                rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" RayTracing_HardShadow RealTimeShadows RayTracing ray_tracing_hard.png 5 ${hard_budget} ${std_timeout} "HardShadow" "RayTracing;HardShadow")
+                rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" RayTracing_HardShadow RealTimeShadows RayTracing ray_tracing_hard.png 5 20 ${hard_budget} ${std_timeout} "HardShadow" "RayTracing;HardShadow")
                 set_tests_properties("${scene_stem}_${res_tag}_RayTracing_HardShadow" PROPERTIES FIXTURES_SETUP "${ref_fixture}")
-                rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" HybridRayTracing_HardShadow RealTimeShadows HybridRayTracing hybrid_ray_tracing_hard.png 5 ${hard_budget} ${std_timeout} "HybridRayTracing;HardShadow" 35.0 0.98)
+                rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" HybridRayTracing_HardShadow RealTimeShadows HybridRayTracing hybrid_ray_tracing_hard.png 5 20 ${hard_budget} ${std_timeout} "HybridRayTracing;HardShadow" 35.0 0.98)
             endif()
 
-            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowMapping_TraditionalSM       RealTimeShadows TraditionalSM       shadow_mapping_traditional.png           5 ${hard_budget} ${std_timeout} "ShadowMapping;HardShadow"      20.0 0.90)
-            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowMapping_ConservativeSMSR    RealTimeShadows ConservativeSMSR    shadow_mapping_conservative_smsr.png     5 ${hard_budget} ${std_timeout} "ShadowMapping;HardShadow;RBSM" 20.0 0.90)
-            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowMapping_NonConservativeSMSR RealTimeShadows NonConservativeSMSR shadow_mapping_non_conservative_smsr.png 5 ${hard_budget} ${std_timeout} "ShadowMapping;HardShadow;RBSM" 20.0 0.90)
-            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowVolumes_HardShadow          RealTimeShadows ShadowVolumes       shadow_volumes_hard.png                  5 ${hard_budget} ${std_timeout} "ShadowVolumes;HardShadow"      ${sv_min_psnr} ${sv_min_ssim})
+            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowMapping_TraditionalSM       RealTimeShadows TraditionalSM       shadow_mapping_traditional.png           5 20 ${hard_budget} ${std_timeout} "ShadowMapping;HardShadow"      20.0 0.90)
+            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowMapping_ConservativeSMSR    RealTimeShadows ConservativeSMSR    shadow_mapping_conservative_smsr.png     5 20 ${hard_budget} ${std_timeout} "ShadowMapping;HardShadow;RBSM" 20.0 0.90)
+            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowMapping_NonConservativeSMSR RealTimeShadows NonConservativeSMSR shadow_mapping_non_conservative_smsr.png 5 20 ${hard_budget} ${std_timeout} "ShadowMapping;HardShadow;RBSM" 20.0 0.90)
+            rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowVolumes_HardShadow          RealTimeShadows ShadowVolumes       shadow_volumes_hard.png                  5 20 ${hard_budget} ${std_timeout} "ShadowVolumes;HardShadow"      ${sv_min_psnr} ${sv_min_ssim})
 
             # 2. Filtered Hard Shadows (non-binary; excluded from ray-tracing reference comparison)
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_BilinearPCF   RealTimeShadows BilinearPCF   shadow_mapping_bilinear_pcf.png    5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;PCF")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_TricubicPCF   RealTimeShadows TricubicPCF   shadow_mapping_tricubic_pcf.png    5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;PCF")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_VSM           RealTimeShadows VSM           shadow_mapping_vsm.png             5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;VSM")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_ESM           RealTimeShadows ESM           shadow_mapping_esm.png             5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;ESM")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_EVSM          RealTimeShadows EVSM          shadow_mapping_evsm.png            5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;VSM;ESM")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_MSM           RealTimeShadows MSM           shadow_mapping_msm.png             5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;MSM")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_RSMSS         RealTimeShadows RSMSS         shadow_mapping_rsmss.png           5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_RPCFPlusSMSR  RealTimeShadows RPCFPlusSMSR  shadow_mapping_rpcf_plus_smsr.png  5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM;PCF")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_RPCFPlusRSMSS RealTimeShadows RPCFPlusRSMSS shadow_mapping_rpcf_plus_rsmss.png 5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM;PCF")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_EDTSM         RealTimeShadows EDTSM         shadow_mapping_edtsm.png           5 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM;EDTSM")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_BilinearPCF   RealTimeShadows BilinearPCF   shadow_mapping_bilinear_pcf.png    5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;PCF")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_TricubicPCF   RealTimeShadows TricubicPCF   shadow_mapping_tricubic_pcf.png    5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;PCF")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_VSM           RealTimeShadows VSM           shadow_mapping_vsm.png             5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;VSM")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_ESM           RealTimeShadows ESM           shadow_mapping_esm.png             5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;ESM")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_EVSM          RealTimeShadows EVSM          shadow_mapping_evsm.png            5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;VSM;ESM")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_MSM           RealTimeShadows MSM           shadow_mapping_msm.png             5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;MSM")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_RSMSS         RealTimeShadows RSMSS         shadow_mapping_rsmss.png           5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_RPCFPlusSMSR  RealTimeShadows RPCFPlusSMSR  shadow_mapping_rpcf_plus_smsr.png  5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM;PCF")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_RPCFPlusRSMSS RealTimeShadows RPCFPlusRSMSS shadow_mapping_rpcf_plus_rsmss.png 5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM;PCF")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" ShadowMapping_EDTSM         RealTimeShadows EDTSM         shadow_mapping_edtsm.png           5 15 ${hard_budget} ${std_timeout} "FilteredHardShadow" "ShadowMapping;FilteredHardShadow;RBSM;EDTSM")
 
             # 3. Soft Shadow Mapping (15 unchanged baseline techniques)
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_PCSS               RealTimeShadows PCSS               soft_shadow_mapping_pcss.png                 5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SAVSM              RealTimeShadows SAVSM              soft_shadow_mapping_savsm.png                5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_VSSM               RealTimeShadows VSSM               soft_shadow_mapping_vssm.png                 5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_ESSM               RealTimeShadows ESSM               soft_shadow_mapping_essm.png                 5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_MSSM               RealTimeShadows MSSM               soft_shadow_mapping_mssm.png                 5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_RBSSM              RealTimeShadows RBSSM              soft_shadow_mapping_rbssm.png                5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_EDTSSM             RealTimeShadows EDTSSM             soft_shadow_mapping_edtssm.png               5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSPCSS             RealTimeShadows SSPCSS             soft_shadow_mapping_sspcss.png               5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSABSS             RealTimeShadows SSABSS             soft_shadow_mapping_ssabss.png               5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSSM               RealTimeShadows SSSM               soft_shadow_mapping_sssm.png                 5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSRBSSM            RealTimeShadows SSRBSSM            soft_shadow_mapping_ssrbssm.png              5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSEDTSSM           RealTimeShadows SSEDTSSM           soft_shadow_mapping_ssedtssm.png             5 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_MonteCarlo         RealTimeShadows MonteCarlo         soft_shadow_mapping_monte_carlo.png          2 ${accurate_budget} ${accurate_timeout} "SoftShadow" "SoftShadowMapping;AccurateSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_AdaptiveSampling   RealTimeShadows AdaptiveSampling   soft_shadow_mapping_adaptive_sampling.png    2 ${accurate_budget} ${accurate_timeout} "SoftShadow" "SoftShadowMapping;AccurateSoftShadow")
-            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_RBAdaptiveSampling RealTimeShadows RBAdaptiveSampling soft_shadow_mapping_rb_adaptive_sampling.png 2 ${accurate_budget} ${accurate_timeout} "SoftShadow" "SoftShadowMapping;AccurateSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_PCSS               RealTimeShadows PCSS               soft_shadow_mapping_pcss.png                 5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SAVSM              RealTimeShadows SAVSM              soft_shadow_mapping_savsm.png                5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_VSSM               RealTimeShadows VSSM               soft_shadow_mapping_vssm.png                 5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_ESSM               RealTimeShadows ESSM               soft_shadow_mapping_essm.png                 5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_MSSM               RealTimeShadows MSSM               soft_shadow_mapping_mssm.png                 5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_RBSSM              RealTimeShadows RBSSM              soft_shadow_mapping_rbssm.png                5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_EDTSSM             RealTimeShadows EDTSSM             soft_shadow_mapping_edtssm.png               5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;PlausibleSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSPCSS             RealTimeShadows SSPCSS             soft_shadow_mapping_sspcss.png               5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSABSS             RealTimeShadows SSABSS             soft_shadow_mapping_ssabss.png               5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSSM               RealTimeShadows SSSM               soft_shadow_mapping_sssm.png                 5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSRBSSM            RealTimeShadows SSRBSSM            soft_shadow_mapping_ssrbssm.png              5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_SSEDTSSM           RealTimeShadows SSEDTSSM           soft_shadow_mapping_ssedtssm.png             5 15 ${soft_budget}     ${std_timeout}      "SoftShadow" "SoftShadowMapping;ScreenSpaceSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_MonteCarlo         RealTimeShadows MonteCarlo         soft_shadow_mapping_monte_carlo.png          3 5  ${accurate_budget} ${accurate_timeout} "SoftShadow" "SoftShadowMapping;AccurateSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_AdaptiveSampling   RealTimeShadows AdaptiveSampling   soft_shadow_mapping_adaptive_sampling.png    3 5  ${accurate_budget} ${accurate_timeout} "SoftShadow" "SoftShadowMapping;AccurateSoftShadow")
+            rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" SoftShadowMapping_RBAdaptiveSampling RealTimeShadows RBAdaptiveSampling soft_shadow_mapping_rb_adaptive_sampling.png 2 ${rb_adaptive_frames} ${accurate_budget} ${accurate_timeout} "SoftShadow" "SoftShadowMapping;AccurateSoftShadow")
         endforeach()
     endforeach()
 endif()

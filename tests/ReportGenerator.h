@@ -11,7 +11,7 @@
 inline constexpr std::string_view kMetricsCsvHeader =
     "test_name,technique,category,scene,width,height,frames,median_frame_ms,avg_frame_ms,min_frame_ms,max_frame_ms,fps,"
     "budget_ms,mean_luma,stddev_luma,reference_image,psnr_db,ssim,rmse,diff_pixel_pct,diff_image,status,updated_at,"
-    "output_image";
+    "output_image,preprocess_ms,shadow_prep_ms,render_ms";
 
 struct ReportRow {
     std::string testName;
@@ -38,6 +38,9 @@ struct ReportRow {
     std::string status;
     std::string updatedAt;
     std::string outputImage;
+    double preprocessMs = 0.0;
+    double shadowPrepMs = 0.0;
+    double renderMs = 0.0;
 };
 
 [[nodiscard]] std::vector<ReportRow> parseMetricsCsv(std::string_view csvContent);

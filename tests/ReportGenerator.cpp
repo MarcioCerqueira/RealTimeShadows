@@ -26,7 +26,8 @@
 
 namespace {
 
-constexpr size_t kExpectedColumns = 24uz;
+constexpr size_t kLegacyColumns = 24uz;
+constexpr size_t kExpectedColumns = 27uz;
 
 std::optional<int> parseInt(std::string_view text) {
     if (text.empty()) {
@@ -275,7 +276,7 @@ std::vector<ReportRow> parseMetricsCsv(std::string_view csvContent) {
             continue;
         }
         const auto cols = splitCsvLine(line);
-        if (cols.size() != kExpectedColumns) {
+        if (cols.size() != kExpectedColumns && cols.size() != kLegacyColumns) {
             continue;
         }
 
@@ -304,6 +305,15 @@ std::vector<ReportRow> parseMetricsCsv(std::string_view csvContent) {
         row.status = std::string(cols[21]);
         row.updatedAt = std::string(cols[22]);
         row.outputImage = std::string(cols[23]);
+        if (cols.size() == kExpectedColumns) {
+            row.preprocessMs = parseDouble(cols[24]).value_or(0.0);
+            row.shadowPrepMs = parseDouble(cols[25]).value_or(0.0);
+            row.renderMs = parseDouble(cols[26]).value_or(0.0);
+        } else {
+            row.preprocessMs = 0.0;
+            row.shadowPrepMs = 0.0;
+            row.renderMs = row.medianFrameMs;
+        }
         rows.push_back(std::move(row));
     }
     return rows;
@@ -611,6 +621,7 @@ tbody tr:hover { background: rgba(56, 189, 248, 0.08); }
     html.append(std::format("<div class=\"meta\">"
                             "<span class=\"chip\">Scenes: {}</span>"
                             "<span class=\"chip\">Resolutions: {}</span>"
+                            "<span class=\"chip\">Mode: Dynamic / Deforming Scene</span>"
                             "<span class=\"chip chip-rt\">Reference: Inline OptiX RT Cores (Binary Only)</span>"
                             "<span class=\"chip\">Updated: {}</span>"
                             "</div></div>\n",
@@ -659,6 +670,25 @@ tbody tr:hover { background: rgba(56, 189, 248, 0.08); }
   <h2 id="qualityErrorTitle">Visual Quality (PSNR) &amp; Error Rate</h2>
   <div id="qualityErrorBody"></div>
 </section>
+<section class="card" id="breakdownCard">
+  <div class="card-head">
+    <h2 id="breakdownTitle">Per-Frame Timing Breakdown (Dynamic vs. Static Estimate)</h2>
+    <div class="legend">
+      <span class="legend-item"><span class="legend-swatch" style="background:#f97316"></span>Pre-process (deforming mesh)</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:#38bdf8"></span>Shadow Prep (light-space)</span>
+      <span class="legend-item"><span class="legend-swatch" style="background:#a78bfa"></span>Render &amp; Shading</span>
+    </div>
+  </div>
+  <p style="margin:0 0 12px;font-size:0.82rem;color:#94a3b8">
+    Each benchmarked frame includes per-frame pre-processing required for dynamic/deforming meshes (fixed topology):
+    <strong>Total Dynamic</strong> = <strong>Pre-process</strong> (OptiX GAS refit / Shadow Volumes BVH refit / scene bounds)
+    + <strong>Shadow Prep</strong> (shadow map, filter, SAT, HSM, or quadtree passes)
+    + <strong>Render &amp; Shading</strong>.
+    Subtract <em>Pre-process</em> to estimate static-geometry cost, or subtract <em>Pre-process + Shadow Prep</em> to estimate a fully static scene.
+  </p>
+  <div id="breakdownChartBody"></div>
+  <div class="table-wrap" style="margin-top:14px" id="breakdownTableBody"></div>
+</section>
 <section class="card" id="resScalingCard">
   <div class="card-head">
     <h2 id="resScalingTitle">Resolution Scaling Comparison (HD / Full HD / 4K)</h2>
@@ -694,23 +724,24 @@ const ROWS = [
     for (size_t i = 0uz; i < rows.size(); ++i) {
         const ReportRow &r = rows[i];
         const std::string resKey = std::format("{}x{}", r.width, r.height);
-        html.append(
-            std::format("{{\"testName\":\"{}\",\"technique\":\"{}\",\"rawTechnique\":\"{}\",\"category\":\"{}\","
-                        "\"catKey\":\"{}\",\"catLabel\":\"{}\",\"badgeClass\":\"{}\",\"color\":\"{}\","
-                        "\"isRt\":{},\"isSv\":{},\"scene\":\"{}\",\"width\":{},\"height\":{},\"res\":\"{}\","
-                        "\"frames\":{},\"medianMs\":{:.3f},\"avgMs\":{:.3f},\"minMs\":{:.3f},\"maxMs\":{:.3f},"
-                        "\"fps\":{:.2f},\"budgetMs\":\"{}\",\"meanLuma\":{:.2f},\"stddevLuma\":{:.2f},"
-                        "\"psnr\":{},\"ssim\":{},\"rmse\":{},\"diffPct\":{},\"refImg\":\"{}\",\"diffImg\":\"{}\","
-                        "\"outImg\":\"{}\",\"status\":\"{}\",\"updatedAt\":\"{}\"}}{}\n",
-                        jsonEscape(r.testName), jsonEscape(displayTechniqueName(r)), jsonEscape(r.technique),
-                        jsonEscape(r.category), categoryKey(r), jsonEscape(categoryLabel(r)), categoryBadgeClass(r),
-                        pointColor(r), isRayTracingRow(r) ? "true" : "false", isShadowVolumesRow(r) ? "true" : "false",
-                        jsonEscape(sceneShortLabel(r.scene)), r.width, r.height, jsonEscape(resKey), r.frames,
-                        r.medianFrameMs, r.avgFrameMs, r.minFrameMs, r.maxFrameMs, r.fps, jsonEscape(r.budgetMs),
-                        r.meanLuma, r.stddevLuma, formatJsonOptDouble(r.psnrDb, 2), formatJsonOptDouble(r.ssim, 5),
-                        formatJsonOptDouble(r.rmse, 3), formatJsonOptDouble(r.diffPixelPct, 3),
-                        jsonEscape(r.referenceImage), jsonEscape(r.diffImage), jsonEscape(r.outputImage),
-                        jsonEscape(r.status), jsonEscape(r.updatedAt), (i + 1uz < rows.size()) ? "," : ""));
+        html.append(std::format(
+            "{{\"testName\":\"{}\",\"technique\":\"{}\",\"rawTechnique\":\"{}\",\"category\":\"{}\","
+            "\"catKey\":\"{}\",\"catLabel\":\"{}\",\"badgeClass\":\"{}\",\"color\":\"{}\","
+            "\"isRt\":{},\"isSv\":{},\"scene\":\"{}\",\"width\":{},\"height\":{},\"res\":\"{}\","
+            "\"frames\":{},\"medianMs\":{:.3f},\"avgMs\":{:.3f},\"minMs\":{:.3f},\"maxMs\":{:.3f},"
+            "\"fps\":{:.2f},\"budgetMs\":\"{}\",\"meanLuma\":{:.2f},\"stddevLuma\":{:.2f},"
+            "\"psnr\":{},\"ssim\":{},\"rmse\":{},\"diffPct\":{},\"refImg\":\"{}\",\"diffImg\":\"{}\","
+            "\"outImg\":\"{}\",\"status\":\"{}\",\"updatedAt\":\"{}\","
+            "\"preMs\":{:.3f},\"shadowPrepMs\":{:.3f},\"renderMs\":{:.3f}}}{}\n",
+            jsonEscape(r.testName), jsonEscape(displayTechniqueName(r)), jsonEscape(r.technique),
+            jsonEscape(r.category), categoryKey(r), jsonEscape(categoryLabel(r)), categoryBadgeClass(r), pointColor(r),
+            isRayTracingRow(r) ? "true" : "false", isShadowVolumesRow(r) ? "true" : "false",
+            jsonEscape(sceneShortLabel(r.scene)), r.width, r.height, jsonEscape(resKey), r.frames, r.medianFrameMs,
+            r.avgFrameMs, r.minFrameMs, r.maxFrameMs, r.fps, jsonEscape(r.budgetMs), r.meanLuma, r.stddevLuma,
+            formatJsonOptDouble(r.psnrDb, 2), formatJsonOptDouble(r.ssim, 5), formatJsonOptDouble(r.rmse, 3),
+            formatJsonOptDouble(r.diffPixelPct, 3), jsonEscape(r.referenceImage), jsonEscape(r.diffImage),
+            jsonEscape(r.outputImage), jsonEscape(r.status), jsonEscape(r.updatedAt), r.preprocessMs, r.shadowPrepMs,
+            r.renderMs, (i + 1uz < rows.size()) ? "," : ""));
     }
 
     html.append(R"HTML(];
@@ -780,7 +811,8 @@ let modalMode = 'split';
 const tableSorts = {
   hard: { col: null, asc: true },
   filtered: { col: null, asc: true },
-  soft: { col: null, asc: true }
+  soft: { col: null, asc: true },
+  breakdown: { col: null, asc: true }
 };
 
 function ensureValidScene() {
@@ -1093,6 +1125,131 @@ function renderQualityError(filteredRows) {
   bodyEl.innerHTML = svg;
   bodyEl.querySelectorAll('.chart-bar').forEach(el => el.addEventListener('click', () => openModalByTest(el.dataset.test)));
 }
+)HTML");
+    html.append(R"HTML(
+function renderBreakdown(filteredRows) {
+  const titleEl = document.getElementById('breakdownTitle');
+  const chartEl = document.getElementById('breakdownChartBody');
+  const tableEl = document.getElementById('breakdownTableBody');
+
+  if (!filteredRows.length) {
+    titleEl.textContent = 'Per-Frame Timing Breakdown \u2014 ' + CAT_TITLES[activeCat];
+    chartEl.innerHTML = '<div class="empty-chart">No matching techniques for the current filters.</div>';
+    tableEl.innerHTML = '';
+    return;
+  }
+
+  const sorted = [...filteredRows].sort((a, b) => a.medianMs - b.medianMs);
+  const values = sorted.map(r => r.medianMs);
+  const isLog = useLogScale(values);
+  titleEl.textContent = 'Per-Frame Timing Breakdown (Dynamic vs. Static Estimate) \u2014 '
+    + CAT_TITLES[activeCat] + ' (' + shortRes(activeRes) + (isLog ? ', log scale' : '') + ')';
+
+  const minPos = Math.max(0.05, Math.min(...values.filter(v => v > 0), 0.5) * 0.5);
+  const maxMs = Math.max(...values, 0.5);
+  const logMin = Math.log10(minPos);
+  const logMax = Math.log10(Math.max(maxMs, minPos * 10));
+
+  const W = 1100, rowH = 22, padT = 10, padB = 14, labelW = 165, valueW = 210;
+  const barMaxW = W - labelW - valueW - 14;
+  const H = padT + padB + sorted.length * rowH;
+
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="chart-svg" role="img" aria-label="Per-frame timing breakdown stacked bar chart">';
+  sorted.forEach((r, i) => {
+    const y = padT + i * rowH;
+    const total = Math.max(r.medianMs, 0);
+    const norm = isLog
+      ? (Math.log10(Math.max(total, minPos)) - logMin) / Math.max(logMax - logMin, 1e-6)
+      : total / maxMs;
+    const totalW = Math.max(3, Math.min(1, norm) * barMaxW);
+    const denom = total > 0 ? total : 1;
+    const preW = (Math.max(0, r.preMs) / denom) * totalW;
+    const spW = (Math.max(0, r.shadowPrepMs) / denom) * totalW;
+    const renW = Math.max(0, totalW - preW - spW);
+    const pct = v => total > 0 ? ((v / total) * 100).toFixed(1) + '%' : '0.0%';
+
+    svg += '<g class="chart-bar" data-test="' + escHtml(r.testName) + '">'
+      + '<title>' + escHtml(r.technique) + ': Total ' + fmtMs(total)
+      + ' | Pre-process ' + fmtMs(r.preMs) + ' (' + pct(r.preMs) + ')'
+      + ' | Shadow Prep ' + fmtMs(r.shadowPrepMs) + ' (' + pct(r.shadowPrepMs) + ')'
+      + ' | Render ' + fmtMs(r.renderMs) + ' (' + pct(r.renderMs) + ')</title>'
+      + '<text x="' + (labelW - 10) + '" y="' + (y + 14) + '" fill="#cbd5e1" font-size="10.5" text-anchor="end">' + escHtml(r.technique) + '</text>';
+    let curX = labelW;
+    if (preW > 0.2) {
+      svg += '<rect x="' + curX.toFixed(1) + '" y="' + (y + 4) + '" width="' + preW.toFixed(1) + '" height="13" rx="2" fill="#f97316" opacity="0.95"/>';
+      curX += preW;
+    }
+    if (spW > 0.2) {
+      svg += '<rect x="' + curX.toFixed(1) + '" y="' + (y + 4) + '" width="' + spW.toFixed(1) + '" height="13" rx="2" fill="#38bdf8" opacity="0.92"/>';
+      curX += spW;
+    }
+    if (renW > 0.2) {
+      svg += '<rect x="' + curX.toFixed(1) + '" y="' + (y + 4) + '" width="' + renW.toFixed(1) + '" height="13" rx="2" fill="#a78bfa" opacity="0.9"/>';
+    }
+    const label = fmtMs(total) + '  (pre ' + fmtMs(r.preMs) + ', sp ' + fmtMs(r.shadowPrepMs) + ')';
+    svg += '<text x="' + (labelW + totalW + 8).toFixed(1) + '" y="' + (y + 14) + '" fill="#e2e8f0" font-size="9.5">' + escHtml(label) + '</text></g>';
+  });
+  svg += '</svg>';
+  chartEl.innerHTML = svg;
+  chartEl.querySelectorAll('.chart-bar').forEach(el => el.addEventListener('click', () => openModalByTest(el.dataset.test)));
+
+  const cols = [
+    { label: 'Technique', type: 'str', sortVal: r => r.technique },
+    { label: 'Dynamic Total (ms)', type: 'num', cls: 'num', sortVal: r => r.medianMs },
+    { label: 'Pre-process (ms / %)', type: 'num', cls: 'num', sortVal: r => r.preMs },
+    { label: 'Shadow Prep (ms / %)', type: 'num', cls: 'num', sortVal: r => r.shadowPrepMs },
+    { label: 'Render & Shading (ms / %)', type: 'num', cls: 'num', sortVal: r => r.renderMs },
+    { label: 'Est. Static Geom (ms)', type: 'num', cls: 'num', sortVal: r => Math.max(0, r.medianMs - r.preMs) },
+    { label: 'Est. Static Scene (ms)', type: 'num', cls: 'num', sortVal: r => r.renderMs }
+  ];
+  const st = tableSorts.breakdown;
+  const rowsSorted = [...filteredRows];
+  if (st.col !== null && cols[st.col]) {
+    const col = cols[st.col];
+    rowsSorted.sort((a, b) => {
+      const va = col.sortVal(a);
+      const vb = col.sortVal(b);
+      if (col.type === 'num') return st.asc ? (va - vb) : (vb - va);
+      return st.asc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+    });
+  } else {
+    rowsSorted.sort((a, b) => a.medianMs - b.medianMs);
+  }
+
+  let tbl = '<table data-cat="breakdown"><thead><tr>';
+  cols.forEach((col, ci) => {
+    const ind = (st.col === ci) ? ('<span class="sort-ind">' + (st.asc ? '&#9650;' : '&#9660;') + '</span>') : '';
+    const clsAttr = col.cls ? (' class="' + col.cls + '"') : '';
+    tbl += '<th' + clsAttr + ' data-col="' + ci + '">' + escHtml(col.label) + ind + '</th>';
+  });
+  tbl += '</tr></thead><tbody>';
+  rowsSorted.forEach(r => {
+    const total = Math.max(r.medianMs, 0);
+    const pct = v => total > 0 ? ((v / total) * 100).toFixed(1) + '%' : '0.0%';
+    const staticGeom = Math.max(0, total - r.preMs);
+    tbl += '<tr data-test="' + escHtml(r.testName) + '">'
+      + '<td><strong>' + escHtml(r.technique) + '</strong><span class="badge ' + r.badgeClass + '">' + escHtml(r.catLabel) + '</span></td>'
+      + '<td class="num">' + total.toFixed(3) + '</td>'
+      + '<td class="num">' + r.preMs.toFixed(3) + ' (' + pct(r.preMs) + ')</td>'
+      + '<td class="num">' + r.shadowPrepMs.toFixed(3) + ' (' + pct(r.shadowPrepMs) + ')</td>'
+      + '<td class="num">' + r.renderMs.toFixed(3) + ' (' + pct(r.renderMs) + ')</td>'
+      + '<td class="num">' + staticGeom.toFixed(3) + '</td>'
+      + '<td class="num">' + r.renderMs.toFixed(3) + '</td></tr>';
+  });
+  tbl += '</tbody></table>';
+  tableEl.innerHTML = tbl;
+  tableEl.querySelectorAll('tbody tr').forEach(tr => tr.addEventListener('click', () => openModalByTest(tr.dataset.test)));
+  tableEl.querySelectorAll('th[data-col]').forEach(th => th.addEventListener('click', () => {
+    const ci = parseInt(th.dataset.col, 10);
+    if (st.col === ci) {
+      st.asc = !st.asc;
+    } else {
+      st.col = ci;
+      st.asc = ci === 0;
+    }
+    renderAll();
+  }));
+}
 
 function renderResolutionScaling(filteredRows) {
   const card = document.getElementById('resScalingCard');
@@ -1358,6 +1515,7 @@ function renderAll() {
   renderPareto(filteredRows, rtRow);
   renderFrameTimeBars(filteredRows, rtRow);
   renderQualityError(filteredRows);
+  renderBreakdown(filteredRows);
   renderResolutionScaling(filteredRows);
   renderTables(filteredRows, rtRow);
 }
@@ -1370,7 +1528,8 @@ function renderModal() {
   const hasRef = Boolean(r.refImg && r.diffImg);
   document.getElementById('modalTitle').textContent = r.technique + ' (' + r.scene + ' \u2014 ' + friendlyRes(r.res) + ')';
   document.getElementById('modalModes').classList.toggle('hidden', !hasRef);
-  let metrics = r.status + ' | ' + r.catLabel + ' | Median ' + r.medianMs.toFixed(3) + ' ms (' + r.fps.toFixed(1) + ' FPS)';
+  let metrics = r.status + ' | ' + r.catLabel + ' | Median ' + r.medianMs.toFixed(3) + ' ms (' + r.fps.toFixed(1) + ' FPS)'
+    + ' [Pre ' + r.preMs.toFixed(3) + ' + ShadowPrep ' + r.shadowPrepMs.toFixed(3) + ' + Render ' + r.renderMs.toFixed(3) + ' ms]';
   if (r.psnr !== null) {
     metrics += ' | PSNR ' + r.psnr.toFixed(2) + ' dB | SSIM ' + r.ssim.toFixed(5) + ' | RMSE ' + r.rmse.toFixed(3) + ' | Err(>5) ' + r.diffPct.toFixed(3) + '%';
   } else {

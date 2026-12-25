@@ -1,6 +1,7 @@
 #include "AppUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -23,15 +24,38 @@
 
 namespace {
 
+struct FrameTimingSample {
+    double totalMs = 0.0;
+    double preprocessMs = 0.0;
+    double shadowPrepMs = 0.0;
+    double renderMs = 0.0;
+};
+
 int g_renderedFrames = 0;
 bool g_timingActive = false;
+bool g_clockFinished = false;
+bool g_shadowPrepTimingUsed = false;
 std::chrono::steady_clock::time_point g_frameStartTime;
-std::vector<double> g_frameTimesMs;
+std::chrono::steady_clock::time_point g_frameEndTime;
+double g_currentPreprocessMs = 0.0;
+double g_currentShadowPrepMs = 0.0;
+GLuint g_shadowPrepStartQuery = 0u;
+GLuint g_shadowPrepEndQuery = 0u;
+std::vector<FrameTimingSample> g_frameSamples;
+
+double computeMedian(std::vector<double> values) {
+    if (values.empty()) {
+        return 0.0;
+    }
+    std::ranges::sort(values);
+    const size_t n = values.size();
+    return (n % 2uz == 1uz) ? values[n / 2uz] : std::midpoint(values[n / 2uz - 1uz], values[n / 2uz]);
+}
 
 std::string formatUsage(std::string_view progName) {
     return std::format(
-        "Usage: {} <scene_config_file> [--output <image_path>] [--technique <name>] [--frames <N>] [--width <W>] "
-        "[--height <H>] [--offscreen]\nExample: {} Configs/Armadillo.txt",
+        "Usage: {} <scene_config_file> [--output <image_path>] [--technique <name>] [--warmup <N>] [--frames <N>] "
+        "[--width <W>] [--height <H>] [--offscreen]\nExample: {} Configs/Armadillo.txt",
         progName, progName);
 }
 
@@ -79,6 +103,10 @@ std::expected<AppOptions, std::string> parseAppArguments(std::span<char *const> 
             options.outputImagePath = args[++i];
         } else if (arg == "--technique" && i + 1uz < args.size()) {
             options.technique = args[++i];
+        } else if (arg == "--warmup" && i + 1uz < args.size()) {
+            if (auto res = parseIntOption("--warmup", options.warmupFrames); !res) {
+                return std::unexpected(std::move(res.error()));
+            }
         } else if (arg == "--frames" && i + 1uz < args.size()) {
             if (auto res = parseIntOption("--frames", options.benchmarkFrames); !res) {
                 return std::unexpected(std::move(res.error()));
@@ -160,15 +188,78 @@ void destroyOffscreenTarget(OffscreenTarget &target) {
 }
 
 void beginFrameTiming(const AppOptions &options) {
+    g_currentPreprocessMs = 0.0;
+    g_currentShadowPrepMs = 0.0;
+    g_shadowPrepTimingUsed = false;
+    g_clockFinished = false;
+
     if (options.outputImagePath.empty()) {
+        g_timingActive = false;
         return;
     }
 
-    if (g_renderedFrames >= 1) {
+    if (g_renderedFrames >= options.warmupFrames) {
         g_frameStartTime = std::chrono::steady_clock::now();
         g_timingActive = true;
     } else {
         g_timingActive = false;
+    }
+}
+
+void recordFramePreprocessMs(double ms) noexcept {
+    if (!g_timingActive) {
+        return;
+    }
+    g_currentPreprocessMs += std::max(0.0, ms);
+}
+
+void beginShadowPrepGpuTiming() noexcept {
+    if (!g_timingActive) {
+        return;
+    }
+    if (g_shadowPrepStartQuery == 0u || g_shadowPrepEndQuery == 0u) {
+        std::array<GLuint, 2> queries{};
+        glCreateQueries(GL_TIMESTAMP, static_cast<GLsizei>(queries.size()), queries.data());
+        g_shadowPrepStartQuery = queries[0];
+        g_shadowPrepEndQuery = queries[1];
+    }
+    glQueryCounter(g_shadowPrepStartQuery, GL_TIMESTAMP);
+}
+
+void endShadowPrepGpuTiming() noexcept {
+    if (!g_timingActive || g_shadowPrepEndQuery == 0u) {
+        return;
+    }
+    glQueryCounter(g_shadowPrepEndQuery, GL_TIMESTAMP);
+    g_shadowPrepTimingUsed = true;
+}
+
+void finishFrameClock(const AppOptions &options) noexcept {
+    if (options.outputImagePath.empty()) {
+        return;
+    }
+
+    glFinish();
+
+    if (g_timingActive) {
+        g_frameEndTime = std::chrono::steady_clock::now();
+        g_clockFinished = true;
+        if (g_shadowPrepTimingUsed && g_shadowPrepStartQuery != 0u && g_shadowPrepEndQuery != 0u) {
+            GLuint64 startNs = 0u;
+            GLuint64 endNs = 0u;
+            glGetQueryObjectui64v(g_shadowPrepStartQuery, GL_QUERY_RESULT, &startNs);
+            glGetQueryObjectui64v(g_shadowPrepEndQuery, GL_QUERY_RESULT, &endNs);
+            g_currentShadowPrepMs = (endNs > startNs) ? static_cast<double>(endNs - startNs) * 1e-6 : 0.0;
+        }
+    }
+}
+
+void cleanupFrameTiming() noexcept {
+    if (g_shadowPrepStartQuery != 0u || g_shadowPrepEndQuery != 0u) {
+        const std::array<GLuint, 2> queries{g_shadowPrepStartQuery, g_shadowPrepEndQuery};
+        glDeleteQueries(static_cast<GLsizei>(queries.size()), queries.data());
+        g_shadowPrepStartQuery = 0u;
+        g_shadowPrepEndQuery = 0u;
     }
 }
 
@@ -178,39 +269,67 @@ FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int window
         return FrameCaptureResult::Continue;
     }
 
-    glFinish();
+    if (!g_clockFinished) {
+        finishFrameClock(options);
+    }
 
-    if (g_renderedFrames == 0) {
+    if (g_renderedFrames < options.warmupFrames) {
         g_renderedFrames++;
         g_timingActive = false;
+        g_clockFinished = false;
         return FrameCaptureResult::Continue;
     }
 
     if (std::exchange(g_timingActive, false)) {
-        const auto frameEndTime = std::chrono::steady_clock::now();
-        const double elapsedMs = std::chrono::duration<double, std::milli>(frameEndTime - g_frameStartTime).count();
-        g_frameTimesMs.push_back(elapsedMs);
+        const double totalMs = std::chrono::duration<double, std::milli>(g_frameEndTime - g_frameStartTime).count();
+        const double preMs = std::min(g_currentPreprocessMs, totalMs);
+        const double shadowPrepMs = std::min(g_currentShadowPrepMs, std::max(0.0, totalMs - preMs));
+        const double renderMs = std::max(0.0, totalMs - preMs - shadowPrepMs);
+        g_frameSamples.push_back(FrameTimingSample{
+            .totalMs = totalMs,
+            .preprocessMs = preMs,
+            .shadowPrepMs = shadowPrepMs,
+            .renderMs = renderMs,
+        });
     }
+    g_clockFinished = false;
 
     g_renderedFrames++;
-    if (std::cmp_less(g_frameTimesMs.size(), options.benchmarkFrames)) {
+    if (std::cmp_less(g_frameSamples.size(), options.benchmarkFrames)) {
         return FrameCaptureResult::Continue;
     }
 
-    std::vector<double> sorted = g_frameTimesMs;
-    std::ranges::sort(sorted);
-    const size_t n = sorted.size();
-    const double medianFrameMs =
-        (n % 2uz == 1uz) ? sorted[n / 2uz] : std::midpoint(sorted[n / 2uz - 1uz], sorted[n / 2uz]);
-    const double sumMs = std::ranges::fold_left(sorted, 0.0, std::plus{});
+    std::vector<double> totals;
+    std::vector<double> preprocesses;
+    std::vector<double> shadowPreps;
+    totals.reserve(g_frameSamples.size());
+    preprocesses.reserve(g_frameSamples.size());
+    shadowPreps.reserve(g_frameSamples.size());
+    for (const auto &s : g_frameSamples) {
+        totals.push_back(s.totalMs);
+        preprocesses.push_back(s.preprocessMs);
+        shadowPreps.push_back(s.shadowPrepMs);
+    }
+
+    std::ranges::sort(totals);
+    const size_t n = totals.size();
+    const double medianFrameMs = computeMedian(totals);
+    const double sumMs = std::ranges::fold_left(totals, 0.0, std::plus{});
     const double avgFrameMs = sumMs / static_cast<double>(n);
-    const double minFrameMs = sorted.front();
-    const double maxFrameMs = sorted.back();
+    const double minFrameMs = totals.front();
+    const double maxFrameMs = totals.back();
     const double fps = (medianFrameMs > 0.0) ? (1000.0 / medianFrameMs) : 0.0;
 
+    const double medianPreprocessMs = std::min(computeMedian(std::move(preprocesses)), medianFrameMs);
+    const double medianShadowPrepMs =
+        std::min(computeMedian(std::move(shadowPreps)), std::max(0.0, medianFrameMs - medianPreprocessMs));
+    const double medianRenderMs = std::max(0.0, medianFrameMs - medianPreprocessMs - medianShadowPrepMs);
+
     std::println(
-        "PERF: frames={} medianFrameMs={:.3f} avgFrameMs={:.3f} minFrameMs={:.3f} maxFrameMs={:.3f} fps={:.2f}", n,
-        medianFrameMs, avgFrameMs, minFrameMs, maxFrameMs, fps);
+        "PERF: frames={} medianFrameMs={:.3f} avgFrameMs={:.3f} minFrameMs={:.3f} maxFrameMs={:.3f} fps={:.2f} "
+        "warmup={} preprocessMs={:.3f} shadowPrepMs={:.3f} renderMs={:.3f}",
+        n, medianFrameMs, avgFrameMs, minFrameMs, maxFrameMs, fps, options.warmupFrames, medianPreprocessMs,
+        medianShadowPrepMs, medianRenderMs);
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, readFBO);
     if (readFBO != 0) {

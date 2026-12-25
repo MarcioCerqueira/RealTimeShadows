@@ -12,7 +12,8 @@ struct AppOptions {
     std::filesystem::path configFile;
     std::filesystem::path outputImagePath;
     std::string technique;
-    int benchmarkFrames = 5;
+    int warmupFrames = 5;
+    int benchmarkFrames = 20;
     int width = 0;
     int height = 0;
     bool offscreen = false;
@@ -33,6 +34,11 @@ enum class FrameCaptureResult : std::uint8_t { Continue, Captured, Failed };
 [[nodiscard]] std::expected<OffscreenTarget, std::string> createOffscreenTarget(int width, int height);
 void destroyOffscreenTarget(OffscreenTarget &target);
 void beginFrameTiming(const AppOptions &options);
+void recordFramePreprocessMs(double ms) noexcept;
+void beginShadowPrepGpuTiming() noexcept;
+void endShadowPrepGpuTiming() noexcept;
+void finishFrameClock(const AppOptions &options) noexcept;
+void cleanupFrameTiming() noexcept;
 [[nodiscard]] FrameCaptureResult endFrameAndMaybeCapture(const AppOptions &options, int windowWidth, int windowHeight,
                                                          unsigned int readFBO = 0);
 void calculateFPS(int &frameCount, int &currentTime, int &previousTime, float &fps);
