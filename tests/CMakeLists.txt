@@ -174,6 +174,7 @@ if(TARGET RealTimeShadows)
             if(RTS_HAS_OPTIX)
                 rts_add_render_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" RayTracing_HardShadow RealTimeShadows RayTracing ray_tracing_hard.png 5 ${hard_budget} ${std_timeout} "HardShadow" "RayTracing;HardShadow")
                 set_tests_properties("${scene_stem}_${res_tag}_RayTracing_HardShadow" PROPERTIES FIXTURES_SETUP "${ref_fixture}")
+                rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" HybridRayTracing_HardShadow RealTimeShadows HybridRayTracing hybrid_ray_tracing_hard.png 5 ${hard_budget} ${std_timeout} "HybridRayTracing;HardShadow" 35.0 0.98)
             endif()
 
             rts_add_binary_hard_shadow_test("${scene_config}" "${scene_stem}" "${res_width}" "${res_height}" "${res_tag}" "${res_label}" "${res_dir}" "${ref_image}" "${ref_fixture}" ShadowMapping_TraditionalSM       RealTimeShadows TraditionalSM       shadow_mapping_traditional.png           5 ${hard_budget} ${std_timeout} "ShadowMapping;HardShadow"      20.0 0.90)

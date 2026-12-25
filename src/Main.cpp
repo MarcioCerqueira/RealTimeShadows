@@ -52,7 +52,9 @@ struct TechniqueDesc {
 
 constexpr auto kTechniques = std::to_array<TechniqueDesc>({
     {TechniqueId::RayTracing, ShadowCategory::RayTracing, MenuGroup::RayTracing, "RayTracing", "OptiX",
-     "OptiX Ray-Traced Hard Shadows"},
+     "OptiX Ray-Traced Hard Shadows (Pure RT)"},
+    {TechniqueId::HybridRayTracing, ShadowCategory::RayTracing, MenuGroup::RayTracing, "HybridRayTracing", "HybridRT",
+     "Hybrid Raster + OptiX Ray-Traced Shadows"},
 
     {TechniqueId::ShadowVolumes, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "HardShadow", "ShadowVolumes",
      "Stencil Shadow Volumes (Hard Shadow)"},

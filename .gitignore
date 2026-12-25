@@ -41,6 +41,7 @@ out/
 .vs/
 vcpkg_installed/
 CMakeUserPresets.json
+optix7cache.db*
 
 # Visual Studio
 *.sln

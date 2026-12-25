@@ -15,8 +15,9 @@ enum class ShadowCategory : std::uint8_t {
 };
 
 enum class TechniqueId : std::uint8_t {
-    // Ray Tracing (OptiX Reference)
+    // Ray Tracing (OptiX Reference & Hybrid Raster + RT)
     RayTracing,
+    HybridRayTracing,
     // Shadow Volumes
     ShadowVolumes,
     // Hard Shadow Mapping
