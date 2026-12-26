@@ -10,6 +10,7 @@
 #include "CCShadowVolumesPipeline.h"
 #include "GLResources.h"
 #include "PerTriangleHSVPipeline.h"
+#include "ZPPlusPipeline.h"
 
 class ShadowVolumesRenderer {
   public:
@@ -53,6 +54,7 @@ class ShadowVolumesRenderer {
     std::vector<std::array<std::uint32_t, 3>> bvhTris;
     CCShadowVolumesPipeline ccPipeline;
     PerTriangleHSVPipeline pthsvPipeline;
+    ZPPlusPipeline zpPlusPipeline;
     TechniqueId activeTechnique = TechniqueId::ShadowVolumes;
     bool initialized = false;
 };

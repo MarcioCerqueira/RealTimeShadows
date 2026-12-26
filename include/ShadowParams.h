@@ -22,6 +22,7 @@ enum class TechniqueId : std::uint8_t {
     ShadowVolumes,
     CCShadowVolumes,
     PerTriangleHSV,
+    ZPPlus,
     // Hard Shadow Mapping
     TraditionalSM,
     BilinearPCF,

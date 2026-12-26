@@ -43,6 +43,7 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width <
 | `Shaders/RayTracing/*`, `src/RayTracingRenderer.cpp`, `include/RayTracingRenderer.h`, `include/RayTracingParams.h` | `-L "^HardShadow$"` |
 | `src/HardShadowRenderer.cpp`, `include/HardShadowRenderer.h` | `-L "^ShadowMapping$"` |
 | `src/ShadowVolumesRenderer.cpp`, `include/ShadowVolumesRenderer.h`, `Shaders/ShadowVolumes/Stencil/*`, `Shaders/ShadowVolumes/CC/*`, `Shaders/ShadowVolumes/PTHSV/*` | `-L "^ShadowVolumes$"` |
+| `src/ZPPlusPipeline.cpp`, `include/ZPPlusPipeline.h`, `Shaders/ShadowVolumes/ZPPlus/*` | `-L "^ZPPlus$"` |
 | `Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.*` (PCSS/SAVSM/VSSM/ESSM/MSSM) | `-L "^(PCSS\|SAVSM\|VSSM\|ESSM\|MSSM)$"` (or e.g. `-L "^PCSS$"` if only PCSS logic changed) |
 | `Shaders/SoftShadow/SoftShadow/RBSSM.*` | `-L "^RBSSM$"` |
 | `Shaders/SoftShadow/SoftShadow/AccurateSoftShadow.*` | `-L "^(MonteCarlo\|AdaptiveSampling)$"` |
@@ -59,7 +60,7 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width <
 Available CTest labels:
 - **Scenes**: `Armadillo`, `Cylinders`, `Door`, `Dragon`, `Fence`, `QuadBot`, `Raptor`, `SanDiego`, `Sphere`, `Sponza`, `Teapot`, `TreeWithLeaves`, `TreeWithoutLeaves`, `YeahRight`.
 - **Resolutions**: `HD` (`1280x720`), `FullHD` (`1920x1080`), `4K` (`3840x2160`).
-- **Techniques (exact label)**: `RayTracing`, `HybridRayTracing`, `TraditionalSM`, `NonConservativeSMSR`, `ShadowVolumes`, `BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`, `PCSS`, `SAVSM`, `VSSM`, `ESSM`, `MSSM`, `RBSSM`, `EDTSSM`, `SSPCSS`, `SSABSS`, `SSSM`, `SSRBSSM`, `SSEDTSSM`, `MonteCarlo`, `AdaptiveSampling`, `RBAdaptiveSampling`.
+- **Techniques (exact label)**: `RayTracing`, `HybridRayTracing`, `TraditionalSM`, `NonConservativeSMSR`, `ShadowVolumes`, `ZPPlus`, `BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`, `PCSS`, `SAVSM`, `VSSM`, `ESSM`, `MSSM`, `RBSSM`, `EDTSSM`, `SSPCSS`, `SSABSS`, `SSSM`, `SSRBSSM`, `SSEDTSSM`, `MonteCarlo`, `AdaptiveSampling`, `RBAdaptiveSampling`.
 - **Groups**: `RayTracing`, `ShadowMapping`, `ShadowVolumes`, `SoftShadowMapping`, `HardShadow`, `FilteredHardShadow`, `PCF`, `VSM`, `ESM`, `MSM`, `RBSM`, `EDTSM`, `PlausibleSoftShadow`, `ScreenSpaceSoftShadow`, `AccurateSoftShadow`.
 
 ## Build & Test Procedure

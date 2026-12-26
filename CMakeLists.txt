@@ -105,6 +105,7 @@ add_executable(RealTimeShadows
     src/ShadowVolumesRenderer.cpp
     src/CCShadowVolumesPipeline.cpp
     src/PerTriangleHSVPipeline.cpp
+    src/ZPPlusPipeline.cpp
     src/AFSMPipeline.cpp
     src/HardShadowRenderer.cpp
     src/SoftShadowRenderer.cpp

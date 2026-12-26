@@ -163,8 +163,12 @@ bool isPerTriangleHSVRow(const ReportRow &row) noexcept {
     return row.technique == "PerTriangleHSV" || row.technique == "PTHSV" || row.testName.contains("PerTriangleHSV");
 }
 
+bool isZPPlusRow(const ReportRow &row) noexcept {
+    return row.technique == "ZPPlus" || row.technique == "ZPass" || row.testName.contains("ZPPlus");
+}
+
 bool isShadowVolumesRow(const ReportRow &row) noexcept {
-    return isCCShadowVolumesRow(row) || isPerTriangleHSVRow(row) || row.technique == "HardShadow" ||
+    return isCCShadowVolumesRow(row) || isPerTriangleHSVRow(row) || isZPPlusRow(row) || row.technique == "HardShadow" ||
            row.technique == "ShadowVolumes" || row.testName.contains("ShadowVolumes_");
 }
 
@@ -174,6 +178,9 @@ std::string_view displayTechniqueName(const ReportRow &row) noexcept {
     }
     if (isCCShadowVolumesRow(row)) {
         return "CC Shadow Volumes";
+    }
+    if (isZPPlusRow(row)) {
+        return "ZP+ Shadow Volumes";
     }
     if (isShadowVolumesRow(row)) {
         return "Shadow Volumes";
@@ -235,6 +242,9 @@ std::string_view pointColor(const ReportRow &row) noexcept {
     }
     if (isCCShadowVolumesRow(row)) {
         return "#2dd4bf";
+    }
+    if (isZPPlusRow(row)) {
+        return "#84cc16";
     }
     if (isShadowVolumesRow(row)) {
         return "#34d399";

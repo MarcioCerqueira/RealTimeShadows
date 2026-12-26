@@ -1,0 +1,290 @@
+#version 450 core
+
+layout(local_size_x = 128) in;
+
+struct TriData {
+    uvec4 vAndOpp0;       // x=v0, y=v1, z=v2, w=opp0
+    uvec4 opp12ClosedPad; // x=opp1, y=opp2, z=isClosedOutward, w=pad
+};
+
+layout(std430, binding = 0) readonly buffer VertexPositions {
+    vec4 positions[];
+};
+
+layout(std430, binding = 1) readonly buffer Triangles {
+    TriData tris[];
+};
+
+layout(std430, binding = 2) buffer DrawCmd {
+    uint drawCount;
+    uint instanceCount;
+    uint first;
+    uint baseInstance;
+};
+
+layout(std430, binding = 3) writeonly buffer OutVertices {
+    vec4 outVertices[];
+};
+
+uniform mat4 MVP;
+uniform mat4 lightMVP;
+uniform vec3 lightPosition;
+uniform uint triCount;
+uniform uint maxVertexCapacity;
+uniform int useZFailFallback;
+
+shared uint wgVertCount;
+shared uint wgBaseOffset;
+
+bool lessPos(vec3 p, vec3 q) {
+    if (p.x != q.x) {
+        return p.x < q.x;
+    }
+    if (p.y != q.y) {
+        return p.y < q.y;
+    }
+    return p.z < q.z;
+}
+
+bool isFrontFacing(vec3 a, vec3 b, vec3 c, vec3 lightPos) {
+    if (a == b || b == c || c == a) {
+        return false;
+    }
+    vec3 p0 = a;
+    vec3 p1 = b;
+    vec3 p2 = c;
+    if (lessPos(b, p0) && lessPos(b, c)) {
+        p0 = b;
+        p1 = c;
+        p2 = a;
+    } else if (lessPos(c, p0) && lessPos(c, b)) {
+        p0 = c;
+        p1 = a;
+        p2 = b;
+    }
+    vec3 faceNormal = cross(p1 - p0, p2 - p0);
+    return dot(faceNormal, lightPos - p0) > 0.0;
+}
+
+bool hasNeighbor(vec3 a, vec3 b, vec3 opp) {
+    return opp != a && opp != b;
+}
+
+vec4 offsetFrontVertex(vec3 v) {
+    const float eps = 0.005;
+    vec3 d = v - lightPosition;
+    return vec4(v + eps * d * inversesqrt(max(dot(d, d), 1e-12)), 1.0);
+}
+
+void emitClipTri(bool doWrite, inout uint idx, vec4 a, vec4 b, vec4 c) {
+    if (doWrite) {
+        outVertices[idx + 0u] = a;
+        outVertices[idx + 1u] = b;
+        outVertices[idx + 2u] = c;
+    }
+    idx += 3u;
+}
+
+// Matches triangle_strip (fa, ea, fb, eb) outward CCW winding from Extrude.geom / CCExtrude.comp.
+void emitClipQuad(bool doWrite, inout uint idx, vec4 fa, vec4 ea, vec4 fb, vec4 eb) {
+    if (doWrite) {
+        outVertices[idx + 0u] = fa;
+        outVertices[idx + 1u] = ea;
+        outVertices[idx + 2u] = fb;
+        outVertices[idx + 3u] = fb;
+        outVertices[idx + 4u] = ea;
+        outVertices[idx + 5u] = eb;
+    }
+    idx += 6u;
+}
+
+bool isClippedByNearPlane(vec4 clipPos) {
+    return (clipPos.w <= 0.0) || (clipPos.z < -clipPos.w);
+}
+
+void emitZPPlusEdge(bool doWrite, inout uint idx, vec3 a, vec3 b, vec4 fa, vec4 fb) {
+    vec4 ea = vec4(a - lightPosition, 0.0);
+    vec4 eb = vec4(b - lightPosition, 0.0);
+
+    vec4 ca = MVP * fa;
+    vec4 cea = MVP * ea;
+    vec4 cb = MVP * fb;
+    vec4 ceb = MVP * eb;
+
+    bool clipA = isClippedByNearPlane(ca);
+    bool clipEA = isClippedByNearPlane(cea);
+    bool clipB = isClippedByNearPlane(cb);
+    bool clipEB = isClippedByNearPlane(ceb);
+
+    // Case (A): completely behind near plane -> cull.
+    if (clipA && clipEA && clipB && clipEB) {
+        return;
+    }
+
+    // Case (A): completely in front of near plane -> standard quad.
+    if (!clipA && !clipEA && !clipB && !clipEB) {
+        emitClipQuad(doWrite, idx, ca, cea, cb, ceb);
+        return;
+    }
+
+    // Case (D): near plane intersects both finite edges Em and E_inf -> let hardware clip cleanly.
+    if ((clipA != clipB) && (clipEA != clipEB)) {
+        emitClipQuad(doWrite, idx, ca, cea, cb, ceb);
+        return;
+    }
+
+    // Cases (B) and (C): snap clipped vertices to their un-offset near-cap counterparts.
+    vec4 sa = lightMVP * vec4(a, 1.0);
+    vec4 sb = lightMVP * vec4(b, 1.0);
+    if (((clipA || clipEA) && sa.w <= 1e-6) || ((clipB || clipEB) && sb.w <= 1e-6)) {
+        emitClipQuad(doWrite, idx, ca, cea, cb, ceb);
+        return;
+    }
+    sa.z = -sa.w * (1.0 - 1e-6);
+    sb.z = -sb.w * (1.0 - 1e-6);
+
+    vec4 fa_f = clipA ? sa : ca;
+    vec4 ea_f = clipEA ? sa : cea;
+    vec4 fb_f = clipB ? sb : cb;
+    vec4 eb_f = clipEB ? sb : ceb;
+    emitClipQuad(doWrite, idx, fa_f, ea_f, fb_f, eb_f);
+
+    // Case (C1): near plane intersects Em (clipA != clipB, clipEA == clipEB).
+    if (clipA != clipB) {
+        if (clipA) {
+            emitClipTri(doWrite, idx, cb, ca, sa);
+        } else {
+            emitClipTri(doWrite, idx, ca, sb, cb);
+        }
+    }
+    // Case (C2): near plane intersects E_inf (clipEA != clipEB, clipA == clipB).
+    else if (clipEA != clipEB) {
+        if (clipEA) {
+            emitClipTri(doWrite, idx, sa, cea, ceb);
+        } else {
+            emitClipTri(doWrite, idx, cea, ceb, sb);
+        }
+    }
+}
+
+void emitEdge(bool doWrite, inout uint idx, bool triFront, vec3 a, vec3 b, vec4 fa, vec4 fb) {
+    if (useZFailFallback != 0) {
+        vec4 ea = vec4(a - lightPosition, 0.0);
+        vec4 eb = vec4(b - lightPosition, 0.0);
+        if (triFront) {
+            emitClipQuad(doWrite, idx, MVP * fa, MVP * ea, MVP * fb, MVP * eb);
+        } else {
+            emitClipQuad(doWrite, idx, MVP * fb, MVP * eb, MVP * fa, MVP * ea);
+        }
+        return;
+    }
+
+    if (triFront) {
+        emitZPPlusEdge(doWrite, idx, a, b, fa, fb);
+    } else {
+        emitZPPlusEdge(doWrite, idx, b, a, fb, fa);
+    }
+}
+
+void emitTriangle(bool doWrite, inout uint idx, bool triFront, bool sil0, bool sil1, bool sil2, vec3 v0, vec3 v1,
+                  vec3 v2, vec4 f0, vec4 f1, vec4 f2) {
+    if (useZFailFallback != 0) {
+        vec4 e0 = vec4(v0 - lightPosition, 0.0);
+        vec4 e1 = vec4(v1 - lightPosition, 0.0);
+        vec4 e2 = vec4(v2 - lightPosition, 0.0);
+        if (triFront) {
+            emitClipTri(doWrite, idx, MVP * f0, MVP * f1, MVP * f2);
+            emitClipTri(doWrite, idx, MVP * e0, MVP * e2, MVP * e1);
+        } else {
+            emitClipTri(doWrite, idx, MVP * f0, MVP * f2, MVP * f1);
+            emitClipTri(doWrite, idx, MVP * e0, MVP * e1, MVP * e2);
+        }
+    }
+
+    if (sil0) {
+        emitEdge(doWrite, idx, triFront, v0, v1, f0, f1);
+    }
+    if (sil1) {
+        emitEdge(doWrite, idx, triFront, v1, v2, f1, f2);
+    }
+    if (sil2) {
+        emitEdge(doWrite, idx, triFront, v2, v0, f2, f0);
+    }
+}
+
+void main() {
+    uint localIdx = gl_LocalInvocationIndex;
+    if (localIdx == 0u) {
+        wgVertCount = 0u;
+        wgBaseOffset = 0u;
+    }
+    memoryBarrierShared();
+    barrier();
+
+    uint t = gl_GlobalInvocationID.x;
+    bool valid = false;
+    bool triFront = false;
+    bool sil0 = false;
+    bool sil1 = false;
+    bool sil2 = false;
+    vec3 v0 = vec3(0.0);
+    vec3 v1 = vec3(0.0);
+    vec3 v2 = vec3(0.0);
+    vec4 f0 = vec4(0.0);
+    vec4 f1 = vec4(0.0);
+    vec4 f2 = vec4(0.0);
+    uint vCount = 0u;
+
+    if (t < triCount) {
+        TriData tri = tris[t];
+        v0 = positions[tri.vAndOpp0.x].xyz;
+        v1 = positions[tri.vAndOpp0.y].xyz;
+        v2 = positions[tri.vAndOpp0.z].xyz;
+
+        if (!(v0 == v1 || v1 == v2 || v2 == v0)) {
+            triFront = isFrontFacing(v0, v1, v2, lightPosition);
+            bool isClosedOutward = (tri.opp12ClosedPad.z != 0u);
+
+            // Closed outward-wound components need only front-facing half-volumes.
+            if (!(isClosedOutward && !triFront)) {
+                vec3 opp0 = positions[tri.vAndOpp0.w].xyz;
+                vec3 opp1 = positions[tri.opp12ClosedPad.x].xyz;
+                vec3 opp2 = positions[tri.opp12ClosedPad.y].xyz;
+                sil0 = !hasNeighbor(v0, v1, opp0) || (isFrontFacing(v1, v0, opp0, lightPosition) != triFront);
+                sil1 = !hasNeighbor(v1, v2, opp1) || (isFrontFacing(v2, v1, opp1, lightPosition) != triFront);
+                sil2 = !hasNeighbor(v2, v0, opp2) || (isFrontFacing(v0, v2, opp2, lightPosition) != triFront);
+
+                if (useZFailFallback != 0 || sil0 || sil1 || sil2) {
+                    valid = true;
+                    f0 = offsetFrontVertex(v0);
+                    f1 = offsetFrontVertex(v1);
+                    f2 = offsetFrontVertex(v2);
+
+                    // Pass 1: count vertices with zero local array allocation.
+                    emitTriangle(false, vCount, triFront, sil0, sil1, sil2, v0, v1, v2, f0, f1, f2);
+                }
+            }
+        }
+    }
+
+    uint localOffset = 0u;
+    if (vCount > 0u) {
+        localOffset = atomicAdd(wgVertCount, vCount);
+    }
+    memoryBarrierShared();
+    barrier();
+
+    if (localIdx == 0u && wgVertCount > 0u) {
+        wgBaseOffset = atomicAdd(drawCount, wgVertCount);
+    }
+    memoryBarrierShared();
+    barrier();
+
+    // Pass 2: write clip-space vertices directly to outVertices.
+    if (valid && vCount > 0u) {
+        uint outIdx = wgBaseOffset + localOffset;
+        if (outIdx + vCount <= maxVertexCapacity) {
+            emitTriangle(true, outIdx, triFront, sil0, sil1, sil2, v0, v1, v2, f0, f1, f2);
+        }
+    }
+}

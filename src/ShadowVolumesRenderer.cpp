@@ -546,8 +546,13 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     ensureStencilTarget(ctx.windowWidth, ctx.windowHeight);
 
     const bool useCC = (activeTechnique == TechniqueId::CCShadowVolumes);
+    const bool useZPPlus = (activeTechnique == TechniqueId::ZPPlus);
+    bool useZPass = false;
     if (useCC) {
         ccPipeline.ensureInitialized(*ctx.scene);
+        recordFramePreprocessMs(0.0);
+    } else if (useZPPlus) {
+        zpPlusPipeline.ensureInitialized(*ctx.scene);
         recordFramePreprocessMs(0.0);
     } else {
         const auto preStart = std::chrono::steady_clock::now();
@@ -562,7 +567,9 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
     const glm::mat4 mvp = proj * view * model;
     const glm::vec3 lightObj = glm::vec3(glm::inverse(model) * glm::vec4(lightWorld, 1.0f));
-    const bool useZPass = isCameraNearPlaneOutsideShadowVolumes(mvp, lightObj);
+    if (!useZPPlus) {
+        useZPass = isCameraNearPlaneOutsideShadowVolumes(mvp, lightObj);
+    }
 
     // Pass 1: Depth-only pre-pass into the offscreen depth+stencil target.
     glBindFramebuffer(GL_FRAMEBUFFER, stencilFbo);
@@ -580,9 +587,11 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     ctx.commonDepthOnlyShader.setUniform("MVP", mvp);
     ctx.sceneBuffers.drawGeometryOnly();
 
-    // Pass 2: Shadow volume extrusion (CC compute-driven pipeline or baseline geometry shader).
+    // Pass 2: Shadow volume extrusion (CC, ZP+, or baseline geometry shader).
     if (useCC) {
         ccPipeline.renderShadowVolumes(ctx, stencilFbo, depthViewTex, lightWorld, view, model, mvp, lightObj, useZPass);
+    } else if (useZPPlus) {
+        zpPlusPipeline.renderShadowVolumes(ctx, stencilFbo, lightWorld, view, model, mvp, lightObj);
     } else if (adjacencyVao != 0 && adjacencyIndexCount > 0) {
         glEnable(GL_STENCIL_TEST);
         glDepthMask(GL_FALSE);
@@ -664,6 +673,7 @@ void ShadowVolumesRenderer::cleanup() {
     }
     ccPipeline.cleanup();
     pthsvPipeline.cleanup();
+    zpPlusPipeline.cleanup();
     adjacencyIndexCount = 0;
     stencilWidth = 0;
     stencilHeight = 0;

@@ -62,6 +62,8 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
      "CC Shadow Volumes (Culling & Clamping)"},
     {TechniqueId::PerTriangleHSV, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "PerTriangleHSV", "PTHSV",
      "Per-Triangle Hierarchical Shadow Volumes"},
+    {TechniqueId::ZPPlus, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "ZPPlus", "ZPass",
+     "ZP+ Stencil Shadow Volumes (Correct Z-Pass)"},
 
     {TechniqueId::TraditionalSM, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "TraditionalSM", "",
      "Traditional Shadow Mapping"},
