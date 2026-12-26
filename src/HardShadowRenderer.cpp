@@ -48,15 +48,15 @@ void HardShadowRenderer::ensureInitialized([[maybe_unused]] AppContext &ctx) {
     shadowDepthOnlyFBO.create(shadowMapDepth.id(), {}, true);
 
     traditionalForwardShader =
-        ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert", "Shaders/HardShadow/TraditionalSMForward.frag");
+        ShaderProgram::load("Shaders/HardShadows/ForwardShadow.vert", "Shaders/HardShadows/TraditionalSMForward.frag");
     pcfForwardShader =
-        ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert", "Shaders/HardShadow/PcfForward.frag");
+        ShaderProgram::load("Shaders/HardShadows/ForwardShadow.vert", "Shaders/HardShadows/PcfForward.frag");
     conservativeRbsmForwardShader =
-        ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert", "Shaders/HardShadow/RBSM/ConservativeSMSR.frag");
-    nonConservativeRbsmForwardShader = ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert",
-                                                           "Shaders/HardShadow/RBSM/NonConservativeSMSRForward.frag");
+        ShaderProgram::load("Shaders/HardShadows/ForwardShadow.vert", "Shaders/HardShadows/RBSM/ConservativeSMSR.frag");
+    nonConservativeRbsmForwardShader = ShaderProgram::load("Shaders/HardShadows/ForwardShadow.vert",
+                                                           "Shaders/HardShadows/RBSM/NonConservativeSMSRForward.frag");
     filteredRbsmForwardShader =
-        ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert", "Shaders/HardShadow/RBSM/FilteredRBSM.frag");
+        ShaderProgram::load("Shaders/HardShadows/ForwardShadow.vert", "Shaders/HardShadows/RBSM/FilteredRBSM.frag");
 
     initialized = true;
 }
@@ -74,13 +74,13 @@ void HardShadowRenderer::ensureMomentResources() {
     filterXFBO.create(0, {filterXColor.id()}, true);
     filterYFBO.create(0, {filterYColor.id()}, true);
 
-    momentsShader = ShaderProgram::loadShadowMap("Shaders/HardShadow/ShadowMap/Moments.frag");
-    exponentialShader = ShaderProgram::loadShadowMap("Shaders/HardShadow/ShadowMap/Exponential.frag");
-    exponentialMomentShader = ShaderProgram::loadShadowMap("Shaders/HardShadow/ShadowMap/ExponentialMoments.frag");
-    gaussianFilterShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/Filter/GaussianFilter.frag");
-    logGaussianFilterShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/Filter/LogGaussianFilter.frag");
+    momentsShader = ShaderProgram::loadShadowMap("Shaders/HardShadows/ShadowMap/Moments.frag");
+    exponentialShader = ShaderProgram::loadShadowMap("Shaders/HardShadows/ShadowMap/Exponential.frag");
+    exponentialMomentShader = ShaderProgram::loadShadowMap("Shaders/HardShadows/ShadowMap/ExponentialMoments.frag");
+    gaussianFilterShader = ShaderProgram::loadFullscreen("Shaders/HardShadows/Filter/GaussianFilter.frag");
+    logGaussianFilterShader = ShaderProgram::loadFullscreen("Shaders/HardShadows/Filter/LogGaussianFilter.frag");
     momentsForwardShader =
-        ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert", "Shaders/HardShadow/MomentsForward.frag");
+        ShaderProgram::load("Shaders/HardShadows/ForwardShadow.vert", "Shaders/HardShadows/MomentsForward.frag");
 
     lastBorderTechnique.reset();
     momentInitialized = true;
@@ -98,8 +98,8 @@ void HardShadowRenderer::ensureEdtResources(AppContext &ctx) {
     edtFilterXFBO.create(0, {edtFilterXColor.id()}, true);
     hardShadowFBO.create(0, {hardShadowColor.id(), positionMapColor.id()}, true);
 
-    meanFilterShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/Filter/MeanFilter.frag");
-    edtDeferredRbsmShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/RBSM/NonConservativeSMSR.frag");
+    meanFilterShader = ShaderProgram::loadFullscreen("Shaders/HardShadows/Filter/MeanFilter.frag");
+    edtDeferredRbsmShader = ShaderProgram::loadFullscreen("Shaders/HardShadows/RBSM/NonConservativeSMSR.frag");
 
     edtInitialized = true;
 }
@@ -114,10 +114,10 @@ void HardShadowRenderer::ensureSilhouetteResources(AppContext &ctx) {
     silhouetteFBO.create(silhouetteMapDepth.id(), {silhouetteMapColor.id()}, true);
 
     silhouetteMapShader =
-        ShaderProgram::load("Shaders/HardShadow/SSM/SilhouetteMap.vert", "Shaders/HardShadow/SSM/SilhouetteMap.geom",
-                            "Shaders/HardShadow/SSM/SilhouetteMap.frag");
-    silhouetteForwardShader = ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert",
-                                                  "Shaders/HardShadow/SSM/SilhouetteShadowForward.frag");
+        ShaderProgram::load("Shaders/HardShadows/SSM/SilhouetteMap.vert", "Shaders/HardShadows/SSM/SilhouetteMap.geom",
+                            "Shaders/HardShadows/SSM/SilhouetteMap.frag");
+    silhouetteForwardShader = ShaderProgram::load("Shaders/HardShadows/ForwardShadow.vert",
+                                                  "Shaders/HardShadows/SSM/SilhouetteShadowForward.frag");
 
     silhouetteAdjacency.upload(*ctx.scene);
     silhouetteInitialized = true;

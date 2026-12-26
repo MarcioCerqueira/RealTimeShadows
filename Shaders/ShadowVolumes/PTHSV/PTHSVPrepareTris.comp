@@ -1,0 +1,255 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+struct Cluster {
+    vec4 minBounds;
+    vec4 maxBounds;
+    uint triBegin;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct PreparedSV {
+    vec4 p0; // N0.xyz, svMin.x
+    vec4 p1; // N1.xyz, svMin.y
+    vec4 p2; // N2.xyz, svMin.z
+    vec4 p3; // N3.xyz, d3
+    vec4 p4; // svMax.xyz, uintBitsToFloat(triIdx)
+};
+
+layout(std430, binding = 0) buffer PTHSVParams {
+    vec4 rootMin;
+    vec4 rootMax;
+    uint hasVisibleSamples;
+    uint boundaryRecvOverflow;
+    uint l3ActiveMaskLo;
+    uint l3ActiveMaskHi;
+    uint activeClusterCount;
+    uint preparedCount;
+    uint l2QueueCount;
+    uint l1QueueCount;
+    uint leafNodeCount;
+    uint activeLeafTileCount;
+    uint pad0;
+    uint pad1;
+    uvec4 dispatchPrepare;
+    uvec4 dispatchL3L2;
+    uvec4 dispatchL1;
+    uvec4 dispatchL0;
+    uvec4 dispatchLeaf;
+}
+params;
+
+layout(std430, binding = 1) readonly buffer ScenePositions {
+    vec4 positions[];
+};
+
+layout(std430, binding = 2) readonly buffer SceneIndices {
+    uvec4 indices[]; // xyz = vertex indices, w = isClosedOutward
+};
+
+layout(std430, binding = 3) writeonly buffer PreparedSVs {
+    PreparedSV preparedSVs[];
+};
+
+layout(std430, binding = 4) readonly buffer Clusters {
+    Cluster clusters[];
+};
+
+layout(std430, binding = 5) readonly buffer ActiveClusterIds {
+    uint activeClusterIds[];
+};
+
+uniform sampler2D lightHiZ;
+uniform sampler2D boundaryRecvHiZ;
+uniform mat4 lightMVP;
+uniform vec4 lightDepthRow;
+uniform float lightNear;
+uniform int lightHiZSize;
+uniform int lightHiZMaxMip;
+uniform int recvHiZSize;
+uniform int recvHiZMaxMip;
+uniform int allowClosedBackfaceCull;
+uniform float rayBias;
+uniform vec3 lightPosObj;
+uniform uint clusterCount;
+uniform uint maxPreparedSVs;
+
+float sampleHiZMaxR(sampler2D hizTex, int baseSize, int maxMip, vec2 uvMin, vec2 uvMax) {
+    vec2 pMin = clamp(uvMin, 0.0, 1.0) * float(baseSize);
+    vec2 pMax = clamp(uvMax, 0.0, 1.0) * float(baseSize);
+    vec2 sizePx = max(pMax - pMin, vec2(1.0));
+    int mip = clamp(int(ceil(log2(max(sizePx.x, sizePx.y)))), 0, maxMip);
+    ivec2 mipDim = max(ivec2(baseSize >> mip), ivec2(1));
+    float scale = float(1 << mip);
+    ivec2 lo = clamp(ivec2(floor(pMin / scale)), ivec2(0), mipDim - ivec2(1));
+    ivec2 hi = clamp(ivec2(floor(pMax / scale)), ivec2(0), mipDim - ivec2(1));
+    float z0 = texelFetch(hizTex, ivec2(lo.x, lo.y), mip).r;
+    float z1 = texelFetch(hizTex, ivec2(hi.x, lo.y), mip).r;
+    float z2 = texelFetch(hizTex, ivec2(lo.x, hi.y), mip).r;
+    float z3 = texelFetch(hizTex, ivec2(hi.x, hi.y), mip).r;
+    return max(max(z0, z1), max(z2, z3));
+}
+
+void main() {
+    uint clPos = gl_WorkGroupID.x;
+    if (params.hasVisibleSamples == 0u || clPos >= min(params.activeClusterCount, clusterCount)) {
+        return;
+    }
+
+    Cluster cl = clusters[activeClusterIds[clPos]];
+    if (gl_LocalInvocationIndex >= cl.triCount) {
+        return;
+    }
+
+    uint triIdx = cl.triBegin + gl_LocalInvocationIndex;
+    uvec4 triData = indices[triIdx];
+    uvec3 tri = triData.xyz;
+    vec3 v0 = positions[tri.x].xyz;
+    vec3 v1 = positions[tri.y].xyz;
+    vec3 v2 = positions[tri.z].xyz;
+
+    // Compute edges directly from object-space positions to avoid catastrophic cancellation.
+    vec3 e0 = v1 - v0;
+    vec3 e1 = v2 - v1;
+    vec3 e2 = v0 - v2;
+    vec3 nTri = cross(e0, -e2);
+    float nTriLenSq = dot(nTri, nTri);
+    if (nTriLenSq < 1e-24) {
+        return;
+    }
+
+    vec3 a = v0 - lightPosObj;
+    float facing = dot(nTri, -a);
+
+    // Exact closed-mesh light back-face culling when light is strictly outside all closed components.
+    if (allowClosedBackfaceCull != 0 && triData.w != 0u && facing <= 0.0) {
+        return;
+    }
+
+    // Conservative Light Hi-Z occlusion culling and boundary-receiver Hi-Z culling.
+    vec4 cl0 = lightMVP * vec4(v0, 1.0);
+    vec4 cl1 = lightMVP * vec4(v1, 1.0);
+    vec4 cl2 = lightMVP * vec4(v2, 1.0);
+    if (cl0.w > lightNear && cl1.w > lightNear && cl2.w > lightNear) {
+        vec2 ndc0 = cl0.xy / cl0.w;
+        vec2 ndc1 = cl1.xy / cl1.w;
+        vec2 ndc2 = cl2.xy / cl2.w;
+        vec2 uvMin = min(min(ndc0, ndc1), ndc2) * 0.5 + 0.5;
+        vec2 uvMax = max(max(ndc0, ndc1), ndc2) * 0.5 + 0.5;
+        if (uvMin.x >= 0.005 && uvMin.y >= 0.005 && uvMax.x <= 0.995 && uvMax.y <= 0.995) {
+            float z0 = dot(lightDepthRow, vec4(v0, 1.0));
+            float z1 = dot(lightDepthRow, vec4(v1, 1.0));
+            float z2 = dot(lightDepthRow, vec4(v2, 1.0));
+            float triMinEyeZ = min(z0, min(z1, z2));
+
+            float lPad = 1.0 / float(lightHiZSize);
+            float maxHiZ = sampleHiZMaxR(lightHiZ, lightHiZSize, lightHiZMaxMip, uvMin - vec2(lPad), uvMax + vec2(lPad));
+            if (triMinEyeZ > maxHiZ + max(0.05, 0.005 * triMinEyeZ) + 4.0 * rayBias) {
+                return;
+            }
+
+            if (params.boundaryRecvOverflow == 0u) {
+                float rPad = 1.5 / float(recvHiZSize);
+                float maxRecvZ =
+                    sampleHiZMaxR(boundaryRecvHiZ, recvHiZSize, recvHiZMaxMip, uvMin - vec2(rPad), uvMax + vec2(rPad));
+                if (maxRecvZ <= 0.0 || triMinEyeZ > maxRecvZ + max(0.05, 0.005 * triMinEyeZ) + 4.0 * rayBias) {
+                    return;
+                }
+            }
+        }
+    }
+
+    vec3 b = v1 - lightPosObj;
+    vec3 c = v2 - lightPosObj;
+    float nTriLen = sqrt(nTriLenSq);
+    float maxDist = max(length(a), max(length(b), length(c)));
+
+    // Two-sided orientation: ensure nTri faces toward light (dot(nTri, -a) > 0).
+    if (abs(facing) <= 1e-6 * nTriLen * maxDist) {
+        return;
+    }
+    if (facing < 0.0) {
+        vec3 tmpV = v1;
+        v1 = v2;
+        v2 = tmpV;
+        vec3 tmpR = b;
+        b = c;
+        c = tmpR;
+        e0 = v1 - v0;
+        e1 = v2 - v1;
+        e2 = v0 - v2;
+        nTri = -nTri;
+    }
+
+    // Cancellation-free inward side normals: cross(e0, a) == cross(b, a), etc.
+    vec3 c0 = cross(e0, a);
+    vec3 c1 = cross(e1, b);
+    vec3 c2 = cross(e2, c);
+    float l0 = dot(c0, c0);
+    float l1 = dot(c1, c1);
+    float l2 = dot(c2, c2);
+    float minEdgeLenSq = 1e-24 * maxDist * maxDist;
+    if (l0 <= minEdgeLenSq || l1 <= minEdgeLenSq || l2 <= minEdgeLenSq) {
+        return;
+    }
+
+    vec3 N0 = c0 * inversesqrt(l0);
+    vec3 N1 = c1 * inversesqrt(l1);
+    vec3 N2 = c2 * inversesqrt(l2);
+    if (dot(N0, -e2) <= 0.0 || dot(N1, -e0) <= 0.0 || dot(N2, -e1) <= 0.0) {
+        return;
+    }
+
+    vec3 N3 = -nTri / nTriLen;
+    float d3 = -dot(N3, a);
+    if (d3 >= 0.0) {
+        return;
+    }
+
+    vec3 triMin = min(min(a, b), c);
+    vec3 triMax = max(max(a, b), c);
+    vec3 svMin = vec3(triMin.x > 0.0 ? triMin.x : -1e30, triMin.y > 0.0 ? triMin.y : -1e30,
+                      triMin.z > 0.0 ? triMin.z : -1e30);
+    vec3 svMax = vec3(triMax.x < 0.0 ? triMax.x : 1e30, triMax.y < 0.0 ? triMax.y : 1e30,
+                      triMax.z < 0.0 ? triMax.z : 1e30);
+
+    vec3 rMin = params.rootMin.xyz;
+    vec3 rMax = params.rootMax.xyz;
+    float planeTol = 1e-5 * length(rMax - rMin) + 1e-5;
+    if (any(lessThan(rMax, svMin - vec3(planeTol))) || any(greaterThan(rMin, svMax + vec3(planeTol)))) {
+        return;
+    }
+
+    vec3 p0v = mix(rMin, rMax, greaterThanEqual(N0, vec3(0.0)));
+    if (dot(N0, p0v) < -planeTol) {
+        return;
+    }
+    vec3 p1v = mix(rMin, rMax, greaterThanEqual(N1, vec3(0.0)));
+    if (dot(N1, p1v) < -planeTol) {
+        return;
+    }
+    vec3 p2v = mix(rMin, rMax, greaterThanEqual(N2, vec3(0.0)));
+    if (dot(N2, p2v) < -planeTol) {
+        return;
+    }
+    vec3 p3v = mix(rMin, rMax, greaterThanEqual(N3, vec3(0.0)));
+    if (dot(N3, p3v) + d3 <= -planeTol) {
+        return;
+    }
+
+    uint outIdx = atomicAdd(params.preparedCount, 1u);
+    if (outIdx >= maxPreparedSVs) {
+        return;
+    }
+
+    PreparedSV sv;
+    sv.p0 = vec4(N0, svMin.x);
+    sv.p1 = vec4(N1, svMin.y);
+    sv.p2 = vec4(N2, svMin.z);
+    sv.p3 = vec4(N3, d3);
+    sv.p4 = vec4(svMax, uintBitsToFloat(triIdx));
+    preparedSVs[outIdx] = sv;
+}

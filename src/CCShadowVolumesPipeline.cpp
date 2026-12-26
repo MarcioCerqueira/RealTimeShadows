@@ -459,13 +459,14 @@ void CCShadowVolumesPipeline::ensureInitialized(const Mesh &mesh) {
         return;
     }
 
-    lightHiZShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CCLightHiZ.comp");
-    receiverBoundsShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CCReceiverBounds.comp");
-    receiverHiZShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CCReceiverHiZ.comp");
-    sliceHiZShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CCSliceHiZ.comp");
-    cullClampShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CCClusterCullClamp.comp");
-    extrudeShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CCExtrude.comp");
-    drawShader = ShaderProgram::load("Shaders/ShadowVolumes/CCVolumeDraw.vert", "Shaders/ShadowVolumes/Extrude.frag");
+    lightHiZShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CC/CCLightHiZ.comp");
+    receiverBoundsShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CC/CCReceiverBounds.comp");
+    receiverHiZShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CC/CCReceiverHiZ.comp");
+    sliceHiZShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CC/CCSliceHiZ.comp");
+    cullClampShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CC/CCClusterCullClamp.comp");
+    extrudeShader = ShaderProgram::loadCompute("Shaders/ShadowVolumes/CC/CCExtrude.comp");
+    drawShader =
+        ShaderProgram::load("Shaders/ShadowVolumes/CC/CCVolumeDraw.vert", "Shaders/ShadowVolumes/Stencil/Extrude.frag");
 
     buildClustersAndBuffers(mesh);
     createTargets();

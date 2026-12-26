@@ -29,20 +29,20 @@ Each test runs `RealTimeShadows` with `--technique <name> --frames <N> --width <
 
 | Modified Path | Recommended CTest Filter |
 | --- | --- |
-| `Shaders/HardShadow/ForwardShadow.vert`, `Shaders/HardShadow/TraditionalSMForward.frag` | `-L "^TraditionalSM$"` |
-| `Shaders/HardShadow/PcfForward.frag` | `-L "^PCF$"` |
-| `Shaders/HardShadow/MomentsForward.frag` | `-L "^(VSM\|ESM\|EVSM\|MSM)$"` |
-| `Shaders/HardShadow/Filter/*`, `src/Filter.cpp`, `include/Filter.h` | `-L "^(VSM\|ESM\|EVSM\|MSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|EDTSM)$"` |
-| `Shaders/HardShadow/ShadowMap/Moments.*` | `-L "^(VSM\|EVSM\|MSM)$"` |
-| `Shaders/HardShadow/ShadowMap/Exponential.*` | `-L "^ESM$"` |
-| `Shaders/HardShadow/ShadowMap/ExponentialMoments.*` | `-L "^EVSM$"` |
-| `Shaders/HardShadow/RBSM/ConservativeSMSR.*` | *(Excluded from CTest; build-check only)* |
-| `Shaders/HardShadow/RBSM/NonConservativeSMSRForward.*` | `-L "^(NonConservativeSMSR\|RPCFPlusSMSR)$"` |
-| `Shaders/HardShadow/RBSM/NonConservativeSMSR.*` | `-L "^EDTSM$"` |
-| `Shaders/HardShadow/RBSM/FilteredRBSM.*` | `-L "^(RSMSS\|RPCFPlusRSMSS)$"` |
+| `Shaders/HardShadows/ForwardShadow.vert`, `Shaders/HardShadows/TraditionalSMForward.frag` | `-L "^TraditionalSM$"` |
+| `Shaders/HardShadows/PcfForward.frag` | `-L "^PCF$"` |
+| `Shaders/HardShadows/MomentsForward.frag` | `-L "^(VSM\|ESM\|EVSM\|MSM)$"` |
+| `Shaders/HardShadows/Filter/*`, `src/Filter.cpp`, `include/Filter.h` | `-L "^(VSM\|ESM\|EVSM\|MSM\|SSPCSS\|SSABSS\|SSSM\|SSRBSSM\|EDTSM)$"` |
+| `Shaders/HardShadows/ShadowMap/Moments.*` | `-L "^(VSM\|EVSM\|MSM)$"` |
+| `Shaders/HardShadows/ShadowMap/Exponential.*` | `-L "^ESM$"` |
+| `Shaders/HardShadows/ShadowMap/ExponentialMoments.*` | `-L "^EVSM$"` |
+| `Shaders/HardShadows/RBSM/ConservativeSMSR.*` | *(Excluded from CTest; build-check only)* |
+| `Shaders/HardShadows/RBSM/NonConservativeSMSRForward.*` | `-L "^(NonConservativeSMSR\|RPCFPlusSMSR)$"` |
+| `Shaders/HardShadows/RBSM/NonConservativeSMSR.*` | `-L "^EDTSM$"` |
+| `Shaders/HardShadows/RBSM/FilteredRBSM.*` | `-L "^(RSMSS\|RPCFPlusRSMSS)$"` |
 | `Shaders/RayTracing/*`, `src/RayTracingRenderer.cpp`, `include/RayTracingRenderer.h`, `include/RayTracingParams.h` | `-L "^HardShadow$"` |
 | `src/HardShadowRenderer.cpp`, `include/HardShadowRenderer.h` | `-L "^ShadowMapping$"` |
-| `src/ShadowVolumesRenderer.cpp`, `include/ShadowVolumesRenderer.h`, `Shaders/ShadowVolumes/*` | `-L "^ShadowVolumes$"` |
+| `src/ShadowVolumesRenderer.cpp`, `include/ShadowVolumesRenderer.h`, `Shaders/ShadowVolumes/Stencil/*`, `Shaders/ShadowVolumes/CC/*`, `Shaders/ShadowVolumes/PTHSV/*` | `-L "^ShadowVolumes$"` |
 | `Shaders/SoftShadow/SoftShadow/PlausibleSoftShadow.*` (PCSS/SAVSM/VSSM/ESSM/MSSM) | `-L "^(PCSS\|SAVSM\|VSSM\|ESSM\|MSSM)$"` (or e.g. `-L "^PCSS$"` if only PCSS logic changed) |
 | `Shaders/SoftShadow/SoftShadow/RBSSM.*` | `-L "^RBSSM$"` |
 | `Shaders/SoftShadow/SoftShadow/AccurateSoftShadow.*` | `-L "^(MonteCarlo\|AdaptiveSampling)$"` |

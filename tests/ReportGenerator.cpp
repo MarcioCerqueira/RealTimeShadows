@@ -159,12 +159,19 @@ bool isCCShadowVolumesRow(const ReportRow &row) noexcept {
     return row.technique == "CCShadowVolumes" || row.technique == "CCSV" || row.testName.contains("CCShadowVolumes");
 }
 
+bool isPerTriangleHSVRow(const ReportRow &row) noexcept {
+    return row.technique == "PerTriangleHSV" || row.technique == "PTHSV" || row.testName.contains("PerTriangleHSV");
+}
+
 bool isShadowVolumesRow(const ReportRow &row) noexcept {
-    return isCCShadowVolumesRow(row) || row.technique == "HardShadow" || row.technique == "ShadowVolumes" ||
-           row.testName.contains("ShadowVolumes_");
+    return isCCShadowVolumesRow(row) || isPerTriangleHSVRow(row) || row.technique == "HardShadow" ||
+           row.technique == "ShadowVolumes" || row.testName.contains("ShadowVolumes_");
 }
 
 std::string_view displayTechniqueName(const ReportRow &row) noexcept {
+    if (isPerTriangleHSVRow(row)) {
+        return "Per-Triangle HSV";
+    }
     if (isCCShadowVolumesRow(row)) {
         return "CC Shadow Volumes";
     }
@@ -187,6 +194,9 @@ std::string_view categoryKey(const ReportRow &row) noexcept {
 std::string_view categoryLabel(const ReportRow &row) noexcept {
     if (isRayTracingRow(row)) {
         return "Reference (OptiX RT)";
+    }
+    if (isPerTriangleHSVRow(row)) {
+        return "Hierarchical SV";
     }
     if (isShadowVolumesRow(row)) {
         return "Stencil";
@@ -219,6 +229,9 @@ std::string_view categoryBadgeClass(const ReportRow &row) noexcept {
 std::string_view pointColor(const ReportRow &row) noexcept {
     if (isRayTracingRow(row)) {
         return "#f59e0b";
+    }
+    if (isPerTriangleHSVRow(row)) {
+        return "#06b6d4";
     }
     if (isCCShadowVolumesRow(row)) {
         return "#2dd4bf";

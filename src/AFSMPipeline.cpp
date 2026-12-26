@@ -145,23 +145,23 @@ void AFSMPipeline::ensureInitialized(AppContext &ctx) {
 
     hasNvConservativeRaster = (glewIsSupported("GL_NV_conservative_raster") == GL_TRUE);
 
-    boundsShader = ShaderProgram::loadCompute("Shaders/HardShadow/AFSM/AFSMBounds.comp");
-    finalizeFrustumShader = ShaderProgram::loadCompute("Shaders/HardShadow/AFSM/AFSMFinalizeFrustum.comp");
-    countCellsShader = ShaderProgram::loadCompute("Shaders/HardShadow/AFSM/AFSMCountCells.comp");
-    scanBlockShader = ShaderProgram::loadCompute("Shaders/HardShadow/AFSM/AFSMScanBlock.comp");
-    scanAddShader = ShaderProgram::loadCompute("Shaders/HardShadow/AFSM/AFSMScanAdd.comp");
-    scatterShader = ShaderProgram::loadCompute("Shaders/HardShadow/AFSM/AFSMScatter.comp");
-    fillDepthShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/AFSM/AFSMFillDepth.frag");
-    prepareTrisShader = ShaderProgram::loadCompute("Shaders/HardShadow/AFSM/AFSMPrepareTris.comp");
+    boundsShader = ShaderProgram::loadCompute("Shaders/HardShadows/AFSM/AFSMBounds.comp");
+    finalizeFrustumShader = ShaderProgram::loadCompute("Shaders/HardShadows/AFSM/AFSMFinalizeFrustum.comp");
+    countCellsShader = ShaderProgram::loadCompute("Shaders/HardShadows/AFSM/AFSMCountCells.comp");
+    scanBlockShader = ShaderProgram::loadCompute("Shaders/HardShadows/AFSM/AFSMScanBlock.comp");
+    scanAddShader = ShaderProgram::loadCompute("Shaders/HardShadows/AFSM/AFSMScanAdd.comp");
+    scatterShader = ShaderProgram::loadCompute("Shaders/HardShadows/AFSM/AFSMScatter.comp");
+    fillDepthShader = ShaderProgram::loadFullscreen("Shaders/HardShadows/AFSM/AFSMFillDepth.frag");
+    prepareTrisShader = ShaderProgram::loadCompute("Shaders/HardShadows/AFSM/AFSMPrepareTris.comp");
     if (hasNvConservativeRaster) {
         rasterShader =
-            ShaderProgram::load("Shaders/HardShadow/AFSM/AFSMRaster.vert", "Shaders/HardShadow/AFSM/AFSMRaster.frag");
+            ShaderProgram::load("Shaders/HardShadows/AFSM/AFSMRaster.vert", "Shaders/HardShadows/AFSM/AFSMRaster.frag");
     } else {
-        rasterShader = ShaderProgram::load("Shaders/HardShadow/AFSM/AFSMRaster.vert",
-                                           "Shaders/HardShadow/AFSM/AFSMRasterConservative.geom",
-                                           "Shaders/HardShadow/AFSM/AFSMRaster.frag");
+        rasterShader = ShaderProgram::load("Shaders/HardShadows/AFSM/AFSMRaster.vert",
+                                           "Shaders/HardShadows/AFSM/AFSMRasterConservative.geom",
+                                           "Shaders/HardShadows/AFSM/AFSMRaster.frag");
     }
-    resolveShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/AFSM/AFSMResolve.frag");
+    resolveShader = ShaderProgram::loadFullscreen("Shaders/HardShadows/AFSM/AFSMResolve.frag");
 
     allocateBuffer(afsmParamsBuf, static_cast<GLsizeiptr>(sizeof(AFSMParamsGpu)), nullptr, GL_DYNAMIC_DRAW);
     glGenVertexArrays(1, &emptyVao);

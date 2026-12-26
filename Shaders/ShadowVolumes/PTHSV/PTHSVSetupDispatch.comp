@@ -1,0 +1,48 @@
+#version 450 core
+
+layout(local_size_x = 1) in;
+
+layout(std430, binding = 0) buffer PTHSVParams {
+    vec4 rootMin;
+    vec4 rootMax;
+    uint hasVisibleSamples;
+    uint boundaryRecvOverflow;
+    uint l3ActiveMaskLo;
+    uint l3ActiveMaskHi;
+    uint activeClusterCount;
+    uint preparedCount;
+    uint l2QueueCount;
+    uint l1QueueCount;
+    uint leafNodeCount;
+    uint activeLeafTileCount;
+    uint pad0;
+    uint pad1;
+    uvec4 dispatchPrepare;
+    uvec4 dispatchL3L2;
+    uvec4 dispatchL1;
+    uvec4 dispatchL0;
+    uvec4 dispatchLeaf;
+}
+params;
+
+uniform int stage; // 0 = Prepare, 1 = L3L2, 2 = L1, 3 = L0, 4 = Leaf
+uniform uint capacity;
+
+void main() {
+    if (stage == 0) {
+        uint count = min(params.activeClusterCount, capacity);
+        params.dispatchPrepare = uvec4(count, 1u, 1u, 0u);
+    } else if (stage == 1) {
+        uint count = min(params.preparedCount, capacity);
+        params.dispatchL3L2 = uvec4((count + 63u) / 64u, 1u, 1u, 0u);
+    } else if (stage == 2) {
+        uint count = min(params.l2QueueCount, capacity);
+        params.dispatchL1 = uvec4((count + 3u) / 4u, 1u, 1u, 0u);
+    } else if (stage == 3) {
+        uint count = min(params.l1QueueCount, capacity);
+        params.dispatchL0 = uvec4((count + 3u) / 4u, 1u, 1u, 0u);
+    } else {
+        uint count = min(params.activeLeafTileCount, capacity);
+        params.dispatchLeaf = uvec4(count, 1u, 1u, 0u);
+    }
+}

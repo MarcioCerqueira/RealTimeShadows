@@ -1,0 +1,312 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct L0Leaf {
+    vec4 min0;
+    vec4 max0;
+    vec4 min1;
+    vec4 max1;
+    uvec4 masks; // x = c0.lo, y = c0.hi, z = c1.lo, w = c1.hi (active boundary pixels only)
+    uvec2 litMask;
+    uvec2 pad;
+};
+
+layout(std430, binding = 0) buffer PTHSVParams {
+    vec4 rootMin;
+    vec4 rootMax;
+    uint hasVisibleSamples;
+    uint boundaryRecvOverflow;
+    uint l3ActiveMaskLo;
+    uint l3ActiveMaskHi;
+    uint activeClusterCount;
+    uint preparedCount;
+    uint l2QueueCount;
+    uint l1QueueCount;
+    uint leafNodeCount;
+    uint activeLeafTileCount;
+    uint pad0;
+    uint pad1;
+    uvec4 dispatchPrepare;
+    uvec4 dispatchL3L2;
+    uvec4 dispatchL1;
+    uvec4 dispatchL0;
+    uvec4 dispatchLeaf;
+}
+params;
+
+layout(std430, binding = 1) writeonly buffer L0Leaves {
+    L0Leaf l0Leaves[];
+};
+
+layout(std430, binding = 2) buffer BoundaryRecvBits {
+    uint boundaryRecvBits[];
+};
+
+uniform sampler2D vertexMap;
+uniform sampler2D normalMap;
+uniform sampler2DShadow lightMaxCompare;
+uniform sampler2DShadow lightMinCompare;
+uniform float lightTexelSize;
+uniform mat4 MV;
+uniform mat4 lightMVP;
+uniform vec4 lightDepthRow;
+uniform float lightNear;
+uniform int recvGridSize;
+uniform vec3 lightPosObj;
+uniform float rayBias;
+uniform ivec2 screenSize;
+uniform uvec2 l0Dims;
+
+shared vec3 sSc[64];
+shared float sCamZ[64];
+shared uint sScValid[64];
+
+shared float sMinLogZ[64];
+shared float sMaxLogZ[64];
+shared uint sActive[64];
+
+shared vec3 sMin0[64];
+shared vec3 sMax0[64];
+shared vec3 sMin1[64];
+shared vec3 sMax1[64];
+shared uint sLitLo;
+shared uint sLitHi;
+shared uint sMask0Lo;
+shared uint sMask0Hi;
+shared uint sMask1Lo;
+shared uint sMask1Hi;
+
+void main() {
+    uint li = gl_LocalInvocationIndex;
+    uint lx = gl_LocalInvocationID.x;
+    uint ly = gl_LocalInvocationID.y;
+    uvec2 tile = gl_WorkGroupID.xy;
+    if (tile.x >= l0Dims.x || tile.y >= l0Dims.y) {
+        return;
+    }
+
+    ivec2 px = ivec2(tile * 8u + gl_LocalInvocationID.xy);
+    bool valid = false;
+    vec3 p = vec3(0.0);
+    float camZ = 0.0;
+    float logZ = 0.0;
+    float nDotLObj = 0.0;
+    vec3 sc = vec3(0.0);
+    uint scValid = 0u;
+
+    if (px.x < screenSize.x && px.y < screenSize.y) {
+        vec4 posObj = texelFetch(vertexMap, px, 0);
+        if (posObj.w != 0.0) {
+            vec4 normData = texelFetch(normalMap, px, 0);
+            float nLenSq = dot(normData.xyz, normData.xyz);
+            if (!any(isnan(normData.xyz)) && !any(isinf(normData.xyz)) && nLenSq > 1e-12) {
+                vec3 shadowN = normData.xyz * inversesqrt(nLenSq);
+                if (normData.w < 0.5) {
+                    shadowN = -shadowN;
+                }
+                vec3 toLight = lightPosObj - posObj.xyz;
+                float distSq = dot(toLight, toLight);
+                if (distSq > 1e-10 && dot(shadowN, toLight) > 0.0) {
+                    p = (posObj.xyz + shadowN * rayBias) - lightPosObj;
+                    camZ = -(MV * vec4(posObj.xyz, 1.0)).z;
+                    logZ = log2(max(camZ, 1e-4));
+                    nDotLObj = dot(shadowN, toLight * inversesqrt(distSq));
+                    vec4 lClip = lightMVP * vec4(posObj.xyz, 1.0);
+                    if (lClip.w > lightNear) {
+                        sc = (lClip.xyz / lClip.w) * 0.5 + 0.5;
+                        if (sc.z > 0.0 && sc.z < 1.0) {
+                            scValid = 1u;
+                        }
+                    }
+                    valid = true;
+                }
+            }
+        }
+    }
+
+    sSc[li] = sc;
+    sCamZ[li] = camZ;
+    sScValid[li] = scValid;
+    if (li == 0u) {
+        sLitLo = 0u;
+        sLitHi = 0u;
+        sMask0Lo = 0u;
+        sMask0Hi = 0u;
+        sMask1Lo = 0u;
+        sMask1Hi = 0u;
+    }
+    barrier();
+
+    // Per-pixel hole-free 4-tap bilinear receiver-plane depth-slope classification.
+    bool pixelLit = false;
+    bool pixelActive = false;
+
+    if (valid) {
+        pixelLit = true;
+        pixelActive = true;
+
+        uint qx0 = lx & ~1u;
+        uint qx1 = qx0 | 1u;
+        uint qy0 = ly & ~1u;
+        uint qy1 = qy0 | 1u;
+
+        uint i00 = qy0 * 8u + qx0;
+        uint i10 = qy0 * 8u + qx1;
+        uint i01 = qy1 * 8u + qx0;
+        uint i11 = qy1 * 8u + qx1;
+
+        bool quadOk = (sScValid[i00] != 0u && sScValid[i10] != 0u && sScValid[i01] != 0u && sScValid[i11] != 0u);
+        if (quadOk) {
+            float minZ = min(min(sCamZ[i00], sCamZ[i10]), min(sCamZ[i01], sCamZ[i11]));
+            float maxZ = max(max(sCamZ[i00], sCamZ[i10]), max(sCamZ[i01], sCamZ[i11]));
+            quadOk = (maxZ <= minZ * 1.05);
+        }
+
+        float border = 2.5 * lightTexelSize;
+        if (quadOk && nDotLObj >= 0.12 && sc.x >= border && sc.x <= 1.0 - border && sc.y >= border &&
+            sc.y <= 1.0 - border) {
+            vec3 dscdx = sSc[ly * 8u + qx1] - sSc[ly * 8u + qx0];
+            vec3 dscdy = sSc[qy1 * 8u + lx] - sSc[qy0 * 8u + lx];
+            float det = dscdx.x * dscdy.y - dscdx.y * dscdy.x;
+            if (abs(det) > 1e-12) {
+                float invDet = 1.0 / det;
+                vec2 dzduv = vec2(dscdy.y * dscdx.z - dscdx.y * dscdy.z, -dscdy.x * dscdx.z + dscdx.x * dscdy.z) * invDet;
+                if (all(lessThanEqual(abs(dzduv * lightTexelSize), vec2(0.005)))) {
+                    float off = 0.75 * lightTexelSize;
+                    vec2 o0 = vec2(-off, -off);
+                    vec2 o1 = vec2(off, -off);
+                    vec2 o2 = vec2(-off, off);
+                    vec2 o3 = vec2(off, off);
+
+                    vec3 c0 = vec3(sc.xy + o0, sc.z + dot(dzduv, o0));
+                    vec3 c1 = vec3(sc.xy + o1, sc.z + dot(dzduv, o1));
+                    vec3 c2 = vec3(sc.xy + o2, sc.z + dot(dzduv, o2));
+                    vec3 c3 = vec3(sc.xy + o3, sc.z + dot(dzduv, o3));
+
+                    float sumMin = texture(lightMinCompare, c0) + texture(lightMinCompare, c1) +
+                                   texture(lightMinCompare, c2) + texture(lightMinCompare, c3);
+                    float sumMax = texture(lightMaxCompare, c0) + texture(lightMaxCompare, c1) +
+                                   texture(lightMaxCompare, c2) + texture(lightMaxCompare, c3);
+
+                    if (sumMin >= 3.999) {
+                        pixelLit = true;
+                        pixelActive = false;
+                    } else if (sumMax <= 0.001) {
+                        pixelLit = false;
+                        pixelActive = false;
+                    }
+                }
+            }
+        }
+    }
+
+    uint bit = 1u << (li & 31u);
+    if (pixelLit) {
+        if (li < 32u) {
+            atomicOr(sLitLo, bit);
+        } else {
+            atomicOr(sLitHi, bit);
+        }
+    }
+
+    if (pixelActive) {
+        vec3 posBiased = p + lightPosObj;
+        vec4 bClip = lightMVP * vec4(posBiased, 1.0);
+        if (bClip.w > lightNear) {
+            vec2 bUv = (bClip.xy / bClip.w) * 0.5 + 0.5;
+            if (bUv.x >= 0.0 && bUv.x <= 1.0 && bUv.y >= 0.0 && bUv.y <= 1.0) {
+                float eyeZ = dot(lightDepthRow, vec4(posBiased, 1.0));
+                if (eyeZ > 0.0) {
+                    ivec2 g = clamp(ivec2(floor(bUv * float(recvGridSize))), ivec2(0), ivec2(recvGridSize - 1));
+                    atomicMax(boundaryRecvBits[g.y * recvGridSize + g.x], floatBitsToUint(eyeZ));
+                }
+            } else {
+                atomicOr(params.boundaryRecvOverflow, 1u);
+            }
+        } else {
+            atomicOr(params.boundaryRecvOverflow, 1u);
+        }
+    }
+
+    sActive[li] = pixelActive ? 1u : 0u;
+    sMinLogZ[li] = pixelActive ? logZ : 1e30;
+    sMaxLogZ[li] = pixelActive ? logZ : -1e30;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (li < stride) {
+            sActive[li] += sActive[li + stride];
+            sMinLogZ[li] = min(sMinLogZ[li], sMinLogZ[li + stride]);
+            sMaxLogZ[li] = max(sMaxLogZ[li], sMaxLogZ[li + stride]);
+        }
+        barrier();
+    }
+
+    uint tileIdx = tile.y * l0Dims.x + tile.x;
+    if (sActive[0] == 0u) {
+        if (li == 0u) {
+            L0Leaf resolvedLeaf;
+            resolvedLeaf.min0 = vec4(1e30, 1e30, 1e30, 0.0);
+            resolvedLeaf.max0 = vec4(-1e30, -1e30, -1e30, 0.0);
+            resolvedLeaf.min1 = vec4(1e30, 1e30, 1e30, 0.0);
+            resolvedLeaf.max1 = vec4(-1e30, -1e30, -1e30, 0.0);
+            resolvedLeaf.masks = uvec4(0u);
+            resolvedLeaf.litMask = uvec2(sLitLo, sLitHi);
+            resolvedLeaf.pad = uvec2(0u);
+            l0Leaves[tileIdx] = resolvedLeaf;
+        }
+        return;
+    }
+
+    bool doSplit = (sMaxLogZ[0] - sMinLogZ[0]) > 0.05;
+    float midLogZ = 0.5 * (sMinLogZ[0] + sMaxLogZ[0]);
+
+    bool inC0 = pixelActive && (!doSplit || logZ <= midLogZ);
+    bool inC1 = pixelActive && (doSplit && logZ > midLogZ);
+
+    sMin0[li] = inC0 ? p : vec3(1e30);
+    sMax0[li] = inC0 ? p : vec3(-1e30);
+    sMin1[li] = inC1 ? p : vec3(1e30);
+    sMax1[li] = inC1 ? p : vec3(-1e30);
+
+    if (inC0) {
+        if (li < 32u) {
+            atomicOr(sMask0Lo, bit);
+        } else {
+            atomicOr(sMask0Hi, bit);
+        }
+    } else if (inC1) {
+        if (li < 32u) {
+            atomicOr(sMask1Lo, bit);
+        } else {
+            atomicOr(sMask1Hi, bit);
+        }
+    }
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (li < stride) {
+            sMin0[li] = min(sMin0[li], sMin0[li + stride]);
+            sMax0[li] = max(sMax0[li], sMax0[li + stride]);
+            sMin1[li] = min(sMin1[li], sMin1[li + stride]);
+            sMax1[li] = max(sMax1[li], sMax1[li + stride]);
+        }
+        barrier();
+    }
+
+    if (li == 0u) {
+        uvec2 c0Mask = uvec2(sMask0Lo, sMask0Hi);
+        uvec2 c1Mask = uvec2(sMask1Lo, sMask1Hi);
+
+        L0Leaf leaf;
+        leaf.min0 = vec4(sMin0[0], 0.0);
+        leaf.max0 = vec4(sMax0[0], 0.0);
+        leaf.min1 = vec4(sMin1[0], 0.0);
+        leaf.max1 = vec4(sMax1[0], 0.0);
+        leaf.masks = uvec4(c0Mask, c1Mask);
+        leaf.litMask = uvec2(sLitLo, sLitHi);
+        leaf.pad = uvec2(0u);
+        l0Leaves[tileIdx] = leaf;
+    }
+}

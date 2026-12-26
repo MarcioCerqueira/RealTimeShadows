@@ -1,0 +1,159 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct L0Leaf {
+    vec4 min0;
+    vec4 max0;
+    vec4 min1;
+    vec4 max1;
+    uvec4 masks;
+    uvec2 litMask;
+    uvec2 pad;
+};
+
+struct HierNode {
+    vec4 minB; // xyz = min, w = uintBitsToFloat(activeMask)
+    vec4 maxB; // xyz = max, w = 0.0
+};
+
+layout(std430, binding = 0) buffer PTHSVParams {
+    vec4 rootMin;
+    vec4 rootMax;
+    uint hasVisibleSamples;
+    uint boundaryRecvOverflow;
+    uint l3ActiveMaskLo;
+    uint l3ActiveMaskHi;
+    uint activeClusterCount;
+    uint preparedCount;
+    uint l2QueueCount;
+    uint l1QueueCount;
+    uint leafNodeCount;
+    uint activeLeafTileCount;
+    uint pad0;
+    uint pad1;
+    uvec4 dispatchPrepare;
+    uvec4 dispatchL3L2;
+    uvec4 dispatchL1;
+    uvec4 dispatchL0;
+    uvec4 dispatchLeaf;
+}
+params;
+
+layout(std430, binding = 1) readonly buffer L0Leaves {
+    L0Leaf l0Leaves[];
+};
+
+layout(std430, binding = 2) buffer HierNodes {
+    HierNode hierNodes[];
+};
+
+uniform int level; // 1 = L0->L1, 2 = L1->L2, 3 = L2->L3, 4 = L3->Root
+uniform uvec2 childDims;
+uniform uvec2 parentDims;
+uniform uint childOffset;
+uniform uint parentOffset;
+uniform uint l3Count;
+
+shared vec3 sRootMin[64];
+shared vec3 sRootMax[64];
+shared uint sRootHas[64];
+shared uint sL3MaskLo[64];
+shared uint sL3MaskHi[64];
+
+void main() {
+    if (level == 4) {
+        uint li = gl_LocalInvocationIndex;
+        vec3 bMin = vec3(1e30);
+        vec3 bMax = vec3(-1e30);
+        uint hasAny = 0u;
+        uint maskLo = 0u;
+        uint maskHi = 0u;
+        for (uint i = li; i < l3Count; i += 64u) {
+            HierNode n = hierNodes[childOffset + i];
+            uint mask = floatBitsToUint(n.minB.w);
+            if (mask != 0u) {
+                bMin = min(bMin, n.minB.xyz);
+                bMax = max(bMax, n.maxB.xyz);
+                hasAny = 1u;
+                if (i < 32u) {
+                    maskLo |= (1u << i);
+                } else if (i < 64u) {
+                    maskHi |= (1u << (i - 32u));
+                }
+            }
+        }
+        sRootMin[li] = bMin;
+        sRootMax[li] = bMax;
+        sRootHas[li] = hasAny;
+        sL3MaskLo[li] = maskLo;
+        sL3MaskHi[li] = maskHi;
+        barrier();
+
+        for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+            if (li < stride) {
+                sRootMin[li] = min(sRootMin[li], sRootMin[li + stride]);
+                sRootMax[li] = max(sRootMax[li], sRootMax[li + stride]);
+                sRootHas[li] |= sRootHas[li + stride];
+                sL3MaskLo[li] |= sL3MaskLo[li + stride];
+                sL3MaskHi[li] |= sL3MaskHi[li + stride];
+            }
+            barrier();
+        }
+
+        if (li == 0u) {
+            params.rootMin = vec4(sRootMin[0], 0.0);
+            params.rootMax = vec4(sRootMax[0], 0.0);
+            params.hasVisibleSamples = sRootHas[0];
+            params.l3ActiveMaskLo = sL3MaskLo[0];
+            params.l3ActiveMaskHi = sL3MaskHi[0];
+        }
+        return;
+    }
+
+    uvec2 parent = gl_GlobalInvocationID.xy;
+    if (parent.x >= parentDims.x || parent.y >= parentDims.y) {
+        return;
+    }
+
+    vec3 bMin = vec3(1e30);
+    vec3 bMax = vec3(-1e30);
+    uint activeMask = 0u;
+
+    for (uint c = 0u; c < 16u; c++) {
+        uint cx = parent.x * 4u + (c & 3u);
+        uint cy = parent.y * 4u + (c >> 2u);
+        if (cx >= childDims.x || cy >= childDims.y) {
+            continue;
+        }
+        uint childIdx = cy * childDims.x + cx;
+        if (level == 1) {
+            L0Leaf leaf = l0Leaves[childIdx];
+            // Only active boundary pixels enter the hierarchy; Trivial-LIT tiles have litMask != 0 and masks == 0.
+            if ((leaf.masks.x | leaf.masks.y | leaf.masks.z | leaf.masks.w) != 0u) {
+                if ((leaf.masks.x | leaf.masks.y) != 0u) {
+                    bMin = min(bMin, leaf.min0.xyz);
+                    bMax = max(bMax, leaf.max0.xyz);
+                }
+                if ((leaf.masks.z | leaf.masks.w) != 0u) {
+                    bMin = min(bMin, leaf.min1.xyz);
+                    bMax = max(bMax, leaf.max1.xyz);
+                }
+                activeMask |= (1u << c);
+            }
+        } else {
+            HierNode child = hierNodes[childOffset + childIdx];
+            if (floatBitsToUint(child.minB.w) != 0u) {
+                bMin = min(bMin, child.minB.xyz);
+                bMax = max(bMax, child.maxB.xyz);
+                activeMask |= (1u << c);
+            }
+        }
+    }
+
+    uint parentIdx = parent.y * parentDims.x + parent.x;
+    HierNode outNode;
+    outNode.minB = vec4(bMin, uintBitsToFloat(activeMask));
+    outNode.maxB = vec4(bMax, 0.0);
+    hierNodes[parentOffset + parentIdx] = outNode;
+}

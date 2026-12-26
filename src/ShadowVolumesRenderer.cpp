@@ -80,12 +80,14 @@ void ShadowVolumesRenderer::ensureInitialized(AppContext &ctx) {
         return;
     }
 
-    phongShader = ShaderProgram::load("Shaders/ShadowVolumes/Phong.vert", "Shaders/ShadowVolumes/Phong.frag");
-    extrudeZPassShader =
-        ShaderProgram::load("Shaders/ShadowVolumes/Extrude.vert", "Shaders/ShadowVolumes/ExtrudeZPass.geom",
-                            "Shaders/ShadowVolumes/Extrude.frag");
-    extrudeZFailShader = ShaderProgram::load("Shaders/ShadowVolumes/Extrude.vert", "Shaders/ShadowVolumes/Extrude.geom",
-                                             "Shaders/ShadowVolumes/Extrude.frag");
+    phongShader =
+        ShaderProgram::load("Shaders/ShadowVolumes/Stencil/Phong.vert", "Shaders/ShadowVolumes/Stencil/Phong.frag");
+    extrudeZPassShader = ShaderProgram::load("Shaders/ShadowVolumes/Stencil/Extrude.vert",
+                                             "Shaders/ShadowVolumes/Stencil/ExtrudeZPass.geom",
+                                             "Shaders/ShadowVolumes/Stencil/Extrude.frag");
+    extrudeZFailShader =
+        ShaderProgram::load("Shaders/ShadowVolumes/Stencil/Extrude.vert", "Shaders/ShadowVolumes/Stencil/Extrude.geom",
+                            "Shaders/ShadowVolumes/Stencil/Extrude.frag");
     buildAdjacencyAndBvh(*ctx.scene);
     initialized = true;
 }
@@ -533,6 +535,13 @@ bool ShadowVolumesRenderer::isCameraNearPlaneOutsideShadowVolumes(const glm::mat
 }
 
 void ShadowVolumesRenderer::render(AppContext &ctx) {
+    if (activeTechnique == TechniqueId::PerTriangleHSV) {
+        pthsvPipeline.ensureInitialized(*ctx.scene);
+        recordFramePreprocessMs(0.0);
+        pthsvPipeline.render(ctx);
+        return;
+    }
+
     ensureInitialized(ctx);
     ensureStencilTarget(ctx.windowWidth, ctx.windowHeight);
 
@@ -654,6 +663,7 @@ void ShadowVolumesRenderer::cleanup() {
         glDeleteTextures(1, &released);
     }
     ccPipeline.cleanup();
+    pthsvPipeline.cleanup();
     adjacencyIndexCount = 0;
     stencilWidth = 0;
     stencilHeight = 0;

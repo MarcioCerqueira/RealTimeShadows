@@ -60,6 +60,8 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
      "Stencil Shadow Volumes (Hard Shadow)"},
     {TechniqueId::CCShadowVolumes, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "CCShadowVolumes", "CCSV",
      "CC Shadow Volumes (Culling & Clamping)"},
+    {TechniqueId::PerTriangleHSV, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "PerTriangleHSV", "PTHSV",
+     "Per-Triangle Hierarchical Shadow Volumes"},
 
     {TechniqueId::TraditionalSM, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "TraditionalSM", "",
      "Traditional Shadow Mapping"},

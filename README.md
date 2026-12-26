@@ -8,7 +8,7 @@ A unified C++/GLSL application implementing hard and soft real-time shadow algor
 | --- | --- |
 | `include/` | Consolidated C++ headers (app context/renderers, scene/mesh/light loaders, viewers, and compute-shader PBA2D EDT). |
 | `src/` | Consolidated C++ implementation files, including the shared library (`RealTimeShadowsCommon`) and the unified application. |
-| `Shaders/` | Consolidated GLSL 450 core shaders organized into `Common/`, `ShadowVolumes/`, `HardShadow/`, `SoftShadow/`, and `EDT/`, plus optional OptiX ray-tracing shaders in `RayTracing/`. |
+| `Shaders/` | Consolidated GLSL 450 core shaders organized into `Common/`, `ShadowVolumes/` (`Stencil/`, `CC/`, `PTHSV/`), `HardShadows/`, `SoftShadow/`, and `EDT/`, plus optional OptiX ray-tracing shaders in `RayTracing/`. |
 | `RBSMinUnity/` | Unity shader includes (`UnityShadowLibrary.cginc` and `RBSM.cginc`) for hard shadow anti-aliasing (see [Unity Shaders (RBSM)](#unity-shaders-rbsm) below). |
 | `tests/` | CTest runtime rendering tests (`ValidateRenderTest`) verifying shadow image output, performance budgets, and OptiX reference quality metrics (PSNR/SSIM/RMSE/DiffPixel%) for hard shadows. |
 | `Configs/` | Scene configuration files (`.txt`) specifying meshes, textures, transforms, camera, and light positions. |
@@ -29,6 +29,7 @@ A single C++/GLSL application (`src/Main.cpp`) that lazily initializes each shad
 
 - Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate binary hard shadows using position-welded 1-to-1 half-edge adjacency (`GL_TRIANGLES_ADJACENCY`) with silhouette/boundary-only GPU geometry-shader extrusion (Stich et al. 2007; Aldridge & Woods 2004), a conservative shallow-BVH light-to-near-plane pyramid test for dynamic Z-Pass (capless) vs. Z-Fail (Carmack's Reverse) selection (Heidmann 1991; Everitt & Kilgard 2002; Lengyel 2002/2005), a depth-only pre-pass into an offscreen `GL_DEPTH24_STENCIL8` FBO, and single-pass forward Phong shading via `GL_STENCIL_INDEX` (`usampler2D`) stencil sampling.
 - CC Shadow Volumes (`CCShadowVolumes` / alias `CCSV`) — modernized Lloyd et al. (2004) Culling & Clamping shadow volumes using spatial k-D/BVH triangle clusters, GPU light-view Hi-Z occlusion culling (PSC), camera-depth-guided light-space receiver-bounds culling and continuous shadow-volume clamping, watertight inter-cluster edge stitching, and compute-shader extrusion with indirect stencil rendering (`glDispatchComputeIndirect` + `glDrawArraysIndirect`).
+- Per-Triangle Hierarchical Shadow Volumes (`PerTriangleHSV` / alias `PTHSV`) — 100% GPU-driven OpenGL 4.5 compute implementation of Sintorn, Olsson, & Assarsson (SIGGRAPH Asia 2011) and Sintorn, Kämpe, Olsson, & Assarsson (I3D 2014): performs dual `2048×2048` light-depth pre-classification (with `GL_NV_conservative_raster` min-depth and per-pixel 4-tap bilinear slope tests) to resolve coherent lit/shadowed interiors, builds an `8×8`-tile 3D view-sample cluster hierarchy with `log(camZ)` depth-discontinuity splitting (`L0`–`L3` + `Root`) and a `256×256` boundary-receiver Hi-Z pyramid over active boundary pixels only, culls 64-triangle spatial BVH clusters and prepares shadow volumes against light and boundary-receiver Hi-Z (with closed-mesh light back-face culling), tests per-triangle 4-plane shadow volumes top-down via indirect compute dispatches, resolves boundary tiles in shared memory with exact Möller–Trumbore ray evaluation and ray-bias parity against OptiX, and shades directly from the G-Buffer without stencil extraction or manifold requirements.
 
 #### Hard Shadow Mapping — Binary (`HardShadowRenderer`, OpenGL 4.5)
 
@@ -260,6 +261,7 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - S. Brabec et al. *Practical Shadow Mapping.* 2002. (Potential shadow receivers and linear depth values)
 - P. Sen, M. Cammarano, and P. Hanrahan. *Shadow Silhouette Maps.* ACM Transactions on Graphics (SIGGRAPH), 2003. (SSM)
 - T. Aila and S. Laine. *Alias-Free Shadow Maps.* Proceedings of the Eurographics Symposium on Rendering (EGSR), 2004. (AFSM)
+- T. Aila and T. Akenine-Möller. *A Hierarchical Shadow Volume Algorithm.* Proceedings of ACM SIGGRAPH / Eurographics Workshop on Graphics Hardware, 2004. (Hierarchical shadow volumes)
 - G. S. Johnson, W. R. Mark, and C. A. Burns. *The Irregular Z-Buffer and its Application to Shadow Mapping.* Technical Report TR-04-09, University of Texas at Austin, 2004; and G. S. Johnson, J. Lee, C. A. Burns, and W. R. Mark. *The Irregular Z-Buffer: Hardware Acceleration for Irregular Data Structures.* ACM Transactions on Graphics, 24(4), 2005. (IZB)
 - J. Hasselgren, T. Akenine-Möller, and L. Ohlsson. *Conservative Rasterization.* In *GPU Gems 2*, Chapter 42, Addison-Wesley, 2005. (Software conservative rasterization fallback)
 - R. Fernando. *Percentage-Closer Soft Shadows.* 2005. (PCSS)
@@ -272,6 +274,8 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - T. Annen et al. *Exponential Shadow Maps.* 2008. (ESM)
 - A. Lauritzen and M. McCool. *Layered Variance Shadow Maps.* 2008. (EVSM)
 - E. Sintorn, E. Eisemann, and U. Assarsson. *Sample-Based Visibility for Soft Shadows using Alias-Free Shadow Maps.* Computer Graphics Forum (EGSR), 27(4), 2008. (GPU irregular shadow map rasterization)
+- E. Sintorn, O. Olsson, and U. Assarsson. *An Efficient Alias-Free Shadow Algorithm for Opaque and Transparent Objects using Per-Triangle Shadow Volumes.* ACM Transactions on Graphics (SIGGRAPH Asia), 30(6), 2011. (Per-triangle hierarchical shadow volumes)
+- E. Sintorn, V. Kämpe, O. Olsson, and U. Assarsson. *Per-Triangle Shadow Volumes Using a View-Sample Cluster Hierarchy.* Proceedings of ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games (I3D), 2014. (View-sample cluster hierarchy for per-triangle shadow volumes)
 - F. Zhang et al. *Practical Cascaded Shadow Maps.* 2009. (Temporal aliasing stabilization for fitting)
 - M. MohammadBagher et al. *Screen-Space Percentage-Closer Soft Shadows.* 2010. (SSPCSS; screen-space filter size)
 - B. Yang et al. *Variance Soft Shadow Mapping.* 2010. (VSSM)

@@ -1,0 +1,214 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+struct PreparedSV {
+    vec4 p0;
+    vec4 p1;
+    vec4 p2;
+    vec4 p3;
+    vec4 p4;
+};
+
+struct L0Leaf {
+    vec4 min0;
+    vec4 max0;
+    vec4 min1;
+    vec4 max1;
+    uvec4 masks; // x = c0.lo, y = c0.hi, z = c1.lo, w = c1.hi
+    uvec2 litMask;
+    uvec2 pad;
+};
+
+struct HierNode {
+    vec4 minB;
+    vec4 maxB;
+};
+
+layout(std430, binding = 0) buffer PTHSVParams {
+    vec4 rootMin;
+    vec4 rootMax;
+    uint hasVisibleSamples;
+    uint boundaryRecvOverflow;
+    uint l3ActiveMaskLo;
+    uint l3ActiveMaskHi;
+    uint activeClusterCount;
+    uint preparedCount;
+    uint l2QueueCount;
+    uint l1QueueCount;
+    uint leafNodeCount;
+    uint activeLeafTileCount;
+    uint pad0;
+    uint pad1;
+    uvec4 dispatchPrepare;
+    uvec4 dispatchL3L2;
+    uvec4 dispatchL1;
+    uvec4 dispatchL0;
+    uvec4 dispatchLeaf;
+}
+params;
+
+layout(std430, binding = 1) readonly buffer PreparedSVs {
+    PreparedSV preparedSVs[];
+};
+
+layout(std430, binding = 2) buffer L0Leaves {
+    L0Leaf l0Leaves[];
+};
+
+layout(std430, binding = 3) readonly buffer FullShadowFlags {
+    uint fullShadowFlags[];
+};
+
+layout(std430, binding = 4) readonly buffer L1WorkQueue {
+    uvec2 l1WorkQueue[];
+};
+
+layout(std430, binding = 5) writeonly buffer LeafNodes {
+    uvec2 leafNodes[];
+};
+
+layout(std430, binding = 6) buffer TileListMeta {
+    uint tileMeta[]; // [tileHead[0..l0Count-1] | activeLeafTiles[0..l0Count-1]]
+};
+
+layout(std430, binding = 7) readonly buffer HierNodes {
+    HierNode hierNodes[];
+};
+
+uniform uvec2 l0Dims;
+uniform uvec2 l1Dims;
+uniform uvec2 l2Dims;
+uniform uvec2 l3Dims;
+uniform uint l0Count;
+uniform uint l1NodeOffset;
+uniform uint l3FsOffset;
+uniform uint l2FsOffset;
+uniform uint l1FsOffset;
+uniform uint maxL1Queue;
+uniform uint maxLeafNodes;
+uniform float rayBias;
+
+int classifyAabb(PreparedSV sv, vec3 bMin, vec3 bMax) {
+    float planeTol = 1e-5 * length(bMax - bMin) + 1e-5;
+    vec3 svMin = vec3(sv.p0.w, sv.p1.w, sv.p2.w);
+    vec3 svMax = sv.p4.xyz;
+    if (any(lessThan(bMax, svMin - vec3(planeTol))) || any(greaterThan(bMin, svMax + vec3(planeTol)))) {
+        return 0;
+    }
+
+    vec3 N0 = sv.p0.xyz;
+    vec3 N1 = sv.p1.xyz;
+    vec3 N2 = sv.p2.xyz;
+    vec3 N3 = sv.p3.xyz;
+    float d3 = sv.p3.w;
+
+    vec3 p0v = mix(bMin, bMax, greaterThanEqual(N0, vec3(0.0)));
+    if (dot(N0, p0v) < -planeTol) {
+        return 0;
+    }
+    vec3 p1v = mix(bMin, bMax, greaterThanEqual(N1, vec3(0.0)));
+    if (dot(N1, p1v) < -planeTol) {
+        return 0;
+    }
+    vec3 p2v = mix(bMin, bMax, greaterThanEqual(N2, vec3(0.0)));
+    if (dot(N2, p2v) < -planeTol) {
+        return 0;
+    }
+    vec3 p3v = mix(bMin, bMax, greaterThanEqual(N3, vec3(0.0)));
+    if (dot(N3, p3v) + d3 <= -planeTol) {
+        return 0;
+    }
+
+    if (-d3 > rayBias + planeTol) {
+        vec3 n0v = mix(bMin, bMax, lessThan(N0, vec3(0.0)));
+        vec3 n1v = mix(bMin, bMax, lessThan(N1, vec3(0.0)));
+        vec3 n2v = mix(bMin, bMax, lessThan(N2, vec3(0.0)));
+        vec3 n3v = mix(bMin, bMax, lessThan(N3, vec3(0.0)));
+        if (dot(N0, n0v) > planeTol && dot(N1, n1v) > planeTol && dot(N2, n2v) > planeTol &&
+            dot(N3, n3v) + d3 > 0.5 * rayBias + planeTol) {
+            return 2;
+        }
+    }
+    return 1;
+}
+
+void main() {
+    uint itemIdx = gl_WorkGroupID.x * 4u + (gl_LocalInvocationIndex >> 4u);
+    uint lane = gl_LocalInvocationIndex & 15u;
+    uint count = min(params.l1QueueCount, maxL1Queue);
+    if (itemIdx >= count) {
+        return;
+    }
+
+    uvec2 item = l1WorkQueue[itemIdx];
+    uint svIdx = item.x;
+    uint l1Idx = item.y;
+
+    uint l1x = l1Idx % l1Dims.x;
+    uint l1y = l1Idx / l1Dims.x;
+    uint l2x = l1x >> 2u;
+    uint l2y = l1y >> 2u;
+    uint l2Idx = l2y * l2Dims.x + l2x;
+    uint l3Idx = (l2y >> 2u) * l3Dims.x + (l2x >> 2u);
+
+    if (fullShadowFlags[l3FsOffset + l3Idx] != 0u || fullShadowFlags[l2FsOffset + l2Idx] != 0u ||
+        fullShadowFlags[l1FsOffset + l1Idx] != 0u) {
+        return;
+    }
+
+    uint active1 = floatBitsToUint(hierNodes[l1NodeOffset + l1Idx].minB.w);
+    if ((active1 & (1u << lane)) == 0u) {
+        return;
+    }
+
+    uint tx = l1x * 4u + (lane & 3u);
+    uint ty = l1y * 4u + (lane >> 2u);
+    if (tx >= l0Dims.x || ty >= l0Dims.y) {
+        return;
+    }
+
+    uint tileIdx = ty * l0Dims.x + tx;
+    uvec2 tileLit = l0Leaves[tileIdx].litMask;
+    if ((tileLit.x | tileLit.y) == 0u) {
+        return;
+    }
+
+    PreparedSV sv = preparedSVs[svIdx];
+    uvec4 masks = l0Leaves[tileIdx].masks;
+    uint intersectMask = 0u;
+
+    if (((tileLit.x & masks.x) | (tileLit.y & masks.y)) != 0u) {
+        int cls0 = classifyAabb(sv, l0Leaves[tileIdx].min0.xyz, l0Leaves[tileIdx].max0.xyz);
+        if (cls0 == 2) {
+            atomicAnd(l0Leaves[tileIdx].litMask.x, ~masks.x);
+            atomicAnd(l0Leaves[tileIdx].litMask.y, ~masks.y);
+        } else if (cls0 == 1) {
+            intersectMask |= 1u;
+        }
+    }
+
+    if (((tileLit.x & masks.z) | (tileLit.y & masks.w)) != 0u) {
+        int cls1 = classifyAabb(sv, l0Leaves[tileIdx].min1.xyz, l0Leaves[tileIdx].max1.xyz);
+        if (cls1 == 2) {
+            atomicAnd(l0Leaves[tileIdx].litMask.x, ~masks.z);
+            atomicAnd(l0Leaves[tileIdx].litMask.y, ~masks.w);
+        } else if (cls1 == 1) {
+            intersectMask |= 2u;
+        }
+    }
+
+    if (intersectMask != 0u) {
+        uint nodeIdx = atomicAdd(params.leafNodeCount, 1u);
+        if (nodeIdx < maxLeafNodes) {
+            uint prevHead = atomicExchange(tileMeta[tileIdx], nodeIdx);
+            leafNodes[nodeIdx] = uvec2((svIdx & 0x3FFFFFFFu) | (intersectMask << 30u), prevHead);
+            if (prevHead == 0xFFFFFFFFu) {
+                uint actIdx = atomicAdd(params.activeLeafTileCount, 1u);
+                if (actIdx < l0Count) {
+                    tileMeta[l0Count + actIdx] = tileIdx;
+                }
+            }
+        }
+    }
+}

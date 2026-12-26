@@ -1,0 +1,219 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct PreparedSV {
+    vec4 p0;
+    vec4 p1;
+    vec4 p2;
+    vec4 p3;
+    vec4 p4; // svMax.xyz, uintBitsToFloat(triIdx)
+};
+
+struct L0Leaf {
+    vec4 min0;
+    vec4 max0;
+    vec4 min1;
+    vec4 max1;
+    uvec4 masks; // x = c0.lo, y = c0.hi, z = c1.lo, w = c1.hi
+    uvec2 litMask;
+    uvec2 pad;
+};
+
+layout(std430, binding = 0) readonly buffer PreparedSVs {
+    PreparedSV preparedSVs[];
+};
+
+layout(std430, binding = 1) buffer L0Leaves {
+    L0Leaf l0Leaves[];
+};
+
+layout(std430, binding = 2) readonly buffer FullShadowFlags {
+    uint fullShadowFlags[];
+};
+
+layout(std430, binding = 3) readonly buffer LeafNodes {
+    uvec2 leafNodes[];
+};
+
+layout(std430, binding = 4) readonly buffer TileListMeta {
+    uint tileMeta[]; // [tileHead[0..l0Count-1] | activeLeafTiles[0..l0Count-1]]
+};
+
+layout(std430, binding = 5) readonly buffer ScenePositions {
+    vec4 positions[];
+};
+
+layout(std430, binding = 6) readonly buffer SceneIndices {
+    uvec4 indices[];
+};
+
+uniform sampler2D vertexMap;
+uniform sampler2D normalMap;
+uniform vec3 lightPosObj;
+uniform float rayBias;
+uniform uvec2 l0Dims;
+uniform uvec2 l1Dims;
+uniform uvec2 l2Dims;
+uniform uvec2 l3Dims;
+uniform uint l0Count;
+uniform uint l3FsOffset;
+uniform uint l2FsOffset;
+uniform uint l1FsOffset;
+
+shared uint sHead;
+shared uint sBatchCount;
+shared uint sAnyLit;
+shared uint sLit0;
+shared uint sLit1;
+shared uint sSvIdx[64];
+shared uint sMask[64];
+shared vec3 sV0[64];
+shared vec3 sE1[64];
+shared vec3 sE2[64];
+
+void main() {
+    uint tileIdx = tileMeta[l0Count + gl_WorkGroupID.x];
+    uint tx = tileIdx % l0Dims.x;
+    uint ty = tileIdx / l0Dims.x;
+
+    uint l1x = tx >> 2u;
+    uint l1y = ty >> 2u;
+    uint l1Idx = l1y * l1Dims.x + l1x;
+    uint l2x = l1x >> 2u;
+    uint l2y = l1y >> 2u;
+    uint l2Idx = l2y * l2Dims.x + l2x;
+    uint l3Idx = (l2y >> 2u) * l3Dims.x + (l2x >> 2u);
+
+    // Uniform early-out on coarse full-shadow flags.
+    if (fullShadowFlags[l3FsOffset + l3Idx] != 0u || fullShadowFlags[l2FsOffset + l2Idx] != 0u ||
+        fullShadowFlags[l1FsOffset + l1Idx] != 0u) {
+        return;
+    }
+
+    uvec2 litMask = l0Leaves[tileIdx].litMask;
+    if ((litMask.x | litMask.y) == 0u) {
+        return;
+    }
+
+    uint li = gl_LocalInvocationIndex;
+    uint word = li >> 5u;
+    uint bit = 1u << (li & 31u);
+    bool myLit = ((word == 0u ? litMask.x : litMask.y) & bit) != 0u;
+
+    uvec4 masks = l0Leaves[tileIdx].masks;
+    uint c0Bit = (word == 0u ? masks.x : masks.y) & bit;
+    uint c1Bit = (word == 0u ? masks.z : masks.w) & bit;
+    uint myClusterBit = (c0Bit != 0u) ? 1u : ((c1Bit != 0u) ? 2u : 0u);
+
+    vec3 orig = vec3(0.0);
+    vec3 dir = vec3(0.0);
+    float distSq = 0.0;
+    float rayBiasSq = rayBias * rayBias;
+    if (myLit) {
+        ivec2 px = ivec2(tx * 8u + gl_LocalInvocationID.x, ty * 8u + gl_LocalInvocationID.y);
+        vec3 posObj = texelFetch(vertexMap, px, 0).xyz;
+        vec4 normData = texelFetch(normalMap, px, 0);
+        vec3 shadowN = normalize(normData.xyz);
+        if (normData.w < 0.5) {
+            shadowN = -shadowN;
+        }
+        orig = posObj + shadowN * rayBias;
+        dir = lightPosObj - orig;
+        distSq = dot(dir, dir);
+    }
+
+    if (li == 0u) {
+        sHead = tileMeta[tileIdx];
+    }
+    barrier();
+
+    while (sHead != 0xFFFFFFFFu) {
+        if (li == 0u) {
+            uint cur = sHead;
+            uint count = 0u;
+            while (cur != 0xFFFFFFFFu && count < 64u) {
+                uvec2 node = leafNodes[cur];
+                sSvIdx[count] = node.x & 0x3FFFFFFFu;
+                sMask[count] = node.x >> 30u;
+                cur = node.y;
+                count++;
+            }
+            sBatchCount = count;
+            sHead = cur;
+            sAnyLit = 0u;
+        }
+        barrier();
+
+        // Load exact triangle vertices in parallel across all 64 threads.
+        if (li < sBatchCount) {
+            uint triIdx = floatBitsToUint(preparedSVs[sSvIdx[li]].p4.w);
+            uvec3 idx = indices[triIdx].xyz;
+            vec3 v0 = positions[idx.x].xyz;
+            vec3 v1 = positions[idx.y].xyz;
+            vec3 v2 = positions[idx.z].xyz;
+            sV0[li] = v0;
+            sE1[li] = v1 - v0;
+            sE2[li] = v2 - v0;
+        }
+        barrier();
+
+        if (myLit) {
+            const float kBaryEps = 1e-6;
+            for (uint i = 0u; i < sBatchCount; i++) {
+                if ((sMask[i] & myClusterBit) == 0u) {
+                    continue;
+                }
+                vec3 triE1 = sE1[i];
+                vec3 triE2 = sE2[i];
+                vec3 pvec = cross(dir, triE2);
+                float det = dot(triE1, pvec);
+                if (abs(det) > 1e-12) {
+                    float invDet = 1.0 / det;
+                    vec3 tvec = orig - sV0[i];
+                    float u = dot(tvec, pvec) * invDet;
+                    if (u >= -kBaryEps && u <= 1.0 + kBaryEps) {
+                        vec3 qvec = cross(tvec, triE1);
+                        float v = dot(dir, qvec) * invDet;
+                        if (v >= -kBaryEps && (u + v) <= 1.0 + kBaryEps) {
+                            float t = dot(triE2, qvec) * invDet;
+                            if (t > 0.0 && t < 1.0 && t * t * distSq > 0.25 * rayBiasSq &&
+                                (1.0 - t) * (1.0 - t) * distSq > rayBiasSq) {
+                                myLit = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (myLit) {
+                atomicOr(sAnyLit, 1u);
+            }
+        }
+        barrier();
+
+        if (sAnyLit == 0u) {
+            break;
+        }
+        barrier();
+    }
+
+    if (li == 0u) {
+        sLit0 = 0u;
+        sLit1 = 0u;
+    }
+    barrier();
+
+    if (myLit) {
+        if (word == 0u) {
+            atomicOr(sLit0, bit);
+        } else {
+            atomicOr(sLit1, bit);
+        }
+    }
+    barrier();
+
+    if (li == 0u) {
+        l0Leaves[tileIdx].litMask = uvec2(sLit0, sLit1);
+    }
+}
