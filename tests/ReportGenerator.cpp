@@ -229,6 +229,9 @@ std::string_view pointColor(const ReportRow &row) noexcept {
     if (row.technique == "TraditionalSM") {
         return "#60a5fa";
     }
+    if (row.technique == "AliasFreeShadowMaps") {
+        return "#e879f9";
+    }
     if (row.technique.contains("PCF")) {
         return "#a78bfa";
     }

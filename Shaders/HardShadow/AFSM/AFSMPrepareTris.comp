@@ -1,0 +1,185 @@
+#version 450 core
+
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer AFSMParams {
+    uint minTanXBits;
+    uint maxTanXBits;
+    uint minTanYBits;
+    uint maxTanYBits;
+    uint maxRecvEyeZBits;
+    uint validSampleCount;
+    uint pad0;
+    uint pad1;
+    uint drawCount;
+    uint drawInstanceCount;
+    uint drawFirst;
+    uint drawBaseInstance;
+    mat4 lightProj;
+    mat4 lightMVP;
+    float lightNear;
+    float lightFar;
+    float pad2;
+    float pad3;
+}
+afsm;
+
+layout(std430, binding = 7) readonly buffer ScenePositions {
+    vec4 scenePositions[];
+};
+
+layout(std430, binding = 8) readonly buffer SceneIndices {
+    uvec4 sceneIndices[];
+};
+
+struct PreparedTri {
+    vec4 v0;
+    vec4 v1;
+    vec4 v2;
+    vec4 e0;
+    vec4 e1;
+    vec4 e2;
+};
+
+layout(std430, binding = 9) writeonly buffer PreparedTris {
+    PreparedTri preparedTris[];
+};
+
+uniform mat4 lightViewModel;
+uniform vec3 lightPosObj;
+uniform uint numTriangles;
+uniform uint maxPreparedTris;
+uniform int gridSize;
+
+void emitClippedTriangle(vec3 p0, vec3 p1, vec3 p2, vec3 triV0, vec3 triE1, vec3 triE2) {
+    vec4 c0 = afsm.lightProj * vec4(p0, 1.0);
+    vec4 c1 = afsm.lightProj * vec4(p1, 1.0);
+    vec4 c2 = afsm.lightProj * vec4(p2, 1.0);
+
+    if (c0.w <= 1e-6 || c1.w <= 1e-6 || c2.w <= 1e-6) {
+        return;
+    }
+
+    vec3 n0 = c0.xyz / c0.w;
+    vec3 n1 = c1.xyz / c1.w;
+    vec3 n2 = c2.xyz / c2.w;
+
+    if ((n0.x < -1.0 && n1.x < -1.0 && n2.x < -1.0) || (n0.x > 1.0 && n1.x > 1.0 && n2.x > 1.0) ||
+        (n0.y < -1.0 && n1.y < -1.0 && n2.y < -1.0) || (n0.y > 1.0 && n1.y > 1.0 && n2.y > 1.0) ||
+        (n0.z > 1.0 && n1.z > 1.0 && n2.z > 1.0)) {
+        return;
+    }
+
+    float z0 = clamp(n0.z * 0.5 + 0.5, 1e-6, 1.0);
+    float z1 = clamp(n1.z * 0.5 + 0.5, 1e-6, 1.0);
+    float z2 = clamp(n2.z * 0.5 + 0.5, 1e-6, 1.0);
+    float zMin = min(z0, min(z1, z2));
+    float zMax = max(z0, max(z1, z2));
+
+    float gs = float(gridSize);
+    vec2 s0 = (n0.xy * 0.5 + 0.5) * gs;
+    vec2 s1 = (n1.xy * 0.5 + 0.5) * gs;
+    vec2 s2 = (n2.xy * 0.5 + 0.5) * gs;
+    float area = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y);
+
+    float deltaZ = zMax - zMin;
+    if (abs(area) > 1e-4) {
+        float invArea = 1.0 / area;
+        float dzdx = ((z1 - z0) * (s2.y - s0.y) - (z2 - z0) * (s1.y - s0.y)) * invArea;
+        float dzdy = ((s1.x - s0.x) * (z2 - z0) - (s2.x - s0.x) * (z1 - z0)) * invArea;
+        deltaZ = 0.75 * (abs(dzdx) + abs(dzdy)) + 1e-4;
+    }
+
+    float cz0;
+    float cz1;
+    float cz2;
+    if (deltaZ >= (zMax - zMin)) {
+        cz0 = max(zMin, 1e-6);
+        cz1 = cz0;
+        cz2 = cz0;
+    } else if (zMin - deltaZ < 1e-6) {
+        cz0 = 1e-6;
+        cz1 = 1e-6;
+        cz2 = 1e-6;
+    } else {
+        cz0 = z0 - deltaZ;
+        cz1 = z1 - deltaZ;
+        cz2 = z2 - deltaZ;
+    }
+
+    uint baseVert = atomicAdd(afsm.drawCount, 3u);
+    uint slot = baseVert / 3u;
+    if (slot < maxPreparedTris) {
+        PreparedTri tri;
+        tri.v0 = vec4(n0.xy, cz0, 0.0);
+        tri.v1 = vec4(n1.xy, cz1, 0.0);
+        tri.v2 = vec4(n2.xy, cz2, 0.0);
+        tri.e0 = vec4(triV0, 0.0);
+        tri.e1 = vec4(triE1, 0.0);
+        tri.e2 = vec4(triE2, 0.0);
+        preparedTris[slot] = tri;
+    }
+}
+
+void main() {
+    uint tid = gl_GlobalInvocationID.x;
+    if (afsm.validSampleCount == 0u || tid >= numTriangles) {
+        return;
+    }
+
+    uvec3 idx = sceneIndices[tid].xyz;
+    vec3 v0 = scenePositions[idx.x].xyz;
+    vec3 v1 = scenePositions[idx.y].xyz;
+    vec3 v2 = scenePositions[idx.z].xyz;
+
+    vec3 triE1 = v1 - v0;
+    vec3 triE2 = v2 - v0;
+    vec3 triN = cross(triE1, triE2);
+    if (dot(triN, triN) <= 1e-24) {
+        return;
+    }
+
+    vec3 lv0 = (lightViewModel * vec4(v0, 1.0)).xyz;
+    vec3 lv1 = (lightViewModel * vec4(v1, 1.0)).xyz;
+    vec3 lv2 = (lightViewModel * vec4(v2, 1.0)).xyz;
+
+    float lightNear = afsm.lightNear;
+    float lightFar = afsm.lightFar;
+    if (-lv0.z > lightFar && -lv1.z > lightFar && -lv2.z > lightFar) {
+        return;
+    }
+
+    // Sutherland-Hodgman clip against near plane (-lv.z >= lightNear).
+    vec3 inVerts[3] = vec3[3](lv0, lv1, lv2);
+    vec3 outVerts[4];
+    int outCount = 0;
+
+    vec3 prev = inVerts[2];
+    float dPrev = -prev.z - lightNear;
+    bool prevInside = (dPrev >= 0.0);
+
+    for (int i = 0; i < 3; ++i) {
+        vec3 curr = inVerts[i];
+        float dCurr = -curr.z - lightNear;
+        bool currInside = (dCurr >= 0.0);
+
+        if (currInside != prevInside) {
+            float t = dPrev / (dPrev - dCurr);
+            outVerts[outCount++] = mix(prev, curr, t);
+        }
+        if (currInside) {
+            outVerts[outCount++] = curr;
+        }
+
+        prev = curr;
+        dPrev = dCurr;
+        prevInside = currInside;
+    }
+
+    if (outCount >= 3) {
+        emitClippedTriangle(outVerts[0], outVerts[1], outVerts[2], v0, triE1, triE2);
+    }
+    if (outCount == 4) {
+        emitClippedTriangle(outVerts[0], outVerts[2], outVerts[3], v0, triE1, triE2);
+    }
+}

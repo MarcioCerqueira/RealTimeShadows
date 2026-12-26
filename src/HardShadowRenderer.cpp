@@ -438,6 +438,12 @@ void HardShadowRenderer::render(AppContext &ctx) {
     params.shadowIntensity = ctx.shadowIntensity;
     params.penumbraSize = ctx.penumbraSize;
 
+    if (params.technique == TechniqueId::AliasFreeShadowMaps) {
+        afsmPipeline.ensureInitialized(ctx);
+        afsmPipeline.render(ctx);
+        return;
+    }
+
     if (params.isHardMomentOrExp()) {
         const auto preStart = std::chrono::steady_clock::now();
         ctx.recomputeSceneBounds();
@@ -478,6 +484,7 @@ void HardShadowRenderer::adjustGaussianKernelOrder(int delta) {
 }
 
 void HardShadowRenderer::cleanup() {
+    afsmPipeline.cleanup();
     if (std::exchange(initialized, false)) {
         traditionalForwardShader.reset();
         pcfForwardShader.reset();

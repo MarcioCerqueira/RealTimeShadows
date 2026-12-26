@@ -1,0 +1,42 @@
+#version 450 core
+
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 3) buffer OutputBuf {
+    uint outData[];
+};
+
+layout(std430, binding = 4) readonly buffer BlockOffsetsBuf {
+    uint blockOffsets[];
+};
+
+layout(std430, binding = 5) writeonly buffer CursorBuf {
+    uint cursorData[];
+};
+
+uniform uint elementCount;
+uniform int copyToCursor;
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint gid = gl_WorkGroupID.x;
+    uint addVal = blockOffsets[gid];
+    uint base = gid * 512u;
+    uint i0 = base + 2u * lid;
+    uint i1 = i0 + 1u;
+
+    if (i0 < elementCount) {
+        uint v0 = outData[i0] + addVal;
+        outData[i0] = v0;
+        if (copyToCursor != 0) {
+            cursorData[i0] = v0;
+        }
+    }
+    if (i1 < elementCount) {
+        uint v1 = outData[i1] + addVal;
+        outData[i1] = v1;
+        if (copyToCursor != 0) {
+            cursorData[i1] = v1;
+        }
+    }
+}

@@ -69,6 +69,8 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
      "", "Non-Conservative Revectorization-based Shadow Mapping"},
     {TechniqueId::ShadowSilhouetteMaps, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "ShadowSilhouetteMaps",
      "SSM", "Shadow Silhouette Maps"},
+    {TechniqueId::AliasFreeShadowMaps, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "AliasFreeShadowMaps",
+     "AFSM", "Alias-Free Shadow Maps (Irregular Z-Buffer)"},
 
     {TechniqueId::BilinearPCF, ShadowCategory::FilteredHardShadow, MenuGroup::FilteredHardMain, "BilinearPCF", "",
      "Bilinear Percentage-Closer Filtering"},

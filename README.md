@@ -34,6 +34,7 @@ A single C++/GLSL application (`src/Main.cpp`) that lazily initializes each shad
 
 - Traditional Shadow Mapping (`TraditionalSM`)
 - Shadow Silhouette Maps (`ShadowSilhouetteMaps` / alias `SSM`) — modernized Sen et al. (2003) dual-grid piecewise-linear silhouette reconstruction using GPU `GL_TRIANGLES_ADJACENCY` silhouette extraction, conservative screen-space quad rasterization with 4-connected diagonal clipping, `GL_RG16` closest-visible silhouette storage, clamped receiver-plane depth-slope offset, and `textureGather` + 8-pie-slice shading.
+- Alias-Free Shadow Maps (`AliasFreeShadowMaps` / alias `AFSM`) — modernized Aila & Laine (2004) exact per-pixel hard shadows implemented as a 100% GPU-driven OpenGL 4.5 frustum-traced Irregular Z-Buffer (Johnson et al. 2004/2005; Sintorn et al. 2008; Wyman et al. 2015): tight GPU-reduced light-space frustum bounds, 3-level Blelloch prefix-sum sample compaction into a flat per-cell SSBO, per-cell `maxZ` hardware Early-Z depth buffer, compute-clipped/culled triangle preparation with pre-normalized edge planes, conservative rasterization (`GL_NV_conservative_raster` with portable geometry-shader dilation/AABB fallback), and exact 3D frustum-traced triangle-sample intersection writing to a visibility bitmask.
 - Shadow Map Silhouette Revectorization (`ConservativeSMSR`, `NonConservativeSMSR`)
 
 #### Filtered Hard Shadows — Non-Binary (`HardShadowRenderer`, OpenGL 4.5)
@@ -94,7 +95,7 @@ These Unity shader files are in the public domain. If this work is useful for yo
 - **stb** (`stb_image.h`, `stb_image_write.h`)
 - **tinyobjloader**
 
-All 30 OpenGL shadow techniques (including `EDTSM`, `EDTSSM`, and `SSEDTSSM` via OpenGL 4.5 Compute Shader PBA2D) build and run on any OpenGL 4.5+ Core Profile GPU without CUDA. When the NVIDIA CUDA Toolkit is installed, CMake automatically enables the optional `RayTracing` (OptiX 9.1) hard shadow reference (fetching `NVIDIA/optix-dev` headers if not found locally, or overriding via `-DOPTIX_INCLUDE_DIR=<path>`).
+All 31 OpenGL shadow techniques (including `EDTSM`, `EDTSSM`, and `SSEDTSSM` via OpenGL 4.5 Compute Shader PBA2D) build and run on any OpenGL 4.5+ Core Profile GPU without CUDA. When the NVIDIA CUDA Toolkit is installed, CMake automatically enables the optional `RayTracing` (OptiX 9.1) hard shadow reference (fetching `NVIDIA/optix-dev` headers if not found locally, or overriding via `-DOPTIX_INCLUDE_DIR=<path>`).
 
 ## Installing Dependencies
 
@@ -212,7 +213,7 @@ The executable is written to `build/RealTimeShadows`.
 
 ## Running Tests
 
-The repository includes **1,302 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`, or 1,218 without CUDA/OptiX) covering 31 tested techniques across **all 14 scenes** in `Configs/` and **3 resolutions** (`1280x720` HD, `1920x1080` Full HD, `3840x2160` 4K). (`ConservativeSMSR` remains available interactively in the application as a baseline but is excluded from CTest and `report.html`.) Each test runs offscreen and writes images to `build/test_outputs/<scene>/<WxH>/`. When OptiX is enabled, `<Scene>_<WxH>_RayTracing_HardShadow` runs first per `(scene, resolution)` pair as a fixture and the binary hard shadow techniques (`HybridRayTracing_HardShadow`, `ShadowVolumes_HardShadow`, `TraditionalSM`, `ShadowSilhouetteMaps`, `NonConservativeSMSR`) report and validate objective PSNR, SSIM, RMSE, and diff-pixel metrics against `ray_tracing_hard.png`, emitting 4× amplified error heatmaps (`diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are not compared against ray tracing. Every test run updates an interactive offline HTML dashboard at `build/test_outputs/report.html` with resolution tabs, all-scene tabs, dynamic category/status/search filtering across KPI cards, **Quality vs Performance** Pareto chart, **Shadow Frame Time** bar chart (with Auto/Linear/Log scale toggle including Soft Shadows), **PSNR & Error Rate** chart, **Resolution Scaling** comparison chart, sortable tables, and an interactive split-slider/side-by-side modal (regenerable via `cmake --build build --config Release --target test-report` or `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html`). Override scenes via `-DRTS_TEST_SCENES="Configs/Door.txt;Configs/YeahRight.txt"` or `-DRTS_TEST_SCENE=Configs/Door.txt`, and resolutions via `-DRTS_TEST_RESOLUTIONS="1280x720;1920x1080;3840x2160"` or `-DRTS_TEST_RESOLUTION=1920x1080`. Whenever a technique is modified, run all tests for that technique across all scenes and resolutions using its exact CTest label (`-L "^<Technique>$"`). Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
+The repository includes **1,344 CTest runtime rendering tests** (`tests/ValidateRenderTest.cpp`, or 1,260 without CUDA/OptiX) covering 32 tested techniques across **all 14 scenes** in `Configs/` and **3 resolutions** (`1280x720` HD, `1920x1080` Full HD, `3840x2160` 4K). (`ConservativeSMSR` remains available interactively in the application as a baseline but is excluded from CTest and `report.html`.) Each test runs offscreen and writes images to `build/test_outputs/<scene>/<WxH>/`. When OptiX is enabled, `<Scene>_<WxH>_RayTracing_HardShadow` runs first per `(scene, resolution)` pair as a fixture and the binary hard shadow techniques (`HybridRayTracing_HardShadow`, `ShadowVolumes_HardShadow`, `ShadowVolumes_CCShadowVolumes`, `TraditionalSM`, `ShadowSilhouetteMaps`, `AliasFreeShadowMaps`, `NonConservativeSMSR`) report and validate objective PSNR, SSIM, RMSE, and diff-pixel metrics against `ray_tracing_hard.png`, emitting 4× amplified error heatmaps (`diff_*.png`). Non-binary **Filtered Hard Shadows** (`BilinearPCF`, `TricubicPCF`, `VSM`, `ESM`, `EVSM`, `MSM`, `RSMSS`, `RPCFPlusSMSR`, `RPCFPlusRSMSS`, `EDTSM`) and **Soft Shadows** are not compared against ray tracing. Every test run updates an interactive offline HTML dashboard at `build/test_outputs/report.html` with resolution tabs, all-scene tabs, dynamic category/status/search filtering across KPI cards, **Quality vs Performance** Pareto chart, **Shadow Frame Time** bar chart (with Auto/Linear/Log scale toggle including Soft Shadows), **PSNR & Error Rate** chart, **Resolution Scaling** comparison chart, sortable tables, and an interactive split-slider/side-by-side modal (regenerable via `cmake --build build --config Release --target test-report` or `ValidateRenderTest --generate-report build/test_outputs/performance_metrics.csv build/test_outputs/report.html`). Override scenes via `-DRTS_TEST_SCENES="Configs/Door.txt;Configs/YeahRight.txt"` or `-DRTS_TEST_SCENE=Configs/Door.txt`, and resolutions via `-DRTS_TEST_RESOLUTIONS="1280x720;1920x1080;3840x2160"` or `-DRTS_TEST_RESOLUTION=1920x1080`. Whenever a technique is modified, run all tests for that technique across all scenes and resolutions using its exact CTest label (`-L "^<Technique>$"`). Tests require an OpenGL display/GPU context (on headless Linux, wrap `ctest` with `xvfb-run -a`).
 
 ```powershell
 # Windows (PowerShell)
@@ -258,6 +259,9 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - M. Stamminger and G. Drettakis. *Perspective Shadow Maps.* 2002. (Post-perspective shadow mapping)
 - S. Brabec et al. *Practical Shadow Mapping.* 2002. (Potential shadow receivers and linear depth values)
 - P. Sen, M. Cammarano, and P. Hanrahan. *Shadow Silhouette Maps.* ACM Transactions on Graphics (SIGGRAPH), 2003. (SSM)
+- T. Aila and S. Laine. *Alias-Free Shadow Maps.* Proceedings of the Eurographics Symposium on Rendering (EGSR), 2004. (AFSM)
+- G. S. Johnson, W. R. Mark, and C. A. Burns. *The Irregular Z-Buffer and its Application to Shadow Mapping.* Technical Report TR-04-09, University of Texas at Austin, 2004; and G. S. Johnson, J. Lee, C. A. Burns, and W. R. Mark. *The Irregular Z-Buffer: Hardware Acceleration for Irregular Data Structures.* ACM Transactions on Graphics, 24(4), 2005. (IZB)
+- J. Hasselgren, T. Akenine-Möller, and L. Ohlsson. *Conservative Rasterization.* In *GPU Gems 2*, Chapter 42, Addison-Wesley, 2005. (Software conservative rasterization fallback)
 - R. Fernando. *Percentage-Closer Soft Shadows.* 2005. (PCSS)
 - T. Pham and L. van Vliet. *Separable Bilateral Filtering for Fast Video Preprocessing.* 2005. (Separable Bilateral Filter)
 - J. Hensley et al. *Fast Summed-Area Table Generation and Its Applications.* 2005. (Summed-Area Tables on GPU)
@@ -267,6 +271,7 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - A. Lauritzen. *Summed-Area Variance Shadow Maps.* 2007. (SAVSM; bias and light-bleeding reduction in VSM)
 - T. Annen et al. *Exponential Shadow Maps.* 2008. (ESM)
 - A. Lauritzen and M. McCool. *Layered Variance Shadow Maps.* 2008. (EVSM)
+- E. Sintorn, E. Eisemann, and U. Assarsson. *Sample-Based Visibility for Soft Shadows using Alias-Free Shadow Maps.* Computer Graphics Forum (EGSR), 27(4), 2008. (GPU irregular shadow map rasterization)
 - F. Zhang et al. *Practical Cascaded Shadow Maps.* 2009. (Temporal aliasing stabilization for fitting)
 - M. MohammadBagher et al. *Screen-Space Percentage-Closer Soft Shadows.* 2010. (SSPCSS; screen-space filter size)
 - B. Yang et al. *Variance Soft Shadow Mapping.* 2010. (VSSM)
@@ -278,6 +283,7 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - V. Boundarev. *Shadow Map Silhouette Revectorization.* 2014. (SMSR)
 - C. Peters and R. Klein. *Moment Shadow Mapping.* 2015. (MSM)
 - J. M. Buades et al. *Separable Soft Shadow Mapping.* 2015. (SSSM)
+- C. Wyman, R. Hoetzlein, and A. Lefohn. *Frustum-Traced Raster Shadows: Revisiting Irregular Z-Buffers.* Proceedings of ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games (I3D), 2015. (Modern GPU frustum-traced IZB)
 - C. Peters et al. *Beyond Hard Shadows: Moment Shadow Maps for Single Scattering, Soft Shadows and Translucent Occluders.* 2016. (MSSM)
 - M. Macedo and A. Apolinário. *Revectorization-Based Shadow Mapping.* 2016. (RBSM)
 - M. Macedo and A. Apolinário. *Revectorization-based Accurate Soft Shadow using Adaptive Area Light Source Sampling.* 2017. (RBSSM)

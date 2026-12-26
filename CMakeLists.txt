@@ -104,6 +104,7 @@ add_executable(RealTimeShadows
     src/RayTracingRenderer.cpp
     src/ShadowVolumesRenderer.cpp
     src/CCShadowVolumesPipeline.cpp
+    src/AFSMPipeline.cpp
     src/HardShadowRenderer.cpp
     src/SoftShadowRenderer.cpp
 )

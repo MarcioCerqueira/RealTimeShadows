@@ -1,0 +1,68 @@
+#version 450 core
+
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 2) readonly buffer InputBuf {
+    uint inData[];
+};
+
+layout(std430, binding = 3) writeonly buffer OutputBuf {
+    uint outData[];
+};
+
+layout(std430, binding = 4) writeonly buffer BlockSumsBuf {
+    uint blockSums[];
+};
+
+uniform uint elementCount;
+uniform int writeBlockSums;
+
+shared uint temp[512];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint base = gl_WorkGroupID.x * 512u;
+    uint i0 = base + 2u * lid;
+    uint i1 = i0 + 1u;
+
+    temp[2u * lid] = (i0 < elementCount) ? inData[i0] : 0u;
+    temp[2u * lid + 1u] = (i1 < elementCount) ? inData[i1] : 0u;
+
+    uint offset = 1u;
+    for (uint d = 256u; d > 0u; d >>= 1u) {
+        barrier();
+        if (lid < d) {
+            uint ai = offset * (2u * lid + 1u) - 1u;
+            uint bi = offset * (2u * lid + 2u) - 1u;
+            temp[bi] += temp[ai];
+        }
+        offset <<= 1u;
+    }
+
+    if (lid == 0u) {
+        if (writeBlockSums != 0) {
+            blockSums[gl_WorkGroupID.x] = temp[511];
+        }
+        temp[511] = 0u;
+    }
+
+    for (uint d = 1u; d < 512u; d <<= 1u) {
+        offset >>= 1u;
+        barrier();
+        if (lid < d) {
+            uint ai = offset * (2u * lid + 1u) - 1u;
+            uint bi = offset * (2u * lid + 2u) - 1u;
+            uint t = temp[ai];
+            temp[ai] = temp[bi];
+            temp[bi] += t;
+        }
+    }
+    barrier();
+
+    if (i0 < elementCount) {
+        outData[i0] = temp[2u * lid];
+    }
+    if (i1 < elementCount) {
+        outData[i1] = temp[2u * lid + 1u];
+    }
+}
