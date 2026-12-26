@@ -35,6 +35,7 @@ enum class TechniqueId : std::uint8_t {
     NonConservativeSMSR,
     ShadowSilhouetteMaps,
     AliasFreeShadowMaps,
+    RGSM,
     RSMSS,
     RPCFPlusSMSR,
     RPCFPlusRSMSS,

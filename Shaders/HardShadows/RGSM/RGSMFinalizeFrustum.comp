@@ -1,0 +1,83 @@
+#version 450 core
+
+layout(local_size_x = 1) in;
+
+layout(std430, binding = 0) buffer RGSMParams {
+    uint minTanXBits;
+    uint maxTanXBits;
+    uint minTanYBits;
+    uint maxTanYBits;
+    uint maxRecvEyeZBits;
+    uint validSampleCount;
+    uint pad0;
+    uint pad1;
+    mat4 lightProj;
+    mat4 lightMVP;
+    float lightNear;
+    float lightFar;
+    float pad2;
+    float pad3;
+}
+rgsm;
+
+uniform mat4 lightViewModel;
+uniform float sceneLightNear;
+
+float orderedUintToFloat(uint u) {
+    uint mask = ((u & 0x80000000u) != 0u) ? 0x80000000u : 0xFFFFFFFFu;
+    return uintBitsToFloat(u ^ mask);
+}
+
+void main() {
+    float lightNear = max(0.05, sceneLightNear);
+    if (rgsm.validSampleCount == 0u) {
+        rgsm.lightProj = mat4(1.0);
+        rgsm.lightMVP = mat4(1.0);
+        rgsm.lightNear = lightNear;
+        rgsm.lightFar = lightNear + 1.0;
+        return;
+    }
+
+    float minTanX = orderedUintToFloat(rgsm.minTanXBits);
+    float maxTanX = orderedUintToFloat(rgsm.maxTanXBits);
+    float minTanY = orderedUintToFloat(rgsm.minTanYBits);
+    float maxTanY = orderedUintToFloat(rgsm.maxTanYBits);
+    float maxRecvEyeZ = uintBitsToFloat(rgsm.maxRecvEyeZBits);
+
+    float padX = max(1e-3, 0.01 * (maxTanX - minTanX));
+    float padY = max(1e-3, 0.01 * (maxTanY - minTanY));
+    float lx = clamp(minTanX - padX, -8.5, 8.5);
+    float rx = clamp(maxTanX + padX, -8.5, 8.5);
+    float by = clamp(minTanY - padY, -8.5, 8.5);
+    float ty = clamp(maxTanY + padY, -8.5, 8.5);
+
+    if (rx <= lx + 1e-4) {
+        float cx = 0.5 * (lx + rx);
+        lx = cx - 0.05;
+        rx = cx + 0.05;
+    }
+    if (ty <= by + 1e-4) {
+        float cy = 0.5 * (by + ty);
+        by = cy - 0.05;
+        ty = cy + 0.05;
+    }
+
+    float lightFar = max(lightNear + 1.0, maxRecvEyeZ * 1.01);
+    float invW = 1.0 / (rx - lx);
+    float invH = 1.0 / (ty - by);
+    float invD = 1.0 / (lightFar - lightNear);
+
+    mat4 P = mat4(0.0);
+    P[0][0] = 2.0 * invW;
+    P[1][1] = 2.0 * invH;
+    P[2][0] = (rx + lx) * invW;
+    P[2][1] = (ty + by) * invH;
+    P[2][2] = -(lightFar + lightNear) * invD;
+    P[2][3] = -1.0;
+    P[3][2] = -2.0 * lightFar * lightNear * invD;
+
+    rgsm.lightProj = P;
+    rgsm.lightMVP = P * lightViewModel;
+    rgsm.lightNear = lightNear;
+    rgsm.lightFar = lightFar;
+}
