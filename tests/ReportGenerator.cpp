@@ -155,11 +155,19 @@ bool isRayTracingRow(const ReportRow &row) noexcept {
     return row.technique == "RayTracing" || row.testName.contains("RayTracing_");
 }
 
+bool isCCShadowVolumesRow(const ReportRow &row) noexcept {
+    return row.technique == "CCShadowVolumes" || row.technique == "CCSV" || row.testName.contains("CCShadowVolumes");
+}
+
 bool isShadowVolumesRow(const ReportRow &row) noexcept {
-    return row.technique == "HardShadow" || row.technique == "ShadowVolumes" || row.testName.contains("ShadowVolumes_");
+    return isCCShadowVolumesRow(row) || row.technique == "HardShadow" || row.technique == "ShadowVolumes" ||
+           row.testName.contains("ShadowVolumes_");
 }
 
 std::string_view displayTechniqueName(const ReportRow &row) noexcept {
+    if (isCCShadowVolumesRow(row)) {
+        return "CC Shadow Volumes";
+    }
     if (isShadowVolumesRow(row)) {
         return "Shadow Volumes";
     }
@@ -211,6 +219,9 @@ std::string_view categoryBadgeClass(const ReportRow &row) noexcept {
 std::string_view pointColor(const ReportRow &row) noexcept {
     if (isRayTracingRow(row)) {
         return "#f59e0b";
+    }
+    if (isCCShadowVolumesRow(row)) {
+        return "#2dd4bf";
     }
     if (isShadowVolumesRow(row)) {
         return "#34d399";

@@ -1,0 +1,38 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(r32f, binding = 0) writeonly uniform image2D dstMip;
+
+uniform sampler2D srcTex;
+uniform int isBasePass;
+uniform int srcLevel;
+uniform ivec2 srcSize;
+uniform ivec2 dstSize;
+uniform float lightNear;
+uniform float lightFar;
+
+const float kInfZ = 1e30;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= dstSize.x || gid.y >= dstSize.y) {
+        return;
+    }
+
+    if (isBasePass != 0) {
+        float d = texelFetch(srcTex, gid, 0).r;
+        float zLin = (d >= 1.0) ? kInfZ : (lightNear * lightFar) / max(lightFar - d * (lightFar - lightNear), 1e-6);
+        imageStore(dstMip, gid, vec4(zLin, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    ivec2 base = gid * 2;
+    ivec2 maxIdx = srcSize - ivec2(1);
+    float d0 = texelFetch(srcTex, clamp(base + ivec2(0, 0), ivec2(0), maxIdx), srcLevel).r;
+    float d1 = texelFetch(srcTex, clamp(base + ivec2(1, 0), ivec2(0), maxIdx), srcLevel).r;
+    float d2 = texelFetch(srcTex, clamp(base + ivec2(0, 1), ivec2(0), maxIdx), srcLevel).r;
+    float d3 = texelFetch(srcTex, clamp(base + ivec2(1, 1), ivec2(0), maxIdx), srcLevel).r;
+    float maxZ = max(max(d0, d1), max(d2, d3));
+    imageStore(dstMip, gid, vec4(maxZ, 0.0, 0.0, 0.0));
+}

@@ -1,0 +1,255 @@
+#version 450 core
+
+layout(local_size_x = 64) in;
+
+struct Cluster {
+    vec4 minBounds;
+    vec4 maxBounds;
+    uint triBegin;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct ClusterState {
+    uint activeFlag;
+    float zEnd;
+    uint sliceMask;
+    uint pad1;
+};
+
+layout(std430, binding = 0) readonly buffer Clusters {
+    Cluster clusters[];
+};
+
+layout(std430, binding = 1) writeonly buffer ClusterStates {
+    ClusterState clusterStates[];
+};
+
+layout(std430, binding = 2) writeonly buffer ActiveClusterIds {
+    uint activeClusterIds[];
+};
+
+layout(std430, binding = 3) buffer ExtrudeDispatch {
+    uint numGroupsX;
+    uint numGroupsY;
+    uint numGroupsZ;
+};
+
+uniform sampler2D lightHiZ;
+uniform sampler2D receiverHiZ;
+uniform sampler2DArray sliceHiZ;
+uniform uint clusterCount;
+uniform mat4 lightMVP;
+uniform vec4 lightDepthRow;
+uniform float lightNear;
+uniform float lightFar;
+uniform int lightHiZSize;
+uniform int lightHiZMaxMip;
+uniform int recvHiZSize;
+uniform int recvHiZMaxMip;
+uniform int useDiscreteSlices;
+uniform int sliceHiZSize;
+uniform int sliceHiZMaxMip;
+uniform vec4 slicePlanes[17];
+uniform vec3 lightPosition;
+
+const float kInfZ = 1e30;
+
+float sampleHiZMax(sampler2D hizTex, int baseSize, int maxMip, vec2 uvMin, vec2 uvMax) {
+    vec2 pMin = clamp(uvMin, 0.0, 1.0) * float(baseSize);
+    vec2 pMax = clamp(uvMax, 0.0, 1.0) * float(baseSize);
+    vec2 sizePx = max(pMax - pMin, vec2(1.0));
+    int mip = clamp(int(ceil(log2(max(sizePx.x, sizePx.y)))), 0, maxMip);
+    ivec2 mipDim = max(ivec2(baseSize >> mip), ivec2(1));
+    float scale = float(1 << mip);
+    ivec2 lo = clamp(ivec2(floor(pMin / scale)), ivec2(0), mipDim - ivec2(1));
+    ivec2 hi = clamp(ivec2(floor(pMax / scale)), ivec2(0), mipDim - ivec2(1));
+    float z0 = texelFetch(hizTex, ivec2(lo.x, lo.y), mip).r;
+    float z1 = texelFetch(hizTex, ivec2(hi.x, lo.y), mip).r;
+    float z2 = texelFetch(hizTex, ivec2(lo.x, hi.y), mip).r;
+    float z3 = texelFetch(hizTex, ivec2(hi.x, hi.y), mip).r;
+    return max(max(z0, z1), max(z2, z3));
+}
+
+float sampleSliceHiZMax(int slice, vec2 uvMin, vec2 uvMax) {
+    vec2 pMin = clamp(uvMin, 0.0, 1.0) * float(sliceHiZSize);
+    vec2 pMax = clamp(uvMax, 0.0, 1.0) * float(sliceHiZSize);
+    vec2 sizePx = max(pMax - pMin, vec2(1.0));
+    int mip = clamp(int(ceil(log2(max(sizePx.x, sizePx.y)))), 0, sliceHiZMaxMip);
+    ivec2 mipDim = max(ivec2(sliceHiZSize >> mip), ivec2(1));
+    float scale = float(1 << mip);
+    ivec2 lo = clamp(ivec2(floor(pMin / scale)), ivec2(0), mipDim - ivec2(1));
+    ivec2 hi = clamp(ivec2(floor(pMax / scale)), ivec2(0), mipDim - ivec2(1));
+    float z0 = texelFetch(sliceHiZ, ivec3(lo.x, lo.y, slice), mip).r;
+    float z1 = texelFetch(sliceHiZ, ivec3(hi.x, lo.y, slice), mip).r;
+    float z2 = texelFetch(sliceHiZ, ivec3(lo.x, hi.y, slice), mip).r;
+    float z3 = texelFetch(sliceHiZ, ivec3(hi.x, hi.y, slice), mip).r;
+    return max(max(z0, z1), max(z2, z3));
+}
+
+bool boxSafeForPlane(vec3 bMin, vec3 bMax, int planeIdx) {
+    if (planeIdx <= 0 || planeIdx >= 16) {
+        return true;
+    }
+    vec4 pl = slicePlanes[planeIdx];
+    float hLight = dot(pl, vec4(lightPosition, 1.0));
+    if (hLight <= 1e-4) {
+        return false;
+    }
+    vec3 pMax = vec3(
+        pl.x >= 0.0 ? bMax.x : bMin.x,
+        pl.y >= 0.0 ? bMax.y : bMin.y,
+        pl.z >= 0.0 ? bMax.z : bMin.z);
+    float hMax = dot(pl, vec4(pMax, 1.0));
+    return hMax < hLight * 0.99;
+}
+
+void main() {
+    uint c = gl_GlobalInvocationID.x;
+    if (c >= clusterCount) {
+        return;
+    }
+
+    vec3 bMin = clusters[c].minBounds.xyz;
+    vec3 bMax = clusters[c].maxBounds.xyz;
+
+    vec2 uvMin = vec2(1e30);
+    vec2 uvMax = vec2(-1e30);
+    float clusterMinZ = 1e30;
+    float clusterMaxZ = -1e30;
+    bool outOfFrustum = false;
+
+    for (int i = 0; i < 8; ++i) {
+        vec3 corner = vec3(
+            (i & 1) != 0 ? bMax.x : bMin.x,
+            (i & 2) != 0 ? bMax.y : bMin.y,
+            (i & 4) != 0 ? bMax.z : bMin.z);
+        vec4 clip = lightMVP * vec4(corner, 1.0);
+        float zLin = dot(lightDepthRow, vec4(corner, 1.0));
+        clusterMinZ = min(clusterMinZ, zLin);
+        clusterMaxZ = max(clusterMaxZ, zLin);
+
+        if (clip.w <= 1e-5) {
+            outOfFrustum = true;
+            continue;
+        }
+        vec2 uv = (clip.xy / clip.w) * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            outOfFrustum = true;
+        }
+        uvMin = min(uvMin, uv);
+        uvMax = max(uvMax, uv);
+    }
+
+    // Frustum fallback (Paper §3.4): keep cluster active and unclamped.
+    if (outOfFrustum || clusterMinZ <= 1e-4) {
+        clusterStates[c].activeFlag = 1u;
+        clusterStates[c].zEnd = kInfZ;
+        clusterStates[c].sliceMask = 0xFFFFu;
+        uint slot = atomicAdd(numGroupsX, 1u);
+        activeClusterIds[slot] = c;
+        return;
+    }
+
+    // PSC occlusion culling against light-view Hi-Z (Paper §3.1).
+    float lightTexel = 1.0 / float(lightHiZSize);
+    float hiZMaxZ = sampleHiZMax(lightHiZ, lightHiZSize, lightHiZMaxMip, uvMin - lightTexel, uvMax + lightTexel);
+    float occluderBias = max(0.25, 0.01 * (lightFar - lightNear));
+    if (clusterMinZ > hiZMaxZ + occluderBias) {
+        clusterStates[c].activeFlag = 0u;
+        clusterStates[c].zEnd = 0.0;
+        clusterStates[c].sliceMask = 0u;
+        return;
+    }
+
+    float recvCullPad = max(0.5, 0.01 * (lightFar - lightNear));
+
+    // Phase 2: Discrete eye-passing slicing planes (Paper §3.2.2) — capless Z-Pass!
+    if (useDiscreteSlices != 0) {
+        float sliceTexel = 1.0 / float(sliceHiZSize);
+        vec2 sUvMin = uvMin - sliceTexel;
+        vec2 sUvMax = uvMax + sliceTexel;
+
+        uint rawMask = 0u;
+        for (int s = 0; s < 16; ++s) {
+            float sMaxZ = sampleSliceHiZMax(s, sUvMin, sUvMax);
+            if (sMaxZ > 0.0 && sMaxZ + recvCullPad >= clusterMinZ) {
+                rawMask |= (1u << s);
+            }
+        }
+
+        if (rawMask == 0u) {
+            clusterStates[c].activeFlag = 0u;
+            clusterStates[c].zEnd = 0.0;
+            clusterStates[c].sliceMask = 0u;
+            return;
+        }
+
+        int sFirst = findLSB(rawMask);
+        int sLast = findMSB(rawMask);
+        uint outMask = ((2u << sLast) - 1u) & ~((1u << sFirst) - 1u);
+
+        // If any corner projects poorly onto the final end plane, extend safely to infinity.
+        if (sLast < 15 && !boxSafeForPlane(bMin, bMax, sLast + 1)) {
+            sLast = 15;
+            outMask = ((2u << sLast) - 1u) & ~((1u << sFirst) - 1u);
+        }
+
+        // Split out the largest empty gap (>= 2 slices) between sFirst and sLast into 2 intervals.
+        int bestGapLen = 0;
+        int bestGapStart = -1;
+        int bestGapEnd = -1;
+        int curStart = -1;
+        for (int s = sFirst + 1; s < sLast; ++s) {
+            if ((rawMask & (1u << s)) == 0u) {
+                if (curStart < 0) {
+                    curStart = s;
+                }
+                int len = s - curStart + 1;
+                if (len > bestGapLen) {
+                    bestGapLen = len;
+                    bestGapStart = curStart;
+                    bestGapEnd = s;
+                }
+            } else {
+                curStart = -1;
+            }
+        }
+
+        if (bestGapLen >= 2 && boxSafeForPlane(bMin, bMax, bestGapStart) &&
+            boxSafeForPlane(bMin, bMax, bestGapEnd + 1)) {
+            uint gapBits = ((2u << bestGapEnd) - 1u) & ~((1u << bestGapStart) - 1u);
+            outMask &= ~gapBits;
+        }
+
+        clusterStates[c].activeFlag = 1u;
+        clusterStates[c].zEnd = kInfZ;
+        clusterStates[c].sliceMask = outMask;
+        uint slot = atomicAdd(numGroupsX, 1u);
+        activeClusterIds[slot] = c;
+        return;
+    }
+
+    // Fallback: Continuous shadow volume clamping (Paper §3.2.1).
+    float recvTexel = 1.0 / float(recvHiZSize);
+    float recvMaxZ = sampleHiZMax(receiverHiZ, recvHiZSize, recvHiZMaxMip, uvMin - recvTexel, uvMax + recvTexel);
+    if (recvMaxZ <= 0.0 || recvMaxZ + recvCullPad < clusterMinZ) {
+        clusterStates[c].activeFlag = 0u;
+        clusterStates[c].zEnd = 0.0;
+        clusterStates[c].sliceMask = 0u;
+        return;
+    }
+
+    float clampPad = max(0.5, 0.02 * (recvMaxZ - clusterMinZ));
+    float zEnd = max(recvMaxZ + clampPad, clusterMaxZ + 0.05);
+    if (zEnd >= lightFar * 0.99) {
+        zEnd = kInfZ;
+    }
+
+    clusterStates[c].activeFlag = 1u;
+    clusterStates[c].zEnd = zEnd;
+    clusterStates[c].sliceMask = 0xFFFFu;
+    uint slot = atomicAdd(numGroupsX, 1u);
+    activeClusterIds[slot] = c;
+}

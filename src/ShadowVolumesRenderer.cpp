@@ -70,6 +70,11 @@ struct Plane {
 
 } // namespace
 
+void ShadowVolumesRenderer::selectTechnique(AppContext &ctx, TechniqueId technique) {
+    ctx.resetAllShadowParams(technique);
+    activeTechnique = technique;
+}
+
 void ShadowVolumesRenderer::ensureInitialized(AppContext &ctx) {
     if (initialized) {
         return;
@@ -394,6 +399,10 @@ void ShadowVolumesRenderer::ensureStencilTarget(int width, int height) {
         glDeleteTextures(1, &depthStencilTex);
         depthStencilTex = 0;
     }
+    if (depthViewTex != 0) {
+        glDeleteTextures(1, &depthViewTex);
+        depthViewTex = 0;
+    }
 
     glCreateTextures(GL_TEXTURE_2D, 1, &depthStencilTex);
     glTextureStorage2D(depthStencilTex, 1, GL_DEPTH24_STENCIL8, width, height);
@@ -402,6 +411,14 @@ void ShadowVolumesRenderer::ensureStencilTarget(int width, int height) {
     glTextureParameteri(depthStencilTex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTextureParameteri(depthStencilTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTextureParameteri(depthStencilTex, GL_DEPTH_STENCIL_TEXTURE_MODE, GL_STENCIL_INDEX);
+
+    glGenTextures(1, &depthViewTex);
+    glTextureView(depthViewTex, GL_TEXTURE_2D, depthStencilTex, GL_DEPTH24_STENCIL8, 0, 1, 0, 1);
+    glTextureParameteri(depthViewTex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(depthViewTex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(depthViewTex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(depthViewTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(depthViewTex, GL_DEPTH_STENCIL_TEXTURE_MODE, GL_DEPTH_COMPONENT);
 
     glCreateFramebuffers(1, &stencilFbo);
     glNamedFramebufferTexture(stencilFbo, GL_DEPTH_STENCIL_ATTACHMENT, depthStencilTex, 0);
@@ -519,10 +536,16 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     ensureInitialized(ctx);
     ensureStencilTarget(ctx.windowWidth, ctx.windowHeight);
 
-    const auto preStart = std::chrono::steady_clock::now();
-    refitBvh(*ctx.scene);
-    const auto preEnd = std::chrono::steady_clock::now();
-    recordFramePreprocessMs(std::chrono::duration<double, std::milli>(preEnd - preStart).count());
+    const bool useCC = (activeTechnique == TechniqueId::CCShadowVolumes);
+    if (useCC) {
+        ccPipeline.ensureInitialized(*ctx.scene);
+        recordFramePreprocessMs(0.0);
+    } else {
+        const auto preStart = std::chrono::steady_clock::now();
+        refitBvh(*ctx.scene);
+        const auto preEnd = std::chrono::steady_clock::now();
+        recordFramePreprocessMs(std::chrono::duration<double, std::milli>(preEnd - preStart).count());
+    }
 
     const glm::vec3 lightWorld = ctx.computeLightPosition();
     const glm::mat4 proj = ctx.cameraProjectionMatrix();
@@ -548,8 +571,10 @@ void ShadowVolumesRenderer::render(AppContext &ctx) {
     ctx.commonDepthOnlyShader.setUniform("MVP", mvp);
     ctx.sceneBuffers.drawGeometryOnly();
 
-    // Pass 2: Silhouette-edge shadow volume extrusion (Z-Pass when near plane is unshadowed, else Z-Fail).
-    if (adjacencyVao != 0 && adjacencyIndexCount > 0) {
+    // Pass 2: Shadow volume extrusion (CC compute-driven pipeline or baseline geometry shader).
+    if (useCC) {
+        ccPipeline.renderShadowVolumes(ctx, stencilFbo, depthViewTex, lightWorld, view, model, mvp, lightObj, useZPass);
+    } else if (adjacencyVao != 0 && adjacencyIndexCount > 0) {
         glEnable(GL_STENCIL_TEST);
         glDepthMask(GL_FALSE);
         glDepthFunc(GL_LESS);
@@ -624,6 +649,11 @@ void ShadowVolumesRenderer::cleanup() {
         const GLuint released = std::exchange(depthStencilTex, 0u);
         glDeleteTextures(1, &released);
     }
+    if (depthViewTex != 0) {
+        const GLuint released = std::exchange(depthViewTex, 0u);
+        glDeleteTextures(1, &released);
+    }
+    ccPipeline.cleanup();
     adjacencyIndexCount = 0;
     stencilWidth = 0;
     stencilHeight = 0;

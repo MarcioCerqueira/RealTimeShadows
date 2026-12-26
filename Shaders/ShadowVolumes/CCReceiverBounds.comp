@@ -1,0 +1,127 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) buffer RecvMaxZBits {
+    uint recvMaxZBits[];
+};
+
+layout(std430, binding = 1) buffer SliceMaxZBits {
+    uint sliceMaxZBits[];
+};
+
+uniform sampler2D cameraDepthTex;
+uniform mat4 invCameraMVP;
+uniform mat4 lightMVP;
+uniform vec4 lightDepthRow;
+uniform ivec2 screenSize;
+uniform int gridSize;
+uniform int sliceMode;
+uniform int sliceGridSize;
+
+void writeSliceTile(int s, ivec2 sTile, float zLin) {
+    uint idx = uint((s * sliceGridSize + sTile.y) * sliceGridSize + sTile.x);
+    atomicMax(sliceMaxZBits[idx], floatBitsToUint(zLin));
+}
+
+void main() {
+    ivec2 basePx = ivec2(gl_GlobalInvocationID.xy) * 4;
+    if (basePx.x >= screenSize.x || basePx.y >= screenSize.y) {
+        return;
+    }
+
+    vec2 invScreen = 1.0 / vec2(screenSize);
+    int lastTile = -1;
+    float localMaxZ = 0.0;
+
+    for (int dy = 0; dy < 4; ++dy) {
+        int py = basePx.y + dy;
+        if (py >= screenSize.y) {
+            continue;
+        }
+        for (int dx = 0; dx < 4; ++dx) {
+            int px = basePx.x + dx;
+            if (px >= screenSize.x) {
+                continue;
+            }
+
+            float d = texelFetch(cameraDepthTex, ivec2(px, py), 0).r;
+            if (d >= 1.0) {
+                continue;
+            }
+
+            vec2 ndc = (vec2(px, py) + 0.5) * invScreen * 2.0 - 1.0;
+            vec4 objH = invCameraMVP * vec4(ndc, d * 2.0 - 1.0, 1.0);
+            if (abs(objH.w) < 1e-7) {
+                continue;
+            }
+            vec3 objPos = objH.xyz / objH.w;
+
+            vec4 lClip = lightMVP * vec4(objPos, 1.0);
+            float zLin = dot(lightDepthRow, vec4(objPos, 1.0));
+            if (lClip.w <= 1e-5 || zLin <= 0.0) {
+                continue;
+            }
+
+            vec2 uv = (lClip.xy / lClip.w) * 0.5 + 0.5;
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+                continue;
+            }
+
+            if (sliceMode != 0) {
+                float t = 0.0;
+                if (sliceMode == 1) {
+                    t = 1.0 - (float(py) + 0.5) * invScreen.y;
+                } else if (sliceMode == 2) {
+                    t = (float(py) + 0.5) * invScreen.y;
+                } else if (sliceMode == 3) {
+                    t = 1.0 - (float(px) + 0.5) * invScreen.x;
+                } else {
+                    t = (float(px) + 0.5) * invScreen.x;
+                }
+                float sf = clamp(t * 16.0, 0.0, 15.9999);
+                int s = int(sf);
+                float frac = fract(sf);
+                ivec2 sTile = clamp(ivec2(uv * float(sliceGridSize)), ivec2(0), ivec2(sliceGridSize - 1));
+                int key = (s * sliceGridSize + sTile.y) * sliceGridSize + sTile.x;
+
+                if (key == lastTile) {
+                    localMaxZ = max(localMaxZ, zLin);
+                } else {
+                    if (lastTile >= 0) {
+                        atomicMax(sliceMaxZBits[lastTile], floatBitsToUint(localMaxZ));
+                    }
+                    lastTile = key;
+                    localMaxZ = zLin;
+                }
+
+                if (frac < 0.03 && s > 0) {
+                    writeSliceTile(s - 1, sTile, zLin);
+                } else if (frac > 0.97 && s < 15) {
+                    writeSliceTile(s + 1, sTile, zLin);
+                }
+            } else {
+                ivec2 tile = clamp(ivec2(uv * float(gridSize)), ivec2(0), ivec2(gridSize - 1));
+                int tileIdx = tile.y * gridSize + tile.x;
+
+                if (tileIdx == lastTile) {
+                    localMaxZ = max(localMaxZ, zLin);
+                } else {
+                    if (lastTile >= 0) {
+                        atomicMax(recvMaxZBits[lastTile], floatBitsToUint(localMaxZ));
+                    }
+                    lastTile = tileIdx;
+                    localMaxZ = zLin;
+                }
+            }
+        }
+    }
+
+    if (lastTile >= 0) {
+        if (sliceMode != 0) {
+            atomicMax(sliceMaxZBits[lastTile], floatBitsToUint(localMaxZ));
+        } else {
+            atomicMax(recvMaxZBits[lastTile], floatBitsToUint(localMaxZ));
+        }
+    }
+}

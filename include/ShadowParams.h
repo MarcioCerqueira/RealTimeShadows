@@ -20,6 +20,7 @@ enum class TechniqueId : std::uint8_t {
     HybridRayTracing,
     // Shadow Volumes
     ShadowVolumes,
+    CCShadowVolumes,
     // Hard Shadow Mapping
     TraditionalSM,
     BilinearPCF,

@@ -7,10 +7,12 @@
 #include <GL/glew.h>
 #include <glm/glm.hpp>
 #include "AppContext.h"
+#include "CCShadowVolumesPipeline.h"
 #include "GLResources.h"
 
 class ShadowVolumesRenderer {
   public:
+    void selectTechnique(AppContext &ctx, TechniqueId technique);
     void ensureInitialized(AppContext &ctx);
     void render(AppContext &ctx);
     void cleanup();
@@ -42,11 +44,14 @@ class ShadowVolumesRenderer {
 
     GLuint stencilFbo = 0;
     GLuint depthStencilTex = 0;
+    GLuint depthViewTex = 0;
     int stencilWidth = 0;
     int stencilHeight = 0;
 
     std::vector<BvhNode> bvhNodes;
     std::vector<std::array<std::uint32_t, 3>> bvhTris;
+    CCShadowVolumesPipeline ccPipeline;
+    TechniqueId activeTechnique = TechniqueId::ShadowVolumes;
     bool initialized = false;
 };
 

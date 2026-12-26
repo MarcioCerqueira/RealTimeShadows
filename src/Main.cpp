@@ -58,6 +58,8 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
 
     {TechniqueId::ShadowVolumes, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "HardShadow", "ShadowVolumes",
      "Stencil Shadow Volumes (Hard Shadow)"},
+    {TechniqueId::CCShadowVolumes, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "CCShadowVolumes", "CCSV",
+     "CC Shadow Volumes (Culling & Clamping)"},
 
     {TechniqueId::TraditionalSM, ShadowCategory::HardShadowMapping, MenuGroup::HardMain, "TraditionalSM", "",
      "Traditional Shadow Mapping"},
@@ -169,7 +171,7 @@ void activateTechnique(const TechniqueDesc &desc) {
         g_rayTracingRenderer.selectTechnique(g_ctx, desc.id);
         break;
     case ShadowCategory::ShadowVolumes:
-        g_ctx.resetAllShadowParams(desc.id);
+        g_shadowVolumesRenderer.selectTechnique(g_ctx, desc.id);
         break;
     case ShadowCategory::HardShadowMapping:
     case ShadowCategory::FilteredHardShadow:

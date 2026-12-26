@@ -1,0 +1,360 @@
+#version 450 core
+
+layout(local_size_x = 128) in;
+
+struct Cluster {
+    vec4 minBounds;
+    vec4 maxBounds;
+    uint triBegin;
+    uint triCount;
+    uint pad0;
+    uint pad1;
+};
+
+struct ClusterState {
+    uint activeFlag;
+    float zEnd;
+    uint sliceMask;
+    uint pad1;
+};
+
+struct ClusterTri {
+    uvec4 vAndOpp0;   // x=v0, y=v1, z=v2, w=opp0
+    uvec4 oppAndAdj;  // x=opp1, y=opp2, z=adjCluster0, w=adjCluster1
+    uvec4 adj2AndPad; // x=adjCluster2, y=isClosedOutward
+};
+
+layout(std430, binding = 0) readonly buffer VertexPositions {
+    vec4 positions[];
+};
+
+layout(std430, binding = 1) readonly buffer ClusterTris {
+    ClusterTri tris[];
+};
+
+layout(std430, binding = 2) readonly buffer Clusters {
+    Cluster clusters[];
+};
+
+layout(std430, binding = 3) readonly buffer ClusterStates {
+    ClusterState clusterStates[];
+};
+
+layout(std430, binding = 4) readonly buffer ActiveClusterIds {
+    uint activeClusterIds[];
+};
+
+layout(std430, binding = 5) buffer DrawCmd {
+    uint drawCount;
+    uint instanceCount;
+    uint first;
+    uint baseInstance;
+};
+
+layout(std430, binding = 6) writeonly buffer OutVertices {
+    vec4 outVertices[];
+};
+
+uniform mat4 MVP;
+uniform vec3 lightPosition;
+uniform vec4 lightDepthRow;
+uniform int useZPass;
+uniform int useDiscreteSlices;
+uniform vec4 slicePlanes[17];
+uniform uint maxVertexCapacity;
+
+const float kInfThreshold = 1e29;
+
+shared uint wgVertCount;
+shared uint wgBaseOffset;
+
+bool lessPos(vec3 p, vec3 q) {
+    if (p.x != q.x) {
+        return p.x < q.x;
+    }
+    if (p.y != q.y) {
+        return p.y < q.y;
+    }
+    return p.z < q.z;
+}
+
+bool isFrontFacing(vec3 a, vec3 b, vec3 c, vec3 lightPos) {
+    if (a == b || b == c || c == a) {
+        return false;
+    }
+    vec3 p0 = a;
+    vec3 p1 = b;
+    vec3 p2 = c;
+    if (lessPos(b, p0) && lessPos(b, c)) {
+        p0 = b;
+        p1 = c;
+        p2 = a;
+    } else if (lessPos(c, p0) && lessPos(c, b)) {
+        p0 = c;
+        p1 = a;
+        p2 = b;
+    }
+    vec3 faceNormal = cross(p1 - p0, p2 - p0);
+    return dot(faceNormal, lightPos - p0) > 0.0;
+}
+
+bool hasNeighbor(vec3 a, vec3 b, vec3 opp) {
+    return opp != a && opp != b;
+}
+
+vec4 offsetFrontVertex(vec3 v) {
+    const float eps = 0.005;
+    vec3 d = v - lightPosition;
+    return vec4(v + eps * d * inversesqrt(max(dot(d, d), 1e-12)), 1.0);
+}
+
+vec4 projectToDepth(vec3 v, float zTarget) {
+    vec3 d = v - lightPosition;
+    if (zTarget >= kInfThreshold) {
+        return vec4(d, 0.0);
+    }
+    float dv = dot(lightDepthRow, vec4(v, 1.0));
+    if (dv <= 1e-4) {
+        return vec4(d, 0.0);
+    }
+    float t = zTarget / dv;
+    return vec4(lightPosition + t * d, 1.0);
+}
+
+vec4 projectToSlicePlane(vec3 v, vec4 f, int planeIdx) {
+    if (planeIdx <= 0) {
+        return f;
+    }
+    if (planeIdx >= 16) {
+        return vec4(v - lightPosition, 0.0);
+    }
+    vec4 pl = slicePlanes[planeIdx];
+    float hL = dot(pl, vec4(lightPosition, 1.0));
+    float hv = dot(pl, vec4(v, 1.0));
+    if (hv <= 0.0) {
+        return f;
+    }
+    float denom = hL - hv;
+    if (denom <= 1e-4 * hL) {
+        return vec4(v - lightPosition, 0.0);
+    }
+    return vec4(lightPosition + (hL / denom) * (v - lightPosition), 1.0);
+}
+
+void emitTri(bool doWrite, inout uint idx, vec4 a, vec4 b, vec4 c) {
+    if (doWrite) {
+        outVertices[idx + 0u] = MVP * a;
+        outVertices[idx + 1u] = MVP * b;
+        outVertices[idx + 2u] = MVP * c;
+    }
+    idx += 3u;
+}
+
+// Matches triangle_strip (fa, ea, fb, eb) outward CCW winding from Extrude.geom.
+void emitQuad(bool doWrite, inout uint idx, vec4 fa, vec4 ea, vec4 fb, vec4 eb) {
+    if (doWrite) {
+        vec4 cfa = MVP * fa;
+        vec4 cea = MVP * ea;
+        vec4 cfb = MVP * fb;
+        vec4 ceb = MVP * eb;
+        outVertices[idx + 0u] = cfa;
+        outVertices[idx + 1u] = cea;
+        outVertices[idx + 2u] = cfb;
+        outVertices[idx + 3u] = cfb;
+        outVertices[idx + 4u] = cea;
+        outVertices[idx + 5u] = ceb;
+    }
+    idx += 6u;
+}
+
+void emitMaskQuads(bool doWrite, inout uint idx, bool triFront, uint mask, vec3 a, vec3 b, vec4 fa, vec4 fb) {
+    uint m = mask;
+    while (m != 0u) {
+        int sStart = findLSB(m);
+        int sEnd = sStart;
+        while (sEnd < 15 && (m & (1u << (sEnd + 1))) != 0u) {
+            ++sEnd;
+        }
+        uint runBits = ((2u << sEnd) - 1u) & ~((1u << sStart) - 1u);
+        m &= ~runBits;
+
+        vec4 sa = projectToSlicePlane(a, fa, sStart);
+        vec4 sb = projectToSlicePlane(b, fb, sStart);
+        vec4 ea = projectToSlicePlane(a, fa, sEnd + 1);
+        vec4 eb = projectToSlicePlane(b, fb, sEnd + 1);
+        if (sa == ea && sb == eb) {
+            continue;
+        }
+
+        if (triFront) {
+            emitQuad(doWrite, idx, sa, ea, sb, eb);
+        } else {
+            emitQuad(doWrite, idx, sb, eb, sa, ea);
+        }
+    }
+}
+
+void processEdgeDiscrete(bool doWrite, inout uint idx, bool triFront, uint c, uint selfMask, vec3 a, vec3 b,
+                         vec3 opp, uint adjC, vec4 fa, vec4 fb) {
+    bool isSilhouetteOrBoundary = !hasNeighbor(a, b, opp) || (isFrontFacing(b, a, opp, lightPosition) != triFront);
+    if (isSilhouetteOrBoundary) {
+        emitMaskQuads(doWrite, idx, triFront, selfMask, a, b, fa, fb);
+        return;
+    }
+
+    if (adjC != c) {
+        ClusterState adj = clusterStates[adjC];
+        uint adjMask = (adj.activeFlag != 0u) ? adj.sliceMask : 0u;
+        uint diffMask = selfMask & ~adjMask;
+        if (diffMask != 0u) {
+            emitMaskQuads(doWrite, idx, triFront, diffMask, a, b, fa, fb);
+        }
+    }
+}
+
+void processEdgeContinuous(bool doWrite, inout uint idx, bool triFront, uint c, float zEnd, vec3 a, vec3 b,
+                           vec3 opp, uint adjC, vec4 fa, vec4 ea, vec4 fb, vec4 eb) {
+    bool isSilhouetteOrBoundary = !hasNeighbor(a, b, opp) || (isFrontFacing(b, a, opp, lightPosition) != triFront);
+    if (isSilhouetteOrBoundary) {
+        if (triFront) {
+            emitQuad(doWrite, idx, fa, ea, fb, eb);
+        } else {
+            emitQuad(doWrite, idx, fb, eb, fa, ea);
+        }
+        return;
+    }
+
+    // Watertight inter-cluster shared edges (Paper §3.3).
+    if (adjC != c) {
+        ClusterState adj = clusterStates[adjC];
+        if (adj.activeFlag == 0u) {
+            if (triFront) {
+                emitQuad(doWrite, idx, fa, ea, fb, eb);
+            } else {
+                emitQuad(doWrite, idx, fb, eb, fa, ea);
+            }
+        } else if (zEnd > adj.zEnd) {
+            vec4 sa = projectToDepth(a, adj.zEnd);
+            vec4 sb = projectToDepth(b, adj.zEnd);
+            if (triFront) {
+                emitQuad(doWrite, idx, sa, ea, sb, eb);
+            } else {
+                emitQuad(doWrite, idx, sb, eb, sa, ea);
+            }
+        }
+    }
+}
+
+void emitTriangle(bool doWrite, inout uint idx, uint c, uint selfMask, float zEnd, bool triFront, vec3 v0, vec3 v1,
+                  vec3 v2, vec3 opp0, vec3 opp1, vec3 opp2, uint adjC0, uint adjC1, uint adjC2, vec4 f0, vec4 f1,
+                  vec4 f2) {
+    if (useDiscreteSlices != 0) {
+        // Capless discrete eye-plane clamping (zero front caps, zero back caps).
+        processEdgeDiscrete(doWrite, idx, triFront, c, selfMask, v0, v1, opp0, adjC0, f0, f1);
+        processEdgeDiscrete(doWrite, idx, triFront, c, selfMask, v1, v2, opp1, adjC1, f1, f2);
+        processEdgeDiscrete(doWrite, idx, triFront, c, selfMask, v2, v0, opp2, adjC2, f2, f0);
+        return;
+    }
+
+    bool isClamped = (zEnd < kInfThreshold);
+    vec4 e0 = projectToDepth(v0, zEnd);
+    vec4 e1 = projectToDepth(v1, zEnd);
+    vec4 e2 = projectToDepth(v2, zEnd);
+
+    // Emit both front and back caps whenever clamped (or in Z-Fail) so volumes remain watertight.
+    if (isClamped || useZPass == 0) {
+        if (triFront) {
+            emitTri(doWrite, idx, f0, f1, f2);
+            emitTri(doWrite, idx, e0, e2, e1);
+        } else {
+            emitTri(doWrite, idx, f0, f2, f1);
+            emitTri(doWrite, idx, e0, e1, e2);
+        }
+    }
+
+    processEdgeContinuous(doWrite, idx, triFront, c, zEnd, v0, v1, opp0, adjC0, f0, e0, f1, e1);
+    processEdgeContinuous(doWrite, idx, triFront, c, zEnd, v1, v2, opp1, adjC1, f1, e1, f2, e2);
+    processEdgeContinuous(doWrite, idx, triFront, c, zEnd, v2, v0, opp2, adjC2, f2, e2, f0, e0);
+}
+
+void main() {
+    uint localIdx = gl_LocalInvocationIndex;
+    if (localIdx == 0u) {
+        wgVertCount = 0u;
+        wgBaseOffset = 0u;
+    }
+    memoryBarrierShared();
+    barrier();
+
+    uint c = activeClusterIds[gl_WorkGroupID.x];
+    Cluster cluster = clusters[c];
+    ClusterState state = clusterStates[c];
+
+    bool valid = false;
+    bool triFront = false;
+    vec3 v0 = vec3(0.0);
+    vec3 v1 = vec3(0.0);
+    vec3 v2 = vec3(0.0);
+    vec3 opp0 = vec3(0.0);
+    vec3 opp1 = vec3(0.0);
+    vec3 opp2 = vec3(0.0);
+    uint adjC0 = c;
+    uint adjC1 = c;
+    uint adjC2 = c;
+    vec4 f0 = vec4(0.0);
+    vec4 f1 = vec4(0.0);
+    vec4 f2 = vec4(0.0);
+    uint vCount = 0u;
+
+    if (localIdx < cluster.triCount && state.activeFlag != 0u) {
+        ClusterTri tri = tris[cluster.triBegin + localIdx];
+        v0 = positions[tri.vAndOpp0.x].xyz;
+        v1 = positions[tri.vAndOpp0.y].xyz;
+        v2 = positions[tri.vAndOpp0.z].xyz;
+
+        if (!(v0 == v1 || v1 == v2 || v2 == v0)) {
+            triFront = isFrontFacing(v0, v1, v2, lightPosition);
+            bool isClosedOutward = (tri.adj2AndPad.y != 0u);
+
+            // Closed outward-wound components need only front-facing half-volumes (halves fill & geometry).
+            if (!(isClosedOutward && !triFront)) {
+                valid = true;
+                opp0 = positions[tri.vAndOpp0.w].xyz;
+                opp1 = positions[tri.oppAndAdj.x].xyz;
+                opp2 = positions[tri.oppAndAdj.y].xyz;
+                adjC0 = tri.oppAndAdj.z;
+                adjC1 = tri.oppAndAdj.w;
+                adjC2 = tri.adj2AndPad.x;
+                f0 = offsetFrontVertex(v0);
+                f1 = offsetFrontVertex(v1);
+                f2 = offsetFrontVertex(v2);
+
+                // Pass 1: count vertices with zero local array allocation.
+                emitTriangle(false, vCount, c, state.sliceMask, state.zEnd, triFront, v0, v1, v2, opp0, opp1, opp2,
+                             adjC0, adjC1, adjC2, f0, f1, f2);
+            }
+        }
+    }
+
+    uint localOffset = 0u;
+    if (vCount > 0u) {
+        localOffset = atomicAdd(wgVertCount, vCount);
+    }
+    memoryBarrierShared();
+    barrier();
+
+    if (localIdx == 0u && wgVertCount > 0u) {
+        wgBaseOffset = atomicAdd(drawCount, wgVertCount);
+    }
+    memoryBarrierShared();
+    barrier();
+
+    // Pass 2: write vertices directly to outVertices.
+    if (valid && vCount > 0u) {
+        uint outIdx = wgBaseOffset + localOffset;
+        if (outIdx + vCount <= maxVertexCapacity) {
+            emitTriangle(true, outIdx, c, state.sliceMask, state.zEnd, triFront, v0, v1, v2, opp0, opp1, opp2, adjC0,
+                         adjC1, adjC2, f0, f1, f2);
+        }
+    }
+}

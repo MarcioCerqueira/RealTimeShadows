@@ -28,6 +28,7 @@ A single C++/GLSL application (`src/Main.cpp`) that lazily initializes each shad
 #### Stencil Shadow Volumes (`ShadowVolumesRenderer`, GPU Geometry Shader)
 
 - Stencil Shadow Volumes (`HardShadow` / alias `ShadowVolumes`) — accurate binary hard shadows using position-welded 1-to-1 half-edge adjacency (`GL_TRIANGLES_ADJACENCY`) with silhouette/boundary-only GPU geometry-shader extrusion (Stich et al. 2007; Aldridge & Woods 2004), a conservative shallow-BVH light-to-near-plane pyramid test for dynamic Z-Pass (capless) vs. Z-Fail (Carmack's Reverse) selection (Heidmann 1991; Everitt & Kilgard 2002; Lengyel 2002/2005), a depth-only pre-pass into an offscreen `GL_DEPTH24_STENCIL8` FBO, and single-pass forward Phong shading via `GL_STENCIL_INDEX` (`usampler2D`) stencil sampling.
+- CC Shadow Volumes (`CCShadowVolumes` / alias `CCSV`) — modernized Lloyd et al. (2004) Culling & Clamping shadow volumes using spatial k-D/BVH triangle clusters, GPU light-view Hi-Z occlusion culling (PSC), camera-depth-guided light-space receiver-bounds culling and continuous shadow-volume clamping, watertight inter-cluster edge stitching, and compute-shader extrusion with indirect stencil rendering (`glDispatchComputeIndirect` + `glDrawArraysIndirect`).
 
 #### Hard Shadow Mapping — Binary (`HardShadowRenderer`, OpenGL 4.5)
 
@@ -291,6 +292,7 @@ Use `-DRTS_TEST_SCENE=<config>` / `-DRTS_TEST_RESOLUTION=<WxH>` to narrow the su
 - C. Everitt and M. J. Kilgard. *Practical and Robust Stenciled Shadow Volumes for Hardware-Accelerated Rendering.* NVIDIA Technical Report / GDC, 2002. (Z-Fail / Carmack's Reverse infinite shadow volumes and depth clamping)
 - E. Lengyel. *The Mechanics of Robust Stencil Shadows.* Gamasutra, 2002; and *Hybrid Shadow Volumes.* In *Mathematics for 3D Game Programming and Computer Graphics*, 2005. (Convex light-to-near-plane pyramid test for dynamic Z-Pass vs. Z-Fail shadow volume selection)
 - G. Aldridge and E. Woods. *Robust, Geometry-Independent Shadow Volumes.* Proceedings of GRAPHITE, 2004. (Non-manifold / open-mesh silhouette determination and boundary-edge shadow volume extrusion)
+- D. B. Lloyd, J. Wendt, N. K. Govindaraju, and D. Manocha. *CC Shadow Volumes.* Proceedings of the Eurographics Symposium on Rendering (EGSR), 2004. (Shadow volume culling and clamping)
 - S. Hargreaves and M. Harris. *Deferred Shading.* Game Developers Conference (GDC), 2004. (G-buffer memory bandwidth trade-offs and forward vs. deferred pipelines)
 - Z. Wang, A. C. Bovik, H. R. Sheikh, and E. P. Simoncelli. *Image Quality Assessment: From Error Visibility to Structural Similarity.* IEEE Transactions on Image Processing, 2004. (SSIM reference quality metric)
 - D. Shishkovtsov. *Deferred Shading in S.T.A.L.K.E.R.* GPU Gems 2, 2005. (Compact G-buffer attribute packing)

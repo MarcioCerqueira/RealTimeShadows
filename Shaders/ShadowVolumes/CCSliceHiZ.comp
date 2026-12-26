@@ -1,0 +1,49 @@
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(r32f, binding = 0) writeonly uniform image2DArray dstMip;
+
+layout(std430, binding = 1) readonly buffer SliceMaxZBits {
+    uint sliceMaxZBits[];
+};
+
+uniform sampler2DArray srcMipTex;
+uniform int isBasePass;
+uniform int srcLevel;
+uniform int gridSize;
+uniform ivec2 srcSize;
+uniform ivec2 dstSize;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    int slice = int(gl_GlobalInvocationID.z);
+    if (gid.x >= dstSize.x || gid.y >= dstSize.y) {
+        return;
+    }
+
+    if (isBasePass != 0) {
+        // Conservative 3x3 spatial dilation per slice eliminates tile-boundary misses.
+        float maxZ = 0.0;
+        ivec2 maxCoord = ivec2(gridSize - 1);
+        int sliceBase = slice * gridSize * gridSize;
+        for (int oy = -1; oy <= 1; ++oy) {
+            for (int ox = -1; ox <= 1; ++ox) {
+                ivec2 c = clamp(gid + ivec2(ox, oy), ivec2(0), maxCoord);
+                uint bits = sliceMaxZBits[sliceBase + c.y * gridSize + c.x];
+                maxZ = max(maxZ, uintBitsToFloat(bits));
+            }
+        }
+        imageStore(dstMip, ivec3(gid, slice), vec4(maxZ, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    ivec2 base = gid * 2;
+    ivec2 maxIdx = srcSize - ivec2(1);
+    float d0 = texelFetch(srcMipTex, ivec3(clamp(base + ivec2(0, 0), ivec2(0), maxIdx), slice), srcLevel).r;
+    float d1 = texelFetch(srcMipTex, ivec3(clamp(base + ivec2(1, 0), ivec2(0), maxIdx), slice), srcLevel).r;
+    float d2 = texelFetch(srcMipTex, ivec3(clamp(base + ivec2(0, 1), ivec2(0), maxIdx), slice), srcLevel).r;
+    float d3 = texelFetch(srcMipTex, ivec3(clamp(base + ivec2(1, 1), ivec2(0), maxIdx), slice), srcLevel).r;
+    float maxZ = max(max(d0, d1), max(d2, d3));
+    imageStore(dstMip, ivec3(gid, slice), vec4(maxZ, 0.0, 0.0, 0.0));
+}

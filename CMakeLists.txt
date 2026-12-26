@@ -103,6 +103,7 @@ add_executable(RealTimeShadows
     src/AppContext.cpp
     src/RayTracingRenderer.cpp
     src/ShadowVolumesRenderer.cpp
+    src/CCShadowVolumesPipeline.cpp
     src/HardShadowRenderer.cpp
     src/SoftShadowRenderer.cpp
 )
