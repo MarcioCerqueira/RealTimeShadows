@@ -5,6 +5,7 @@
 #include <bit>
 #include <compare>
 #include <concepts>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -468,6 +469,16 @@ void Texture2D::createRGBA8(int width, int height, GLint filter) {
     glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, filter);
 }
 
+void Texture2D::createRG16(int width, int height, GLint filter) {
+    reset();
+    glCreateTextures(GL_TEXTURE_2D, 1, &handle);
+    glTextureStorage2D(handle, 1, GL_RG16, width, height);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(handle, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(handle, GL_TEXTURE_MAG_FILTER, magFilterForMinFilter(filter));
+    glTextureParameteri(handle, GL_TEXTURE_MIN_FILTER, filter);
+}
+
 void Texture2D::createDepth32F(int width, int height) {
     reset();
     glCreateTextures(GL_TEXTURE_2D, 1, &handle);
@@ -870,6 +881,242 @@ void MeshBuffers::reset() noexcept {
     if (vbos[0] != 0) {
         glDeleteBuffers(static_cast<GLsizei>(vbos.size()), vbos.data());
         vbos.fill(0u);
+    }
+    indexCount = 0;
+}
+
+// ---------------------------------------------------------------------------
+// AdjacencyMeshBuffers (position-welded GL_TRIANGLES_ADJACENCY via DSA)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct AdjPosKey {
+    std::uint32_t x = 0;
+    std::uint32_t y = 0;
+    std::uint32_t z = 0;
+
+    bool operator==(const AdjPosKey &) const = default;
+    auto operator<=>(const AdjPosKey &) const = default;
+};
+
+struct AdjVertexKeyEntry {
+    AdjPosKey key;
+    std::uint32_t origIdx = 0;
+};
+
+struct AdjHalfEdge {
+    std::uint32_t lo = 0;
+    std::uint32_t hi = 0;
+    std::uint32_t opp = 0;
+    std::uint32_t triEdgeIdx = 0;
+    std::uint8_t reversed = 0;
+};
+
+[[nodiscard]] std::uint32_t adjCanonicalFloatBits(float f) noexcept {
+    return std::bit_cast<std::uint32_t>(f == 0.0f ? 0.0f : f);
+}
+
+} // namespace
+
+AdjacencyMeshBuffers::~AdjacencyMeshBuffers() {
+    reset();
+}
+
+AdjacencyMeshBuffers::AdjacencyMeshBuffers(AdjacencyMeshBuffers &&other) noexcept
+    : vao(std::exchange(other.vao, 0u)), positionVbo(std::exchange(other.positionVbo, 0u)),
+      adjacencyEbo(std::exchange(other.adjacencyEbo, 0u)), indexCount(std::exchange(other.indexCount, 0)) {}
+
+AdjacencyMeshBuffers &AdjacencyMeshBuffers::operator=(AdjacencyMeshBuffers &&other) noexcept {
+    if (this != &other) {
+        reset();
+        vao = std::exchange(other.vao, 0u);
+        positionVbo = std::exchange(other.positionVbo, 0u);
+        adjacencyEbo = std::exchange(other.adjacencyEbo, 0u);
+        indexCount = std::exchange(other.indexCount, 0);
+    }
+    return *this;
+}
+
+void AdjacencyMeshBuffers::upload(const Mesh &mesh) {
+    indexCount = 0;
+
+    const auto &pts = mesh.getPointCloud();
+    const auto &indices = mesh.getIndices();
+    const size_t numVertices = pts.size() / 3uz;
+    const size_t numTriangles = indices.size() / 3uz;
+    if (numVertices == 0uz || numTriangles == 0uz) {
+        return;
+    }
+
+    // Weld vertices sharing identical object-space positions so UV/normal seams do not create fake silhouette edges.
+    std::vector<AdjVertexKeyEntry> sortedVerts;
+    sortedVerts.reserve(numVertices);
+    for (size_t i = 0uz; i < numVertices; i++) {
+        sortedVerts.push_back(AdjVertexKeyEntry{
+            .key = AdjPosKey{.x = adjCanonicalFloatBits(pts[i * 3uz + 0uz]),
+                             .y = adjCanonicalFloatBits(pts[i * 3uz + 1uz]),
+                             .z = adjCanonicalFloatBits(pts[i * 3uz + 2uz])},
+            .origIdx = static_cast<std::uint32_t>(i),
+        });
+    }
+    std::ranges::sort(sortedVerts, [](const AdjVertexKeyEntry &a, const AdjVertexKeyEntry &b) {
+        if (a.key != b.key) {
+            return a.key < b.key;
+        }
+        return a.origIdx < b.origIdx;
+    });
+
+    std::vector<std::uint32_t> weldId(numVertices, 0u);
+    std::uint32_t canonicalIdx = sortedVerts[0].origIdx;
+    weldId[canonicalIdx] = canonicalIdx;
+    for (size_t i = 1uz; i < sortedVerts.size(); i++) {
+        if (sortedVerts[i].key != sortedVerts[i - 1uz].key) {
+            canonicalIdx = sortedVerts[i].origIdx;
+        }
+        weldId[sortedVerts[i].origIdx] = canonicalIdx;
+    }
+
+    // Filter degenerate triangles and build directed half-edges.
+    std::vector<std::array<std::uint32_t, 3>> validTris;
+    std::vector<AdjHalfEdge> halfEdges;
+    validTris.reserve(numTriangles);
+    halfEdges.reserve(numTriangles * 3uz);
+
+    for (size_t t = 0uz; t < numTriangles; t++) {
+        const int i0 = indices[t * 3uz + 0uz];
+        const int i1 = indices[t * 3uz + 1uz];
+        const int i2 = indices[t * 3uz + 2uz];
+        if (i0 < 0 || i1 < 0 || i2 < 0 || std::cmp_greater_equal(i0, numVertices) ||
+            std::cmp_greater_equal(i1, numVertices) || std::cmp_greater_equal(i2, numVertices)) {
+            continue;
+        }
+
+        const std::uint32_t w0 = weldId[static_cast<size_t>(i0)];
+        const std::uint32_t w1 = weldId[static_cast<size_t>(i1)];
+        const std::uint32_t w2 = weldId[static_cast<size_t>(i2)];
+        if (w0 == w1 || w1 == w2 || w2 == w0) {
+            continue;
+        }
+
+        const auto validIdx = static_cast<std::uint32_t>(validTris.size());
+        validTris.push_back({w0, w1, w2});
+
+        const auto pushEdge = [&halfEdges, validIdx](std::uint32_t a, std::uint32_t b, std::uint32_t opp,
+                                                     std::uint32_t localEdge) {
+            halfEdges.push_back(AdjHalfEdge{
+                .lo = std::min(a, b),
+                .hi = std::max(a, b),
+                .opp = opp,
+                .triEdgeIdx = validIdx * 3u + localEdge,
+                .reversed = static_cast<std::uint8_t>(a > b ? 1u : 0u),
+            });
+        };
+        pushEdge(w0, w1, w2, 0u);
+        pushEdge(w1, w2, w0, 1u);
+        pushEdge(w2, w0, w1, 2u);
+    }
+
+    if (validTris.empty()) {
+        return;
+    }
+
+    // 1-to-1 opposite-direction half-edge pairing (non-manifold extras safely stay as boundary sentinels).
+    std::vector<std::uint32_t> adjOpp(validTris.size() * 3uz, 0u);
+    for (size_t t = 0uz; t < validTris.size(); t++) {
+        adjOpp[t * 3uz + 0uz] = validTris[t][0];
+        adjOpp[t * 3uz + 1uz] = validTris[t][1];
+        adjOpp[t * 3uz + 2uz] = validTris[t][2];
+    }
+
+    std::ranges::sort(halfEdges, [](const AdjHalfEdge &a, const AdjHalfEdge &b) {
+        if (a.lo != b.lo) {
+            return a.lo < b.lo;
+        }
+        if (a.hi != b.hi) {
+            return a.hi < b.hi;
+        }
+        return a.reversed < b.reversed;
+    });
+
+    for (size_t start = 0uz; start < halfEdges.size();) {
+        const std::uint32_t lo = halfEdges[start].lo;
+        const std::uint32_t hi = halfEdges[start].hi;
+        size_t end = start;
+        size_t mid = start;
+        while (end < halfEdges.size() && halfEdges[end].lo == lo && halfEdges[end].hi == hi) {
+            if (halfEdges[end].reversed == 0u) {
+                mid = end + 1uz;
+            }
+            end++;
+        }
+
+        const size_t pairCount = std::min(mid - start, end - mid);
+        for (size_t k = 0uz; k < pairCount; k++) {
+            const AdjHalfEdge &fwd = halfEdges[start + k];
+            const AdjHalfEdge &rev = halfEdges[mid + k];
+            adjOpp[fwd.triEdgeIdx] = rev.opp;
+            adjOpp[rev.triEdgeIdx] = fwd.opp;
+        }
+        start = end;
+    }
+
+    std::vector<std::uint32_t> adjIndices;
+    adjIndices.reserve(validTris.size() * 6uz);
+    for (size_t t = 0uz; t < validTris.size(); t++) {
+        const auto &tri = validTris[t];
+        adjIndices.push_back(tri[0]);
+        adjIndices.push_back(adjOpp[t * 3uz + 0uz]);
+        adjIndices.push_back(tri[1]);
+        adjIndices.push_back(adjOpp[t * 3uz + 1uz]);
+        adjIndices.push_back(tri[2]);
+        adjIndices.push_back(adjOpp[t * 3uz + 2uz]);
+    }
+
+    if (vao == 0) {
+        glCreateVertexArrays(1, &vao);
+    }
+    if (positionVbo == 0) {
+        glCreateBuffers(1, &positionVbo);
+    }
+    if (adjacencyEbo == 0) {
+        glCreateBuffers(1, &adjacencyEbo);
+    }
+
+    const auto posBytes = std::as_bytes(std::span{pts});
+    glNamedBufferData(positionVbo, static_cast<GLsizeiptr>(posBytes.size()), posBytes.data(), GL_STATIC_DRAW);
+    glVertexArrayVertexBuffer(vao, 0u, positionVbo, 0, static_cast<GLsizei>(3 * sizeof(float)));
+    glVertexArrayAttribFormat(vao, 0u, 3, GL_FLOAT, GL_FALSE, 0);
+    glVertexArrayAttribBinding(vao, 0u, 0u);
+    glEnableVertexArrayAttrib(vao, 0u);
+
+    const auto idxBytes = std::as_bytes(std::span{adjIndices});
+    glNamedBufferData(adjacencyEbo, static_cast<GLsizeiptr>(idxBytes.size()), idxBytes.data(), GL_STATIC_DRAW);
+    glVertexArrayElementBuffer(vao, adjacencyEbo);
+    indexCount = static_cast<GLsizei>(adjIndices.size());
+}
+
+void AdjacencyMeshBuffers::draw() const noexcept {
+    if (vao == 0 || indexCount <= 0) {
+        return;
+    }
+    glBindVertexArray(vao);
+    glDrawElements(GL_TRIANGLES_ADJACENCY, indexCount, GL_UNSIGNED_INT, nullptr);
+    glBindVertexArray(0);
+}
+
+void AdjacencyMeshBuffers::reset() noexcept {
+    if (vao != 0) {
+        const GLuint released = std::exchange(vao, 0u);
+        glDeleteVertexArrays(1, &released);
+    }
+    if (positionVbo != 0) {
+        const GLuint released = std::exchange(positionVbo, 0u);
+        glDeleteBuffers(1, &released);
+    }
+    if (adjacencyEbo != 0) {
+        const GLuint released = std::exchange(adjacencyEbo, 0u);
+        glDeleteBuffers(1, &released);
     }
     indexCount = 0;
 }

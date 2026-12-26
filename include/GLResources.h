@@ -101,6 +101,7 @@ class Texture2D {
     void createRGBA32F(int width, int height, GLint filter = GL_LINEAR_MIPMAP_LINEAR, bool allocateMipmaps = false);
     void createRGBA16F(int width, int height, GLint filter = GL_NEAREST);
     void createRGBA8(int width, int height, GLint filter = GL_NEAREST);
+    void createRG16(int width, int height, GLint filter = GL_NEAREST);
     void createDepth32F(int width, int height);
     void createRGB8(int width, int height, const unsigned char *data);
     void setBorderColor(const glm::vec4 &color) const noexcept;
@@ -226,6 +227,28 @@ class MeshBuffers {
   private:
     GLuint vao = 0;
     std::array<GLuint, 5> vbos = {};
+    GLsizei indexCount = 0;
+};
+
+class AdjacencyMeshBuffers {
+  public:
+    AdjacencyMeshBuffers() = default;
+    ~AdjacencyMeshBuffers();
+
+    AdjacencyMeshBuffers(const AdjacencyMeshBuffers &) = delete;
+    AdjacencyMeshBuffers &operator=(const AdjacencyMeshBuffers &) = delete;
+    AdjacencyMeshBuffers(AdjacencyMeshBuffers &&other) noexcept;
+    AdjacencyMeshBuffers &operator=(AdjacencyMeshBuffers &&other) noexcept;
+
+    void upload(const Mesh &mesh);
+    void draw() const noexcept;
+    [[nodiscard]] bool empty() const noexcept { return indexCount <= 0; }
+    void reset() noexcept;
+
+  private:
+    GLuint vao = 0;
+    GLuint positionVbo = 0;
+    GLuint adjacencyEbo = 0;
     GLsizei indexCount = 0;
 };
 

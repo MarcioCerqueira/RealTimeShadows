@@ -30,8 +30,8 @@ std::vector<float> buildGaussianKernel(int order) {
 
 bool needsCameraDepthPrePass(TechniqueId t) noexcept {
     using enum TechniqueId;
-    return t == BilinearPCF || t == TricubicPCF || t == ConservativeSMSR || t == NonConservativeSMSR || t == RSMSS ||
-           t == RPCFPlusSMSR || t == RPCFPlusRSMSS;
+    return t == BilinearPCF || t == TricubicPCF || t == ConservativeSMSR || t == NonConservativeSMSR ||
+           t == ShadowSilhouetteMaps || t == RSMSS || t == RPCFPlusSMSR || t == RPCFPlusRSMSS;
 }
 
 } // namespace
@@ -102,6 +102,57 @@ void HardShadowRenderer::ensureEdtResources(AppContext &ctx) {
     edtDeferredRbsmShader = ShaderProgram::loadFullscreen("Shaders/HardShadow/RBSM/NonConservativeSMSR.frag");
 
     edtInitialized = true;
+}
+
+void HardShadowRenderer::ensureSilhouetteResources(AppContext &ctx) {
+    if (silhouetteInitialized) {
+        return;
+    }
+
+    silhouetteMapColor.createRG16(shadowMapWidth, shadowMapHeight, GL_NEAREST);
+    silhouetteMapDepth.createDepth32F(shadowMapWidth, shadowMapHeight);
+    silhouetteFBO.create(silhouetteMapDepth.id(), {silhouetteMapColor.id()}, true);
+
+    silhouetteMapShader =
+        ShaderProgram::load("Shaders/HardShadow/SSM/SilhouetteMap.vert", "Shaders/HardShadow/SSM/SilhouetteMap.geom",
+                            "Shaders/HardShadow/SSM/SilhouetteMap.frag");
+    silhouetteForwardShader = ShaderProgram::load("Shaders/HardShadow/ForwardShadow.vert",
+                                                  "Shaders/HardShadow/SSM/SilhouetteShadowForward.frag");
+
+    silhouetteAdjacency.upload(*ctx.scene);
+    silhouetteInitialized = true;
+}
+
+void HardShadowRenderer::renderSilhouetteMap(AppContext &ctx) {
+    const glm::mat4 model = ctx.applySceneTransform(glm::mat4(1.0f));
+    const glm::vec3 lightPosObj = glm::vec3(glm::inverse(model) * glm::vec4(ctx.computeLightPosition(), 1.0f));
+
+    silhouetteFBO.bind();
+    glViewport(0, 0, shadowMapWidth, shadowMapHeight);
+    glClearColor(0.5f, 0.5f, 0.5f, 1.0f);
+    glClearDepth(1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+
+    silhouetteMapShader.use();
+    silhouetteMapShader.setUniform("lightMVP", lightMVP);
+    silhouetteMapShader.setUniform("lightPosObj", lightPosObj);
+    silhouetteMapShader.setUniform("shadowMapSize",
+                                   glm::vec2(static_cast<float>(shadowMapWidth), static_cast<float>(shadowMapHeight)));
+    silhouetteMapShader.setUniform("shadowMapStep", glm::vec2(1.0f / static_cast<float>(shadowMapWidth),
+                                                              1.0f / static_cast<float>(shadowMapHeight)));
+    silhouetteMapShader.bindTexture(7, "shadowMap", shadowMapDepth.id());
+    glBindSampler(7, 0);
+
+    silhouetteAdjacency.draw();
+
+    ShaderProgram::unbind();
+    Framebuffer::unbind();
 }
 
 void HardShadowRenderer::selectTechnique(AppContext &ctx, TechniqueId technique) {
@@ -316,6 +367,8 @@ void HardShadowRenderer::renderForward(AppContext &ctx, const glm::vec3 &lightWo
         shader = &conservativeRbsmForwardShader;
     } else if (t == NonConservativeSMSR || t == RPCFPlusSMSR) {
         shader = &nonConservativeRbsmForwardShader;
+    } else if (t == ShadowSilhouetteMaps) {
+        shader = &silhouetteForwardShader;
     } else if (t == RSMSS || t == RPCFPlusRSMSS) {
         shader = &filteredRbsmForwardShader;
     }
@@ -346,6 +399,15 @@ void HardShadowRenderer::renderForward(AppContext &ctx, const glm::vec3 &lightWo
         ctx.configureMomentsUniforms(*shader);
         shader->setUniform("ESM", t == ESM);
         shader->setUniform("EVSM", t == EVSM);
+    } else if (t == ShadowSilhouetteMaps) {
+        shader->bindTexture(7, "shadowMap", shadowMapDepth.id());
+        glBindSampler(7, 0);
+        shader->bindTexture(8, "silhouetteMap", silhouetteMapColor.id());
+        glBindSampler(8, 0);
+        shader->setUniform("shadowMapWidth", shadowMapWidth);
+        shader->setUniform("shadowMapHeight", shadowMapHeight);
+        shader->setUniform("shadowMapStep", glm::vec2(1.0f / static_cast<float>(shadowMapWidth),
+                                                      1.0f / static_cast<float>(shadowMapHeight)));
     } else {
         shader->bindTexture(7, "shadowMap", shadowMapDepth.id());
         glBindSampler(7, 0);
@@ -383,9 +445,15 @@ void HardShadowRenderer::render(AppContext &ctx) {
         recordFramePreprocessMs(std::chrono::duration<double, std::milli>(preEnd - preStart).count());
     }
 
+    if (params.technique == TechniqueId::ShadowSilhouetteMaps) {
+        ensureSilhouetteResources(ctx);
+    }
+
     beginShadowPrepGpuTiming();
     renderShadowMap(ctx);
-    if (params.isHardMomentOrExp()) {
+    if (params.technique == TechniqueId::ShadowSilhouetteMaps) {
+        renderSilhouetteMap(ctx);
+    } else if (params.isHardMomentOrExp()) {
         filterShadowMap(ctx);
     }
     endShadowPrepGpuTiming();
@@ -425,6 +493,8 @@ void HardShadowRenderer::cleanup() {
         logGaussianFilterShader.reset();
         meanFilterShader.reset();
         edtDeferredRbsmShader.reset();
+        silhouetteMapShader.reset();
+        silhouetteForwardShader.reset();
 
         shadowDepthOnlyFBO.reset();
         shadowFBO.reset();
@@ -432,6 +502,7 @@ void HardShadowRenderer::cleanup() {
         filterYFBO.reset();
         edtFilterXFBO.reset();
         hardShadowFBO.reset();
+        silhouetteFBO.reset();
 
         shadowMapDepth.reset();
         shadowMapColor.reset();
@@ -440,10 +511,15 @@ void HardShadowRenderer::cleanup() {
         edtFilterXColor.reset();
         hardShadowColor.reset();
         positionMapColor.reset();
+        silhouetteMapColor.reset();
+        silhouetteMapDepth.reset();
+
+        silhouetteAdjacency.reset();
 
         gaussianKernel.clear();
         lastBorderTechnique.reset();
         momentInitialized = false;
         edtInitialized = false;
+        silhouetteInitialized = false;
     }
 }
