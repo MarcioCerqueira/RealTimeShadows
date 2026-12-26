@@ -258,6 +258,9 @@ std::string_view pointColor(const ReportRow &row) noexcept {
     if (row.technique == "RGSM") {
         return "#fb923c";
     }
+    if (row.technique == "SPSM") {
+        return "#818cf8";
+    }
     if (row.technique.contains("PCF")) {
         return "#a78bfa";
     }

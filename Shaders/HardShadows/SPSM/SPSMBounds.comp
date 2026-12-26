@@ -1,0 +1,121 @@
+#version 450 core
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) buffer SPSMParams {
+    uint minTanXBits;
+    uint maxTanXBits;
+    uint minTanYBits;
+    uint maxTanYBits;
+    uint maxRecvEyeZBits;
+    uint validSampleCount;
+    uint pad0;
+    uint pad1;
+    uint drawCount;
+    uint drawInstanceCount;
+    uint drawFirst;
+    uint drawBaseInstance;
+    mat4 lightProj;
+    mat4 lightMVP;
+    float lightNear;
+    float lightFar;
+    float pad2;
+    float pad3;
+}
+spsm;
+
+uniform sampler2D vertexMap;
+uniform sampler2D normalMap;
+uniform mat4 lightViewModel;
+uniform vec3 lightPosObj;
+uniform float rayBias;
+uniform int windowWidth;
+uniform int windowHeight;
+
+shared uint sMinTanX[256];
+shared uint sMaxTanX[256];
+shared uint sMinTanY[256];
+shared uint sMaxTanY[256];
+shared uint sMaxRecvZ[256];
+shared uint sCount[256];
+
+uint floatToOrderedUint(float f) {
+    uint u = floatBitsToUint(f);
+    return u ^ (((u & 0x80000000u) != 0u) ? 0xFFFFFFFFu : 0x80000000u);
+}
+
+void main() {
+    uint li = gl_LocalInvocationIndex;
+    uint localMinX = floatToOrderedUint(1e30);
+    uint localMaxX = floatToOrderedUint(-1e30);
+    uint localMinY = floatToOrderedUint(1e30);
+    uint localMaxY = floatToOrderedUint(-1e30);
+    uint localMaxZ = 0u;
+    uint localCount = 0u;
+
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x < windowWidth && px.y < windowHeight) {
+        vec4 posObj = texelFetch(vertexMap, px, 0);
+        if (posObj.w != 0.0) {
+            vec4 normData = texelFetch(normalMap, px, 0);
+            float nLenSq = dot(normData.xyz, normData.xyz);
+
+            if (!any(isnan(normData.xyz)) && !any(isinf(normData.xyz)) && nLenSq > 1e-12) {
+                vec3 shadowN = normData.xyz * inversesqrt(nLenSq);
+                if (normData.w < 0.5) {
+                    shadowN = -shadowN;
+                }
+
+                vec3 toLight = lightPosObj - posObj.xyz;
+                float distSq = dot(toLight, toLight);
+
+                if (distSq > 1e-10 && dot(shadowN, toLight) > 0.0) {
+                    vec3 sampleOrigin = posObj.xyz + shadowN * rayBias;
+                    vec3 pLV = (lightViewModel * vec4(sampleOrigin, 1.0)).xyz;
+                    float eyeZ = -pLV.z;
+                    if (eyeZ > 1e-4) {
+                        float tx = pLV.x / eyeZ;
+                        float ty = pLV.y / eyeZ;
+                        if (abs(tx) <= 8.0 && abs(ty) <= 8.0) {
+                            localMinX = floatToOrderedUint(tx);
+                            localMaxX = localMinX;
+                            localMinY = floatToOrderedUint(ty);
+                            localMaxY = localMinY;
+                            localMaxZ = floatBitsToUint(eyeZ);
+                            localCount = 1u;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    sMinTanX[li] = localMinX;
+    sMaxTanX[li] = localMaxX;
+    sMinTanY[li] = localMinY;
+    sMaxTanY[li] = localMaxY;
+    sMaxRecvZ[li] = localMaxZ;
+    sCount[li] = localCount;
+    barrier();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (li < stride) {
+            sMinTanX[li] = min(sMinTanX[li], sMinTanX[li + stride]);
+            sMaxTanX[li] = max(sMaxTanX[li], sMaxTanX[li + stride]);
+            sMinTanY[li] = min(sMinTanY[li], sMinTanY[li + stride]);
+            sMaxTanY[li] = max(sMaxTanY[li], sMaxTanY[li + stride]);
+            sMaxRecvZ[li] = max(sMaxRecvZ[li], sMaxRecvZ[li + stride]);
+            sCount[li] += sCount[li + stride];
+        }
+        barrier();
+    }
+
+    if (li == 0u && sCount[0] > 0u) {
+        atomicMin(spsm.minTanXBits, sMinTanX[0]);
+        atomicMax(spsm.maxTanXBits, sMaxTanX[0]);
+        atomicMin(spsm.minTanYBits, sMinTanY[0]);
+        atomicMax(spsm.maxTanYBits, sMaxTanY[0]);
+        atomicMax(spsm.maxRecvEyeZBits, sMaxRecvZ[0]);
+        atomicAdd(spsm.validSampleCount, sCount[0]);
+    }
+}

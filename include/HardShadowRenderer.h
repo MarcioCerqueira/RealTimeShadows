@@ -7,6 +7,7 @@
 #include "AppContext.h"
 #include "AFSMPipeline.h"
 #include "RGSMPipeline.h"
+#include "SPSMPipeline.h"
 #include "GLResources.h"
 
 class HardShadowRenderer {
@@ -58,6 +59,7 @@ class HardShadowRenderer {
     AdjacencyMeshBuffers silhouetteAdjacency;
     AFSMPipeline afsmPipeline;
     RGSMPipeline rgsmPipeline;
+    SPSMPipeline spsmPipeline;
 
     glm::mat4 lightMVP{1.0f};
     glm::mat4 lightMV{1.0f};
