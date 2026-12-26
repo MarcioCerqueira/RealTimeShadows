@@ -305,7 +305,7 @@ struct SharedD3D12Texture {
 };
 
 constexpr int kHybridShadowMapSize = 2048;
-constexpr size_t kMaxHybridBoundaryRays = 4'194'304uz;
+constexpr size_t kMaxHybridBoundaryRays = 8'388'608uz;
 
 constexpr size_t alignUp(size_t value, size_t alignment) noexcept {
     return (value + alignment - 1uz) & ~(alignment - 1uz);
@@ -429,6 +429,19 @@ struct RayTracingRenderer::Impl {
     ShaderProgram hybridClassifyShader;
     ShaderProgram hybridResolveShader;
     GLuint hybridResolveVao = 0u;
+
+    // Leak Tracing (LtEVSM + 3-bit temporal mask) resources
+    ShaderProgram leakClassifyShader;
+    ShaderProgram leakResolveShader;
+    std::array<GLuint, 2> leakMaskTex{0u, 0u};
+    int leakMaskWidth = 0;
+    int leakMaskHeight = 0;
+    int leakCurrIdx = 0;
+    std::uint32_t leakFrameIndex = 0u;
+    bool leakHasPrevFrame = false;
+    glm::mat4 leakPrevMVP{1.0f};
+    glm::vec3 leakPrevLightWorld{0.0f};
+    glm::mat4 leakPrevModel{1.0f};
 
     // Fallback cudaGraphicsGLRegister* interop resources
     cudaGraphicsResource_t outputImageResource = nullptr;
@@ -1197,6 +1210,7 @@ struct RayTracingRenderer::Impl {
             cudaStreamSynchronize(stream);
         }
 
+        destroyLeakMaskTextures();
         unregisterCudaResource(hybridBufResource);
         unregisterCudaResource(outputImageResource);
 
@@ -1273,6 +1287,8 @@ struct RayTracingRenderer::Impl {
 
     void cleanup() noexcept {
         destroyInterop();
+        leakResolveShader.reset();
+        leakClassifyShader.reset();
         deleteGlVertexArray(hybridResolveVao);
         hybridResolveShader.reset();
         hybridClassifyShader.reset();
@@ -1460,6 +1476,194 @@ struct RayTracingRenderer::Impl {
         glDepthMask(GL_TRUE);
     }
 
+    void resetLeakTracingHistory() noexcept {
+        leakHasPrevFrame = false;
+        leakFrameIndex = 0u;
+        leakCurrIdx = 0;
+    }
+
+    void destroyLeakMaskTextures() noexcept {
+        for (GLuint &tex : leakMaskTex) {
+            deleteGlTexture(tex);
+        }
+        leakMaskWidth = 0;
+        leakMaskHeight = 0;
+        resetLeakTracingHistory();
+    }
+
+    void ensureLeakTracingResources(const AppContext &ctx) {
+        if (!leakClassifyShader) {
+            leakClassifyShader = ShaderProgram::load("Shaders/RayTracing/HybridClassifyForward.vert",
+                                                     "Shaders/RayTracing/LeakTracingClassify.frag");
+        }
+        if (!leakResolveShader) {
+            leakResolveShader = ShaderProgram::load("Shaders/RayTracing/HybridResolve.vert",
+                                                    "Shaders/RayTracing/LeakTracingResolve.frag");
+        }
+        if (leakMaskTex[0] == 0u || leakMaskWidth != ctx.windowWidth || leakMaskHeight != ctx.windowHeight) {
+            destroyLeakMaskTextures();
+            constexpr GLuint kZero = 0u;
+            for (GLuint &tex : leakMaskTex) {
+                glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+                glTextureStorage2D(tex, 1, GL_R32UI, ctx.windowWidth, ctx.windowHeight);
+                glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glClearTexImage(tex, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, &kZero);
+            }
+            leakMaskWidth = ctx.windowWidth;
+            leakMaskHeight = ctx.windowHeight;
+        }
+    }
+
+    void renderLeakTracingClassifyPasses(const AppContext &ctx, const glm::mat4 &mvp, const glm::mat4 &mv,
+                                         const glm::mat3 &normalMatrix, const glm::mat4 &model,
+                                         const glm::vec3 &lightWorld, const glm::vec3 &lightObj,
+                                         const glm::vec3 &lightEye) const {
+        // Pass 1: Unbiased 2048x2048 depth-only shadow map (no polygon offset needed for upper-bound EVSM).
+        const glm::mat4 lightProj = glm::perspective(glm::radians(ctx.fov), 1.0f, ctx.zNear, ctx.zFar);
+        const glm::mat4 lightView = glm::lookAt(lightWorld, ctx.lightAt, ctx.lightUp);
+        const glm::mat4 lightMVP = lightProj * lightView * model;
+        const glm::vec2 depthBounds = ctx.computeLightDepthBounds(lightView, model);
+
+        beginShadowPrepGpuTiming();
+        hybridShadowDepthFbo.bind();
+        glViewport(0, 0, kHybridShadowMapSize, kHybridShadowMapSize);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LESS);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glClear(GL_DEPTH_BUFFER_BIT);
+
+        ctx.commonDepthOnlyShader.use();
+        ctx.commonDepthOnlyShader.setUniform("MVP", lightMVP);
+        ctx.sceneBuffers.drawGeometryOnly();
+        endShadowPrepGpuTiming();
+
+        // Pass 2a: Camera depth pre-pass into outputFBO and clear current temporal mask.
+        glBindFramebuffer(GL_FRAMEBUFFER, ctx.outputFBO);
+        glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
+        glClearColor(0.63f, 0.82f, 0.96f, 1.0f);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        constexpr GLuint kZero = 0u;
+        glClearTexImage(leakMaskTex[static_cast<size_t>(leakCurrIdx)], 0, GL_RED_INTEGER, GL_UNSIGNED_INT, &kZero);
+
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        ctx.commonDepthOnlyShader.setUniform("MVP", mvp);
+        ctx.sceneBuffers.drawGeometryOnly();
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+        // Pass 2b: On-the-fly 2x2 gather LtEVSM classification, temporal ER/RR mask update, and ray compaction.
+        constexpr std::array<GLuint, 4> kInitCmd{0u, 1u, 0u, 0u};
+        glClearNamedBufferSubData(hybridGlBuf, GL_RGBA32UI, 0, 16, GL_RGBA_INTEGER, GL_UNSIGNED_INT, kInitCmd.data());
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT |
+                        GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+
+        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0u, hybridGlBuf, 0, 16);
+        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 1u, hybridGlBuf, static_cast<GLintptr>(hybridLayout.raysOffset),
+                          static_cast<GLsizeiptr>(hybridLayout.raysBytes));
+        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 2u, hybridGlBuf, static_cast<GLintptr>(hybridLayout.pixelsOffset),
+                          static_cast<GLsizeiptr>(hybridLayout.pixelsBytes));
+
+        const GLuint currMaskTex = leakMaskTex[static_cast<size_t>(leakCurrIdx)];
+        const GLuint prevMaskTex = leakMaskTex[static_cast<size_t>(1 - leakCurrIdx)];
+        glBindImageTexture(0u, currMaskTex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R32UI);
+
+        const bool isDynamicFrame =
+            leakHasPrevFrame && (glm::length(lightWorld - leakPrevLightWorld) > 1e-4f || model != leakPrevModel);
+
+        glDepthFunc(GL_EQUAL);
+        glDepthMask(GL_FALSE);
+        leakClassifyShader.use();
+        leakClassifyShader.setUniform("MVP", mvp);
+        leakClassifyShader.setUniform("MV", mv);
+        leakClassifyShader.setUniform("normalMatrix", normalMatrix);
+        leakClassifyShader.setUniform("lightMVP", makeBiasMatrix() * lightMVP);
+        leakClassifyShader.setUniform("prevMVP", leakPrevMVP);
+        leakClassifyShader.setUniform("lightPosition", lightEye);
+        leakClassifyShader.setUniform("lightPosObj", lightObj);
+        leakClassifyShader.setUniform("shadowIntensity", ctx.shadowIntensity);
+        leakClassifyShader.setUniform("rayBias", rayBias);
+        leakClassifyShader.setUniform("shadowMapSize", static_cast<float>(kHybridShadowMapSize));
+        leakClassifyShader.setUniform("zNear", ctx.zNear);
+        leakClassifyShader.setUniform("zFar", ctx.zFar);
+        leakClassifyShader.setUniform("lightDepthMin", depthBounds.x);
+        leakClassifyShader.setUniform("lightDepthMax", depthBounds.y);
+        leakClassifyShader.setUniform(
+            "resolution", glm::vec2(static_cast<float>(ctx.windowWidth), static_cast<float>(ctx.windowHeight)));
+        leakClassifyShader.setUniform("invResolution", glm::vec2(1.0f / static_cast<float>(ctx.windowWidth),
+                                                                 1.0f / static_cast<float>(ctx.windowHeight)));
+        leakClassifyShader.setUniform("hasPrevFrame", leakHasPrevFrame ? 1 : 0);
+        leakClassifyShader.setUniform("enableRayRemoval", isDynamicFrame ? 0 : 1);
+        if (const GLint frameLoc = leakClassifyShader.uniformLocation("frameIndex"); frameLoc != -1) {
+            glUniform1ui(frameLoc, leakFrameIndex);
+        }
+        if (const GLint maxRaysLoc = leakClassifyShader.uniformLocation("maxBoundaryRays"); maxRaysLoc != -1) {
+            glUniform1ui(maxRaysLoc, hybridLayout.maxBoundaryRays);
+        }
+        leakClassifyShader.bindTexture(13, "leakMaskPrev", prevMaskTex);
+        glBindSampler(13u, 0u);
+        leakClassifyShader.bindTexture(14, "shadowMapDepth", hybridShadowMapDepth.id());
+        glBindSampler(14u, 0u);
+        ctx.sceneBuffers.draw(leakClassifyShader, *ctx.scene, ctx.sceneTextures);
+
+        glBindImageTexture(0u, 0u, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_R32UI);
+        ShaderProgram::unbind();
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    }
+
+    void resolveLeakTracingBoundaryPixels(const AppContext &ctx, const glm::mat4 &mvp, const glm::vec3 &lightWorld,
+                                          const glm::mat4 &model) {
+        // Pass 4: Indirect GL_POINTS resolve overwrites lit boundary pixels and clears RS bit (bit 2) in leakMaskCurr.
+        glMemoryBarrier(GL_COMMAND_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        glBindFramebuffer(GL_FRAMEBUFFER, ctx.outputFBO);
+        glViewport(0, 0, ctx.windowWidth, ctx.windowHeight);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glDisable(GL_PROGRAM_POINT_SIZE);
+        glPointSize(1.0f);
+
+        const GLuint currMaskTex = leakMaskTex[static_cast<size_t>(leakCurrIdx)];
+        glBindImageTexture(0u, currMaskTex, 0, GL_FALSE, 0, GL_READ_WRITE, GL_R32UI);
+
+        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 2u, hybridGlBuf, static_cast<GLintptr>(hybridLayout.pixelsOffset),
+                          static_cast<GLsizeiptr>(hybridLayout.pixelsBytes));
+        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 3u, hybridGlBuf, static_cast<GLintptr>(hybridLayout.flagsOffset),
+                          static_cast<GLsizeiptr>(hybridLayout.flagsBytes));
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, hybridGlBuf);
+
+        leakResolveShader.use();
+        leakResolveShader.setUniform("invResolution", glm::vec2(1.0f / static_cast<float>(ctx.windowWidth),
+                                                                1.0f / static_cast<float>(ctx.windowHeight)));
+        glBindVertexArray(hybridResolveVao);
+        glDrawArraysIndirect(GL_POINTS, nullptr);
+
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+        glBindImageTexture(0u, 0u, 0, GL_FALSE, 0, GL_READ_WRITE, GL_R32UI);
+        ShaderProgram::unbind();
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+
+        leakCurrIdx = 1 - leakCurrIdx;
+        leakPrevMVP = mvp;
+        leakPrevLightWorld = lightWorld;
+        leakPrevModel = model;
+        leakHasPrevFrame = true;
+        ++leakFrameIndex;
+    }
+
     void launchPureRtOptix(const AppContext &ctx, cudaSurfaceObject_t surf) {
         hostLaunchParams->outputSurface = surf;
         hostLaunchParams->hybridIndirectCount = nullptr;
@@ -1525,18 +1729,27 @@ bool RayTracingRenderer::isSupported() noexcept {
 }
 
 void RayTracingRenderer::ensureInitialized(AppContext &ctx) {
-    const bool needHybrid = (ctx.shadowParams.technique == TechniqueId::HybridRayTracing);
+    const bool needHybrid = (ctx.shadowParams.technique == TechniqueId::HybridRayTracing ||
+                             ctx.shadowParams.technique == TechniqueId::LeakTracing);
     impl->ensureInitializedInternal(ctx, needHybrid);
 }
 
 void RayTracingRenderer::selectTechnique(AppContext &ctx, TechniqueId technique) {
     ctx.resetAllShadowParams(technique);
     ctx.shadowParams.shadowIntensity = ctx.shadowIntensity;
+    if (impl) {
+        impl->resetLeakTracingHistory();
+    }
 }
 
 void RayTracingRenderer::render(AppContext &ctx) {
     const bool isHybrid = (ctx.shadowParams.technique == TechniqueId::HybridRayTracing);
-    impl->ensureInitializedInternal(ctx, isHybrid);
+    const bool isLeakTracing = (ctx.shadowParams.technique == TechniqueId::LeakTracing);
+    const bool usesHybridDispatch = isHybrid || isLeakTracing;
+    impl->ensureInitializedInternal(ctx, usesHybridDispatch);
+    if (isLeakTracing) {
+        impl->ensureLeakTracingResources(ctx);
+    }
     impl->gasUpdateRecorded = false;
 
     const glm::vec3 lightWorld = ctx.computeLightPosition();
@@ -1588,8 +1801,12 @@ void RayTracingRenderer::render(AppContext &ctx) {
     lp.useMeshColor = impl->useMeshColor;
     lp.numTextures = impl->numTextures;
 
-    if (isHybrid) {
-        impl->renderHybridClassifyPasses(ctx, mvp, mv, normalMatrix, model, lightWorld, lightObj, lightEye);
+    if (usesHybridDispatch) {
+        if (isLeakTracing) {
+            impl->renderLeakTracingClassifyPasses(ctx, mvp, mv, normalMatrix, model, lightWorld, lightObj, lightEye);
+        } else {
+            impl->renderHybridClassifyPasses(ctx, mvp, mv, normalMatrix, model, lightWorld, lightObj, lightEye);
+        }
 
         const size_t pixelCount = static_cast<size_t>(ctx.windowWidth) * static_cast<size_t>(ctx.windowHeight);
         const auto gridSize = std::clamp(static_cast<std::uint32_t>(pixelCount / 16uz), 32'768u, 262'144u);
@@ -1620,7 +1837,11 @@ void RayTracingRenderer::render(AppContext &ctx) {
             const std::array<GLuint, 1> waitBufs{impl->hybridGlBuf};
             glWaitSemaphoreEXT(impl->glSem, 1u, waitBufs.data(), 0u, nullptr, nullptr);
 
-            impl->resolveHybridBoundaryPixels(ctx);
+            if (isLeakTracing) {
+                impl->resolveLeakTracingBoundaryPixels(ctx, mvp, lightWorld, model);
+            } else {
+                impl->resolveHybridBoundaryPixels(ctx);
+            }
             return;
         }
 #endif
@@ -1641,7 +1862,11 @@ void RayTracingRenderer::render(AppContext &ctx) {
         checkCuda(cudaGraphicsUnmapResources(1, &impl->hybridBufResource, impl->stream),
                   "cudaGraphicsUnmapResources(hybrid)");
 
-        impl->resolveHybridBoundaryPixels(ctx);
+        if (isLeakTracing) {
+            impl->resolveLeakTracingBoundaryPixels(ctx, mvp, lightWorld, model);
+        } else {
+            impl->resolveHybridBoundaryPixels(ctx);
+        }
         return;
     }
 

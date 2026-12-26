@@ -237,6 +237,9 @@ std::string_view pointColor(const ReportRow &row) noexcept {
     if (isRayTracingRow(row)) {
         return "#f59e0b";
     }
+    if (row.technique == "LeakTracing") {
+        return "#f43f5e";
+    }
     if (isPerTriangleHSVRow(row)) {
         return "#06b6d4";
     }

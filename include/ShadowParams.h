@@ -18,6 +18,7 @@ enum class TechniqueId : std::uint8_t {
     // Ray Tracing (OptiX Reference & Hybrid Raster + RT)
     RayTracing,
     HybridRayTracing,
+    LeakTracing,
     // Shadow Volumes
     ShadowVolumes,
     CCShadowVolumes,

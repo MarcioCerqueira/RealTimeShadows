@@ -55,6 +55,8 @@ constexpr auto kTechniques = std::to_array<TechniqueDesc>({
      "OptiX Ray-Traced Hard Shadows (Pure RT)"},
     {TechniqueId::HybridRayTracing, ShadowCategory::RayTracing, MenuGroup::RayTracing, "HybridRayTracing", "HybridRT",
      "Hybrid Raster + OptiX Ray-Traced Shadows"},
+    {TechniqueId::LeakTracing, ShadowCategory::RayTracing, MenuGroup::RayTracing, "LeakTracing", "LtEVSM",
+     "Leak Tracing (LtEVSM + OptiX)"},
 
     {TechniqueId::ShadowVolumes, ShadowCategory::ShadowVolumes, MenuGroup::ShadowVolumes, "HardShadow", "ShadowVolumes",
      "Stencil Shadow Volumes (Hard Shadow)"},
